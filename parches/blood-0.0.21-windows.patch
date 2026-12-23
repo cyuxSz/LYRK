@@ -10,8 +10,21 @@ index 153886f..5402040 100644
      if ev.kind == ui.engine.EV_DOWN {
          let local = x - viewport.x
          let at = f.hit(local)
+diff --git a/pkg/ui/gpu/encode.blood b/pkg/ui/gpu/encode.blood
+index 43e9639..21ef7e1 100644
+--- a/pkg/ui/gpu/encode.blood
++++ b/pkg/ui/gpu/encode.blood
+@@ -1263,7 +1263,7 @@ priv fn encode_rows(decl: ui.engine.Decl, shown: ui.engine.Shown, theme: ui.toke
+                 let (own, own_r) = ui.engine.clip_rounded_to(clip, clip_r, at, resolve_corner_radii(shown.style[i], at))
+                 ui.engine.clip_rounded_to(own, own_r, tr, [0.0, 0.0, 0.0, 0.0])
+             } else { (clip, clip_r) }
+-            let base_align: u8 = if wide_field { 0u8 } else { align_code(al_enum) }
++            let base_align: u8 = if wide_field || is_ml_field { 0u8 } else { align_code(al_enum) }
+             let bg_lin = if live {
+                 resolve_backdrop_lin_y(decl, shown, theme, i, is_btn)
+             } else if (ghost_ft.flags & FADE_TEXT_BACKDROP) != 0u8 {
 diff --git a/pkg/ui/host/abi.blood b/pkg/ui/host/abi.blood
-index 2b3ed6b..5c5348d 100644
+index 139ab5d..823167b 100644
 --- a/pkg/ui/host/abi.blood
 +++ b/pkg/ui/host/abi.blood
 @@ -12,6 +12,11 @@ pub const QUIT_APP: u32 = 1u32
@@ -26,7 +39,7 @@ index 2b3ed6b..5c5348d 100644
  /// Generic haptic patterns (`UI_HAPTIC_*` in `ui_host_abi.h`).
  pub const HAPTIC_ALIGNMENT: u32 = 0u32
  pub const HAPTIC_LEVEL_CHANGE: u32 = 1u32
-@@ -518,6 +523,13 @@ pub extern service MacUnsafeHost {
+@@ -521,6 +526,13 @@ pub extern service MacUnsafeHost {
      fn set_external_texture(host: u64, slot: u64, kind: u64, object: u64, flags: u64) -> u64 = "blood_mac_set_external_texture"
  }
  
@@ -41,10 +54,10 @@ index 2b3ed6b..5c5348d 100644
  @budget(max_heap_allocs: 0)
  pub fn host_capabilities() -> ui.Capabilities needs { ui.WindowHost } {
 diff --git a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
-index 94da3a0..a1a7b6b 100644
+index 7577119..522b1c0 100644
 --- a/pkg/ui/linux/shell_linux.c
 +++ b/pkg/ui/linux/shell_linux.c
-@@ -2465,3 +2465,10 @@ uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t len
+@@ -2730,3 +2730,10 @@ uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t len
      (void)host; (void)text; (void)len; (void)size; (void)face; (void)bytes; (void)count; (void)out; (void)cap;
      return 0uLL;
  }
@@ -56,10 +69,10 @@ index 94da3a0..a1a7b6b 100644
 +    return 0uLL;
 +}
 diff --git a/pkg/ui/mac/shell_mac.m b/pkg/ui/mac/shell_mac.m
-index d01d51e..4c8cdb3 100644
+index 42c9c2e..69b8244 100644
 --- a/pkg/ui/mac/shell_mac.m
 +++ b/pkg/ui/mac/shell_mac.m
-@@ -6373,3 +6373,10 @@ bool ui_shell_test_modal_present_no_glyph_budget(void) {
+@@ -6409,3 +6409,10 @@ bool ui_shell_test_modal_present_no_glyph_budget(void) {
  
  uint64_t blood_ui_capabilities(void) { return UI_CAP_MAC_ALL; }
  uint64_t blood_ui_now_ns(void) { return any_scripted_headless() ? 0uLL : mac_mono_ns(); }
@@ -71,11 +84,11 @@ index d01d51e..4c8cdb3 100644
 +    return 0uLL;
 +}
 diff --git a/pkg/ui/package.blood b/pkg/ui/package.blood
-index 62e5d24..ea1f901 100644
+index ce00934..f88799b 100644
 --- a/pkg/ui/package.blood
 +++ b/pkg/ui/package.blood
-@@ -49,7 +49,7 @@ Package {
-             c_sources: ["win/d3d12_win.c", "win/text_win.c", "win/shell_win.c", "win/uia_win.c"]
+@@ -50,7 +50,7 @@ Package {
+             c_sources: ["linux/wayland_stubs.c", "win/d3d12_win.c", "win/text_win.c", "win/shell_win.c", "win/uia_win.c"]
              include_dirs: ["win", "mac"]
              c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
 -            libs: ["d3d12", "dxgi", "dwrite", "dcomp", "dwmapi", "imm32", "ole32", "oleaut32", "dxguid", "user32", "gdi32"]
@@ -123,7 +136,7 @@ index 7664c01..5e957e1 100644
      if ev.kind == ui.engine.EV_SCROLL {
          let delta_lines: i64 = in_scroll_lines(ev.b, ev.mods, metrics.cell_h, mut tracker)
 diff --git a/pkg/ui/ui_host_abi.h b/pkg/ui/ui_host_abi.h
-index 9d167a3..160207c 100644
+index fda1a03..ad57ad9 100644
 --- a/pkg/ui/ui_host_abi.h
 +++ b/pkg/ui/ui_host_abi.h
 @@ -67,6 +67,9 @@
@@ -137,7 +150,7 @@ index 9d167a3..160207c 100644
  // UI_MOD_REPEAT (16u, disjoint from UI_COMMIT_COMPOSED) is set instead when an uncomposed
  // commit came from OS key auto-repeat; the two flags are never combined.
 diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
-index c389e64..3345a7a 100644
+index d1e0ae4..87183b8 100644
 --- a/pkg/ui/win/shell_win.c
 +++ b/pkg/ui/win/shell_win.c
 @@ -25,6 +25,7 @@
@@ -148,27 +161,15 @@ index c389e64..3345a7a 100644
  #include <dwmapi.h>
  #include <imm.h>
  #include <math.h>
-@@ -68,8 +69,9 @@ _Static_assert(EV_QUIT == UI_INBOX_EV_QUIT, "EV_QUIT must match UI_INBOX_EV_QUIT
+@@ -68,6 +69,7 @@ _Static_assert(EV_QUIT == UI_INBOX_EV_QUIT, "EV_QUIT must match UI_INBOX_EV_QUIT
  
  #define INBOX_CAP         256u
  #define MAX_HOTKEYS       16u
 +#define MAX_DROPS         8u
  #define BENCH_MAX         4096u
--#define TICK_NS           8333333uLL // ~120 Hz pacing while animating
-+#define TICK_NS           8333333uLL // Tick period when the monitor rate is unknown, and for headless scripts
- #define WM_APP_WAKE       (WM_APP + 1u)
- 
- #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
-@@ -313,6 +315,8 @@ typedef struct WinShell {
-     // Animation, live --frames limit & headless script
-     bool              animating;
-     uint64_t          next_tick_ns;
-+    uint64_t          tick_ns;    // Refresh period of the window's monitor, read when animation starts
-+    HANDLE            tick_timer; // High-resolution wait; NULL before Windows 10 1803
-     int               script_step;
-     int               script_len;
-     int               live_frame_limit;
-@@ -348,6 +352,10 @@ typedef struct WinShell {
+ #define TICK_NS                   8333333uLL // ~120 Hz fallback pacing while animating
+ #define FRAME_LATENCY_POLL_CAP_MS 50u        // Bounds waitable-swapchain poll sleep if occluded
+@@ -349,6 +351,10 @@ typedef struct WinShell {
      uint32_t          ime_preedit_len;
      UiImeCommitQueue  ime_commits;
  
@@ -179,7 +180,7 @@ index c389e64..3345a7a 100644
      // Reusable scratch buffers for lowering IconRun entries into TextRuns.
      TextRun          *icon_runs;
      size_t            icon_runs_cap;
-@@ -1001,6 +1009,69 @@ static inline LRESULT def_window_proc_unborrowed(
+@@ -1002,6 +1008,78 @@ static inline LRESULT def_window_proc_unborrowed(
      return DefWindowProcW(hwnd, msg, wp, lp);
  }
  
@@ -232,24 +233,33 @@ index c389e64..3345a7a 100644
 +    DragFinish(drop);
 +    if (!ok || !all) { free(all); return; }
 +    AcquireSRWLockExclusive(&s->mu);
-+    bool stored = s->drop_n < MAX_DROPS;
-+    if (stored) s->drops[s->drop_n++] = all;
++    // A full queue means nobody is reading: forget the oldest so later drops still arrive.
++    if (s->drop_n == MAX_DROPS) {
++        free(s->drops[0]);
++        s->drop_n--;
++        memmove(&s->drops[0], &s->drops[1], s->drop_n * sizeof(s->drops[0]));
++    }
++    s->drops[s->drop_n++] = all;
 +    ReleaseSRWLockExclusive(&s->mu);
-+    if (!stored) { free(all); return; }
 +    double es = (double)effective_scale(s);
-+    (void)push_event_shell(s, (HostEvent){
++    bool queued = push_event_shell(s, (HostEvent){
 +        .kind = UI_EV_FILE_DROP,
 +        .mods = taken,
 +        .a = clamp_fp16((double)pt.x / es),
 +        .b = clamp_fp16((double)pt.y / es),
 +        .t_ns = mono_ns(),
 +    });
++    if (queued) return;
++    // Without its event the batch would be handed to the next drop.
++    AcquireSRWLockExclusive(&s->mu);
++    free(s->drops[--s->drop_n]);
++    ReleaseSRWLockExclusive(&s->mu);
 +}
 +
  static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
      UiHostBorrow wb __attribute__((cleanup(ui_host_borrow_end))) = { &g_shells, 0uLL, NULL };
      if (msg == WM_NCCREATE) {
-@@ -1228,37 +1299,28 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+@@ -1229,37 +1307,28 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
              s->mouse_tracked = false;
              return 0;
  
@@ -302,7 +312,7 @@ index c389e64..3345a7a 100644
          case WM_MOUSEWHEEL: {
              short delta = (short)HIWORD(wp);
              double dy = ((double)delta / (double)WHEEL_DELTA) * 24.0;
-@@ -1706,6 +1768,7 @@ static bool init_windowed_surface(WinShell *s) {
+@@ -1707,6 +1776,7 @@ static bool init_windowed_surface(WinShell *s) {
          }
  
          apply_dwm_attributes(s);
@@ -310,18 +320,7 @@ index c389e64..3345a7a 100644
  
          if (use_dcomp) {
              BloodDCompTarget *target = NULL;
-@@ -1823,6 +1886,10 @@ static void destroy_shell(WinShell *s, bool save_png) {
-         s->hwnd = NULL;
-     }
- 
-+    if (s->tick_timer) {
-+        CloseHandle(s->tick_timer);
-+        s->tick_timer = NULL;
-+    }
-     if (s->wake_event) {
-         CloseHandle(s->wake_event);
-         s->wake_event = NULL;
-@@ -1833,6 +1900,7 @@ static void destroy_shell(WinShell *s, bool save_png) {
+@@ -1834,6 +1904,7 @@ static void destroy_shell(WinShell *s, bool save_png) {
          s->com_init = false;
      }
  
@@ -329,73 +328,7 @@ index c389e64..3345a7a 100644
      free(s->icon_runs);
      free(s->icon_text);
      free(s->icon_clips);
-@@ -1861,6 +1929,16 @@ static uint64_t headless_next_event(WinShell *s, HostEvent *ev_buf) {
-     return 1uLL;
- }
- 
-+static uint64_t monitor_tick_ns(HWND hwnd) {
-+    MONITORINFOEXW mi = { .cbSize = sizeof(mi) };
-+    DEVMODEW dm = { .dmSize = sizeof(dm) };
-+    HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-+    if (!mon || !GetMonitorInfoW(mon, (MONITORINFO *)&mi)) return TICK_NS;
-+    if (!EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm)) return TICK_NS;
-+    // 0 and 1 mean "hardware default".
-+    return dm.dmDisplayFrequency > 1u ? 1000000000uLL / dm.dmDisplayFrequency : TICK_NS;
-+}
-+
- static DWORD ms_until(uint64_t when, uint64_t now) {
-     if (when <= now) return 0u;
-     uint64_t ms = (when - now + 999999uLL) / 1000000uLL;
-@@ -2065,6 +2143,8 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
-     }
- 
-     parse_win_cmdline(s);
-+    s->tick_ns = TICK_NS;
-+    s->tick_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-     s->wake_event = CreateEventW(NULL, FALSE, FALSE, NULL);
-     if (!s->wake_event) {
-         destroy_shell(s, false);
-@@ -2490,8 +2570,14 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
-             if (t < timeout) timeout = t;
-         }
-         if (timeout > 0u) {
--            HANDLE handles[1] = { s->wake_event };
--            DWORD n_handles = s->wake_event ? 1u : 0u;
-+            HANDLE handles[2];
-+            DWORD n_handles = 0u;
-+            if (s->wake_event) handles[n_handles++] = s->wake_event;
-+            // The millisecond timeout rounds up to the 15.6 ms system tick, so time frames with the timer.
-+            if (drive_ticks && s->tick_timer) {
-+                LARGE_INTEGER due = { .QuadPart = -(LONGLONG)((s->next_tick_ns - now) / 100uLL) };
-+                if (SetWaitableTimer(s->tick_timer, &due, 0, NULL, NULL, FALSE)) handles[n_handles++] = s->tick_timer;
-+            }
-             (void)MsgWaitForMultipleObjectsEx(n_handles, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-         }
-         pump_win_messages();
-@@ -2501,7 +2587,9 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
-     now = mono_ns();
-     if (drive_ticks && now >= s->next_tick_ns) {
-         (void)push_event_shell(s, (HostEvent){ .kind = EV_TICK, .t_ns = now });
--        s->next_tick_ns = now + TICK_NS;
-+        // Keep the phase after a late wake; after a missed tick, start again from now.
-+        s->next_tick_ns += s->tick_ns;
-+        if (s->next_tick_ns < now) s->next_tick_ns = now;
-     }
-     return drain_inbox(s, ev_buf, ev_cap);
- }
-@@ -3095,7 +3183,10 @@ uint64_t blood_ui_present_frame(
-     }
-     if (!offscreen_only) {
-         bool active = (flags & 1uLL) != 0uLL;
--        if (active && !s->animating) s->next_tick_ns = mono_ns() + TICK_NS;
-+        if (active && !s->animating) {
-+            if (!s->headless) s->tick_ns = monitor_tick_ns(s->hwnd);
-+            s->next_tick_ns = mono_ns() + s->tick_ns;
-+        }
-         s->animating = active;
-     }
-     uint32_t qn = (uint32_t)(quad_count < UINT32_MAX ? quad_count : UINT32_MAX);
-@@ -3565,6 +3656,31 @@ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
+@@ -3589,6 +3660,31 @@ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
      return n;
  }
  
@@ -428,7 +361,7 @@ index c389e64..3345a7a 100644
  uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind) {
      (void)host; (void)fd; (void)event_kind;
 diff --git a/pkg/ui/win/smoke_shell_win.c b/pkg/ui/win/smoke_shell_win.c
-index d21115c..089bb3c 100644
+index a9488dd..f0f0317 100644
 --- a/pkg/ui/win/smoke_shell_win.c
 +++ b/pkg/ui/win/smoke_shell_win.c
 @@ -24,6 +24,8 @@
@@ -440,7 +373,7 @@ index d21115c..089bb3c 100644
  #define __UIA_OtherConstants_MODULE_DEFINED__
  #include <uiautomationcore.h>
  #include <math.h>
-@@ -687,6 +689,84 @@ static bool test_set_logical_size_clamp(void) {
+@@ -687,6 +689,108 @@ static bool test_set_logical_size_clamp(void) {
             rect_ok, resize_ok, exp_w, exp_h, patch_ok, quiet_ok, ok ? "ok" : "FAILED");
      return ok;
  }
@@ -515,6 +448,30 @@ index d21115c..089bb3c 100644
 +    drop_ok &= blood_ui_dropped_files(h, buf, sizeof(buf)) == 8uLL && memcmp(buf, "D:\\c.txt", 8u) == 0;
 +    drop_ok &= blood_ui_dropped_files(h, buf, sizeof(buf)) == 0uLL;
 +
++    // Nine unread drops: the oldest is forgotten and the newest survives.
++    for (int i = 0; i < 9; i++) {
++        wchar_t name[] = L"E:\\0\0";
++        name[3] = (wchar_t)(L'0' + i);
++        HGLOBAL d = make_hdrop(name, sizeof(name) / sizeof(name[0]), pt);
++        drop_ok &= d != NULL;
++        if (d) (void)SendMessageW(hw, WM_DROPFILES, (WPARAM)d, 0);
++    }
++    drop_ok &= blood_ui_dropped_files(h, buf, sizeof(buf)) == 4uLL && memcmp(buf, "E:\\1", 4u) == 0;
++    while (blood_ui_dropped_files(h, buf, sizeof(buf)) != 0uLL) { }
++    while (blood_ui_poll(h, 0uLL, evs, 32uLL) != 0uLL) { }
++    // A drop whose event does not fit in a full inbox leaves no batch behind.
++    for (int i = 0; i < 600; i++) (void)SendMessageW(hw, WM_LBUTTONDOWN, MK_LBUTTON, at);
++    HGLOBAL lost = make_hdrop(one, sizeof(one) / sizeof(one[0]), pt);
++    drop_ok &= lost != NULL;
++    if (lost) (void)SendMessageW(hw, WM_DROPFILES, (WPARAM)lost, 0);
++    uint32_t lost_events = 0u;
++    while ((n = blood_ui_poll(h, 0uLL, evs, 32uLL)) != 0uLL) {
++        for (uint64_t e = 0uLL; e < n; e++) lost_events += evs[e].kind == UI_EV_FILE_DROP;
++    }
++    uint64_t left = blood_ui_dropped_files(h, buf, sizeof(buf));
++    printf("smoke_shell_win[full_inbox]: events=%u batch_bytes=%llu\n", lost_events, (unsigned long long)left);
++    drop_ok &= (lost_events == 0u) == (left == 0uLL);
++
 +    (void)blood_ui_close(h);
 +    bool gone_ok = blood_ui_native_window(h) == 0uLL && blood_ui_dropped_files(h, buf, sizeof(buf)) == 0uLL;
 +    bool ok = hwnd_ok && buttons_ok && drop_ok && gone_ok;
@@ -525,7 +482,7 @@ index d21115c..089bb3c 100644
  // 3. C23 UI Automation provider COM verification
  // -----------------------------------------------------------------------------
  static bool test_uia_provider_com(void) {
-@@ -1546,6 +1626,7 @@ int main(void) {
+@@ -1592,6 +1696,7 @@ int main(void) {
      ok &= test_clipboard_utf8();
      ok &= test_live_hidden_win32_dcomp_and_leaks();
      ok &= test_set_logical_size_clamp();
@@ -533,11 +490,34 @@ index d21115c..089bb3c 100644
      printf("smoke_shell_win: overall -> %s\n", ok ? "ok" : "FAILED");
      return ok ? 0 : 1;
  }
+diff --git a/pkg/ui/win/text_win.c b/pkg/ui/win/text_win.c
+index aa87c84..109d810 100644
+--- a/pkg/ui/win/text_win.c
++++ b/pkg/ui/win/text_win.c
+@@ -1220,7 +1220,17 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
+             }
+             uint32_t end = i, next = i;
+             if (i < n && brk != UINT32_MAX && brk > start) { end = brk; next = brk + 1u; }
+-            emit_range(t, em, glyphs, start, end, box_x, base);
++            // Each wrapped line is aligned on its own; the break space is not part of it.
++            float ox = box_x;
++            uint8_t al = tr->align & 0x03u;
++            if (al != 0u) {
++                float lw = 0.0f;
++                uint32_t last = end;
++                while (last > start && (glyphs[last - 1u].u16_cluster & UI_CLUSTER_SPACE) != 0u) last--;
++                for (uint32_t k = start; k < last; k++) lw += glyphs[k].adv;
++                if (lw < box_w) ox += al == 1u ? (box_w - lw) * 0.5f : box_w - lw;
++            }
++            emit_range(t, em, glyphs, start, end, ox, base);
+             lines++;
+             base += pitch;
+             start = next;
 diff --git a/pkg/ui/win/ui_win.h b/pkg/ui/win/ui_win.h
-index 78af877..627e78d 100644
+index 8f3c323..3d998ae 100644
 --- a/pkg/ui/win/ui_win.h
 +++ b/pkg/ui/win/ui_win.h
-@@ -257,6 +257,9 @@ uint64_t ui_win_debug_error_count(uint64_t host);
+@@ -262,6 +262,9 @@ uint64_t ui_win_debug_error_count(uint64_t host);
  void    *ui_win_a11y_root_for_host(uint64_t host);
  // Returns the live Win32 HWND (opaque void*) for internal shell tests, or NULL when headless.
  void    *ui_win_hwnd_for_host(uint64_t host);
@@ -548,10 +528,10 @@ index 78af877..627e78d 100644
  // -----------------------------------------------------------------------------
  // C23 UI Automation provider (uia_win.c)
 diff --git a/pkg/ui/win_shell_tests.blood b/pkg/ui/win_shell_tests.blood
-index b7be901..2d32925 100644
+index 7f4977e..eeaaf93 100644
 --- a/pkg/ui/win_shell_tests.blood
 +++ b/pkg/ui/win_shell_tests.blood
-@@ -183,7 +183,7 @@ test "the headless Windows D3D12 + DirectWrite renderer passes odd-width 257x193
+@@ -238,7 +238,7 @@ test "the headless Windows D3D12 + DirectWrite renderer passes odd-width 257x193
              "-Ipkg/ui", "-Ipkg/ui/mac", "-Ipkg/ui/win",
              "-DUI_WIN_TEST",
              "pkg/ui/win/d3d12_win.c", "pkg/ui/win/text_win.c", "pkg/ui/win/smoke_win.c",
@@ -560,7 +540,7 @@ index b7be901..2d32925 100644
              "-o", exe.clone(),
          ]
          let built = run_cmd(argv)?
-@@ -313,7 +313,7 @@ test "the native Windows Win32/DirectComposition/IMM32/UIA shell passes live off
+@@ -368,7 +368,7 @@ test "the native Windows Win32/DirectComposition/IMM32/UIA shell passes live off
              "pkg/ui/win/d3d12_win.c", "pkg/ui/win/text_win.c", "pkg/ui/win/shell_win.c",
              "pkg/ui/win/uia_win.c", "pkg/ui/win/smoke_shell_win.c",
              "-ld3d12", "-ldxgi", "-ldwrite", "-ldcomp", "-ldwmapi", "-limm32",
@@ -569,7 +549,7 @@ index b7be901..2d32925 100644
              "-o", exe.clone(),
          ]
          let built = run_cmd(argv)?
-@@ -468,17 +468,16 @@ test "Windows render helpers match FACE_ID_CAP, chunk >128 script runs, reverse-
+@@ -523,17 +523,16 @@ test "Windows render helpers match FACE_ID_CAP, chunk >128 script runs, reverse-
      }
  }
  
@@ -595,7 +575,7 @@ index b7be901..2d32925 100644
      }
  }
  
-@@ -649,7 +648,7 @@ int main(void) {
+@@ -704,7 +703,7 @@ int main(void) {
              "pkg/ui/win/d3d12_win.c", "pkg/ui/win/text_win.c", "pkg/ui/win/shell_win.c",
              "pkg/ui/win/uia_win.c", cpath,
              "-ld3d12", "-ldxgi", "-ldwrite", "-ldcomp", "-ldwmapi", "-limm32",
@@ -604,7 +584,7 @@ index b7be901..2d32925 100644
              "-o", exe.clone(),
          ]
          let built = run_cmd(argv)?
-@@ -1408,7 +1407,7 @@ int main(void) {
+@@ -1463,7 +1462,7 @@ int main(void) {
              "pkg/ui/win/d3d12_win.c", "pkg/ui/win/text_win.c", "pkg/ui/win/shell_win.c",
              "pkg/ui/win/uia_win.c", cpath,
              "-ld3d12", "-ldxgi", "-ldwrite", "-ldcomp", "-ldwmapi", "-limm32",
@@ -613,7 +593,7 @@ index b7be901..2d32925 100644
              "-o", exe.clone(),
          ]
          let built = run_cmd(argv)?
-@@ -1541,7 +1540,7 @@ int main(void) {
+@@ -1596,7 +1595,7 @@ int main(void) {
              "pkg/ui/win/d3d12_win.c", "pkg/ui/win/text_win.c", "pkg/ui/win/shell_win.c",
              "pkg/ui/win/uia_win.c", cpath,
              "-ld3d12", "-ldxgi", "-ldwrite", "-ldcomp", "-ldwmapi", "-limm32",
@@ -623,10 +603,10 @@ index b7be901..2d32925 100644
          ]
          let built = run_cmd(argv)?
 diff --git a/pkg/ui/window/shell.blood b/pkg/ui/window/shell.blood
-index 9c41093..580e8af 100644
+index 70194b3..1063401 100644
 --- a/pkg/ui/window/shell.blood
 +++ b/pkg/ui/window/shell.blood
-@@ -1039,6 +1039,33 @@ pub fn Window.bind_external(mut sh: ui.Window, slot: ui.ExternalSlot, source: ui
+@@ -1066,6 +1066,33 @@ pub fn Window.bind_external(mut sh: ui.Window, slot: ui.ExternalSlot, source: ui
          && sh.replace_slot(slot, true)
  }
  
@@ -661,7 +641,7 @@ index 9c41093..580e8af 100644
  @budget(max_heap_allocs: 0)
  pub fn Window.clear_external(mut sh: ui.Window, slot: ui.ExternalSlot) needs { ui.WindowHost } {
 diff --git a/pkg/ui/window_host_tests.blood b/pkg/ui/window_host_tests.blood
-index 18868ce..48bcf6d 100644
+index 288eb6b..110c1ad 100644
 --- a/pkg/ui/window_host_tests.blood
 +++ b/pkg/ui/window_host_tests.blood
 @@ -293,6 +293,7 @@ priv fn host_abi_probe_c() -> str {
