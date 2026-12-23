@@ -46,13 +46,13 @@ namespace Taller
         public List<Salida> salidas = new();
         /// <summary>Hoja de sprites relativa a la carpeta del lienzo. Solo en personajes.</summary>
         public string hoja;
-        /// <summary>La primera es la de la hoja elegida en Taller; las demás están en su misma carpeta.</summary>
+        /// <summary>La primera es la de la hoja elegida en LYRK; las demás están en su misma carpeta.</summary>
         public List<Accion> acciones = new();
 
         public Accion BuscarAccion(string nombre) => acciones.Find(a => a.nombre == nombre);
     }
 
-    /// <summary>Un lienzo de Taller. Se regenera al guardar en la app, así que no se edita aquí.</summary>
+    /// <summary>Un lienzo de LYRK. Se regenera al guardar en la app, así que no se edita aquí.</summary>
     public class Lienzo : ScriptableObject
     {
         public const int Formato = 2;
@@ -103,7 +103,7 @@ namespace Taller
             Archivo f;
             try { f = JsonUtility.FromJson<Archivo>(json); }
             catch (ArgumentException e) { throw new FormatException("El archivo no es JSON válido.", e); }
-            if (f?.tarjetas == null || f.cables == null || f.formato < 1) throw new FormatException("El archivo no es un lienzo de Taller.");
+            if (f?.tarjetas == null || f.cables == null || f.formato < 1) throw new FormatException("El archivo no es un lienzo de LYRK.");
             if (f.formato > Formato) throw new FormatException($"El lienzo usa el formato {f.formato} y este paquete entiende hasta el {Formato}. Actualiza el paquete.");
 
             var crudas = new Dictionary<int, Cruda>();

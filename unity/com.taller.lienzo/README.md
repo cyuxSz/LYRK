@@ -1,14 +1,14 @@
-# Taller para Unity
+# LYRK para Unity
 
-Lee los lienzos que guardas en Taller y los actualiza solos. Nunca escribe en la carpeta de la app.
+Lee los lienzos que guardas en LYRK y los actualiza solos. Nunca escribe en la carpeta de la app.
 
 ## Usarlo en tu juego
 1. En Unity: **Window → Package Manager → + → Install package from disk** y elige el `package.json` de esta carpeta.
-2. Los lienzos de `Documentos/Taller` aparecen en `Assets/Taller`. Para usar otra carpeta: **Taller → Elegir carpeta…**
-3. Selecciona un lienzo, elige **Taller → Probar lienzo en la escena** y dale Play.
+2. Los lienzos de `Documentos/LYRK` aparecen en `Assets/LYRK`. Para usar otra carpeta: **LYRK → Elegir carpeta…** Si solo tienes lienzos en `Documentos/Taller`, los toma de ahí.
+3. Selecciona un lienzo, elige **LYRK → Probar lienzo en la escena** y dale Play.
 
 ## Cómo se lee el lienzo
-| En Taller | En Unity |
+| En LYRK | En Unity |
 |---|---|
 | Cable de un personaje a un diálogo | Ese personaje habla (`quien`) |
 | Cable de un diálogo a otro | Lo que sigue (`salidas[0]`) |

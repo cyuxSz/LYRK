@@ -7,13 +7,13 @@ using UnityEngine;
 namespace Taller.Editor
 {
     /// <summary>
-    /// Trae a Assets/Taller los lienzos y hojas de la carpeta de Taller cada vez que cambian.
+    /// Trae a Assets/LYRK los lienzos y hojas de la carpeta de LYRK cada vez que cambian.
     /// Solo copia hacia Unity: nunca escribe en la carpeta de la app.
     /// </summary>
     [InitializeOnLoad]
     public static class Sincronizar
     {
-        public const string Destino = "Assets/Taller";
+        public const string Destino = "Assets/LYRK";
         const string Clave = "Taller.Carpeta";
         const double Cada = 0.5;
         static double siguiente;
@@ -22,9 +22,18 @@ namespace Taller.Editor
         public static string Carpeta
         {
             get => EditorUserSettings.GetConfigValue(Clave) is { Length: > 0 } c ? c
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents", "Taller").Replace('\\', '/');
+                : PorOmision(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents"));
             set { EditorUserSettings.SetConfigValue(Clave, value); vistos.Clear(); siguiente = 0; }
         }
+
+        /// <summary>LYRK; si ahí no hay lienzos, la carpeta que usaba con su nombre anterior.</summary>
+        public static string PorOmision(string documentos)
+        {
+            string nueva = Path.Combine(documentos, "LYRK"), vieja = Path.Combine(documentos, "Taller");
+            return (!HayLienzos(nueva) && HayLienzos(vieja) ? vieja : nueva).Replace('\\', '/');
+        }
+
+        static bool HayLienzos(string c) => Directory.Exists(c) && Directory.GetFiles(c, "*.json").Length > 0;
 
         static Sincronizar() => EditorApplication.update += Revisar;
 
@@ -96,25 +105,25 @@ namespace Taller.Editor
         /// <summary>Una hoja debe quedar dentro de la carpeta del lienzo.</summary>
         public static bool RutaSegura(string r) => !Path.IsPathRooted(r) && Array.IndexOf(r.Split('/', '\\'), "..") < 0;
 
-        [MenuItem("Taller/Elegir carpeta…")]
+        [MenuItem("LYRK/Elegir carpeta…")]
         static void Elegir()
         {
-            string c = EditorUtility.OpenFolderPanel("Carpeta de Taller", Carpeta, "");
+            string c = EditorUtility.OpenFolderPanel("Carpeta de LYRK", Carpeta, "");
             if (c.Length > 0) Carpeta = c;
         }
 
-        [MenuItem("Taller/Traer ahora")]
+        [MenuItem("LYRK/Traer ahora")]
         static void TraerAhora()
         {
             vistos.Clear();
-            Debug.Log($"Taller: {Traer(Carpeta)} archivos nuevos desde {Carpeta}");
+            Debug.Log($"LYRK: {Traer(Carpeta)} archivos nuevos desde {Carpeta}");
         }
 
-        [MenuItem("Taller/Probar lienzo en la escena")]
+        [MenuItem("LYRK/Probar lienzo en la escena")]
         static void Probar()
         {
             var l = Selection.activeObject as Lienzo;
-            if (!l) { Debug.LogWarning("Taller: selecciona primero un lienzo en Assets/Taller."); return; }
+            if (!l) { Debug.LogWarning("LYRK: selecciona primero un lienzo en Assets/LYRK."); return; }
             var g = new GameObject($"Diálogo de {l.name}");
             g.AddComponent<MostrarDialogo>().lienzo = l;
             Undo.RegisterCreatedObjectUndo(g, "Probar lienzo");

@@ -1,4 +1,4 @@
-"""Pone el icono y marca el ejecutable como app de ventana, sin consola. Uso: python acabado.py taller.exe"""
+"""Pone el icono y marca el ejecutable como app de ventana, sin consola. Uso: python acabado.py lyrk.exe"""
 import ctypes, io, struct, sys
 from PIL import Image, ImageDraw
 

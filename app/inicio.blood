@@ -1,0 +1,37 @@
+/// Qué lienzo se abre al arrancar.
+namespace taller.inicio
+
+pub fn readable(b: [u8]) -> bool {
+    try { let _ = taller.modelo.from_json(std.text.from_utf8_lossy(b))?; true } catch { _ => false }
+}
+
+pub fn read_doc(path: str) -> Option<taller.modelo.Doc> needs { std.sys.Fs } {
+    let .Some(c) = taller.guardado.cargar(path, readable) else { return .None }
+    try { .Some(taller.modelo.from_json(std.text.from_utf8_lossy(c.datos.view_of()))?) } catch { _ => .None }
+}
+
+/// El último lienzo que se abrió desde esa carpeta, si sigue ahí; si no, vacío.
+priv fn last(dir: str) -> str needs { std.sys.Fs } {
+    try {
+        let b = std.sys.Fs.read("$dir/ultimo.txt")?
+        let path = std.text.from_utf8_lossy(b.view_of())
+        if read_doc(path) is .Some(_) { return path }
+    } catch { _ => {} }
+    ""
+}
+
+priv fn present(path: str) -> bool needs { std.sys.Fs } { try { let _ = std.sys.Fs.read(path)?; true } catch { _ => false } }
+
+/// Primero `LYRK`. Si ahí aún no hay nada, el lienzo de `Taller`, el nombre anterior de la app: se abre donde está, sin moverlo.
+pub fn first(documents: str) -> str needs { std.sys.Fs } {
+    let main = "$documents/LYRK/lienzo.json"
+    let recent = last("$documents/LYRK")
+    if recent.len > 0 { return recent }
+    // Aunque esté dañado, es el suyo: al abrirlo se aparta, no se cambia por otro.
+    if present(main) || present("$main.bak") { return main }
+    let before = last("$documents/Taller")
+    if before.len > 0 { return before }
+    let old = "$documents/Taller/lienzo.json"
+    if read_doc(old) is .Some(_) { return old }
+    main
+}

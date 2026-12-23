@@ -46,6 +46,24 @@ namespace Taller.Tests
         }
 
         [Test]
+        public void SiLyrkNoTieneLienzosUsaLaCarpetaAnterior()
+        {
+            string docs = Path.Combine(Path.GetTempPath(), "lyrk-prueba-" + Guid.NewGuid().ToString("N"));
+            string nueva = Path.Combine(docs, "LYRK"), vieja = Path.Combine(docs, "Taller");
+            Directory.CreateDirectory(nueva);
+            Directory.CreateDirectory(vieja);
+            try
+            {
+                Assert.AreEqual(nueva.Replace('\\', '/'), Sincronizar.PorOmision(docs));
+                File.WriteAllText(Path.Combine(vieja, "lienzo.json"), Json);
+                Assert.AreEqual(vieja.Replace('\\', '/'), Sincronizar.PorOmision(docs));
+                File.WriteAllText(Path.Combine(nueva, "lienzo.json"), Json);
+                Assert.AreEqual(nueva.Replace('\\', '/'), Sincronizar.PorOmision(docs));
+            }
+            finally { Directory.Delete(docs, true); }
+        }
+
+        [Test]
         public void CambiarUnDialogoLlegaAlMismoAsset()
         {
             string carpeta = Path.Combine(Path.GetTempPath(), "taller-prueba-" + Guid.NewGuid().ToString("N"));

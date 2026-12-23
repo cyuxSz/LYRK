@@ -27,18 +27,9 @@ struct Frame { ancho: u64, alto: u64 }
 @derive(std.Json)
 struct Sheet { cuadro: Frame }
 
-priv fn readable(b: [u8]) -> bool {
-    try { let _ = taller.modelo.from_json(std.text.from_utf8_lossy(b))?; true } catch { _ => false }
-}
-
-priv fn read_doc(path: str) -> Option<taller.modelo.Doc> needs { std.sys.Fs } {
-    let .Some(c) = taller.guardado.cargar(path, readable) else { return .None }
-    try { .Some(taller.modelo.from_json(std.text.from_utf8_lossy(c.datos.view_of()))?) } catch { _ => .None }
-}
-
 /// Abre el lienzo al arrancar. Si está dañado y su copia tampoco sirve, lo aparta antes de empezar uno vacío.
 priv fn load(path: str) -> taller.modelo.Doc needs { std.sys.Fs } {
-    if move read_doc(path) is .Some(d) { return move d }
+    if move taller.inicio.read_doc(path) is .Some(d) { return move d }
     try { let b = std.sys.Fs.read(path)?; std.sys.Fs.write_atomic("$path.danado", b.view_of())? } catch { _ => {} }
     taller.modelo.Doc.new()
 }
@@ -46,7 +37,7 @@ priv fn load(path: str) -> taller.modelo.Doc needs { std.sys.Fs } {
 priv fn save(path: str, mut s: taller.vista.App) -> bool needs { std.sys.Fs } {
     let text = s.doc.to_json()
     let bytes = std.bytes.of_str(text)
-    let ok = try { taller.guardado.guardar(path, bytes.view_of(), readable)?; true } catch { _ => false }
+    let ok = try { taller.guardado.guardar(path, bytes.view_of(), taller.inicio.readable)?; true } catch { _ => false }
     s.saved(ok)
     ok
 }
@@ -211,15 +202,9 @@ pub fn main() -> u8 {
     provide { ui.WindowHost, Desktop, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.SystemFs, std.sys.SystemEnv, std.os.Libc } {
         if Desktop.prepare() == 0 { return 0u8 }
         let home = std.text.replace(std.sys.Env.var("USERPROFILE") ?? ".", "\\", "/")
-        let dir = "$home/Documents/Taller"
+        let dir = "$home/Documents/LYRK"
         try { std.sys.Fs.create_dir(dir)? } catch { _ => {} }
-        let path = "$dir/lienzo.json"
-        // El último lienzo abierto, si sigue ahí.
-        try {
-            let b = std.sys.Fs.read("$dir/ultimo.txt")?
-            let last = std.text.from_utf8_lossy(b.view_of())
-            if read_doc(last) is .Some(_) { path = move last }
-        } catch { _ => {} }
+        let path = taller.inicio.first("$home/Documents")
         let r = ui.app.Runner.open<ui.app.Main, taller.vista.Msg>()
         defer r.close()
         let app = taller.vista.App.new(load(path))
@@ -234,7 +219,7 @@ pub fn main() -> u8 {
         app.maker = maker
         while r.next(mut app,
             { s, mut sh =>
-                sh.window_with(ui.app.MAIN, "Taller", ui.app.WindowSpec { capacity: NODES, ..ui.app.WindowSpec.standard(1280.0, 800.0) })
+                sh.window_with(ui.app.MAIN, "LYRK", ui.app.WindowSpec { capacity: NODES, ..ui.app.WindowSpec.standard(1280.0, 800.0) })
                 if s.needs_clock() { sh.every("reloj", std.time.millis(120), .Tick) }
             },
             { _, s, mut v => taller.vista.draw(s, mut v) },
@@ -258,7 +243,7 @@ pub fn main() -> u8 {
                         if app.doc.rev != app.saved_rev && !save(path, mut app) {
                             alert("No se pudo guardar el lienzo actual, así que sigue abierto.")
                         } else {
-                            let next = if ask is .New { Option<taller.modelo.Doc>.Some(taller.modelo.Doc.new()) } else { read_doc(to) }
+                            let next = if ask is .New { Option<taller.modelo.Doc>.Some(taller.modelo.Doc.new()) } else { taller.inicio.read_doc(to) }
                             if move next is .Some(d) {
                                 drop_pictures(mut r, mut app)
                                 app = taller.vista.App.new(move d)
@@ -270,7 +255,7 @@ pub fn main() -> u8 {
                                 let bytes = std.bytes.of_str(path)
                                 try { std.sys.Fs.write_atomic("$dir/ultimo.txt", bytes.view_of())? } catch { _ => {} }
                             } else {
-                                alert("Ese archivo no es un lienzo de Taller o está dañado.")
+                                alert("Ese archivo no es un lienzo de LYRK o está dañado.")
                             }
                         }
                     }

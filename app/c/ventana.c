@@ -105,9 +105,9 @@ static LRESULT CALLBACK al_crear(int code, WPARAM wp, LPARAM lp) {
 
 /// 1 si esta es la única copia abierta; si no, trae la otra al frente y devuelve 0.
 int32_t taller_prepare(void) {
-    CreateMutexW(NULL, FALSE, L"Local\\TallerLienzo");
+    CreateMutexW(NULL, FALSE, L"Local\\LyrkLienzo");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND otra = FindWindowW(L"BloodUiWindowClass", L"Taller");
+        HWND otra = FindWindowW(L"BloodUiWindowClass", L"LYRK");
         if (otra) { if (IsIconic(otra)) ShowWindow(otra, SW_RESTORE); SetForegroundWindow(otra); }
         return 0;
     }
@@ -136,7 +136,7 @@ void taller_alert(const uint8_t *texto, uint64_t largo) {
     wchar_t w[1024];
     int n = largo < 1000 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, w, 1000) : 0;
     w[n] = 0;
-    MessageBoxW(g_win, w, L"Taller", MB_OK | MB_ICONWARNING);
+    MessageBoxW(g_win, w, L"LYRK", MB_OK | MB_ICONWARNING);
 }
 
 int32_t taller_maximized(void) { return g_win && IsZoomed(g_win); }
