@@ -1,0 +1,187 @@
+namespace taller.vista_tests
+
+priv fn press(mut s: taller.vista.App, x: f32, y: f32, twice: bool, shift: bool) {
+    taller.vista.update(mut s, .Down { x, y, left: true, twice, shift })
+}
+
+priv fn drag(mut s: taller.vista.App, x0: f32, y0: f32, x1: f32, y1: f32) {
+    press(mut s, x0, y0, false, false)
+    taller.vista.update(mut s, .Move { x: (x0 + x1) / 2.0, y: (y0 + y1) / 2.0 })
+    taller.vista.update(mut s, .Move { x: x1, y: y1 })
+    taller.vista.update(mut s, .Up)
+}
+
+priv fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.01 }
+
+/// Dos tarjetas creadas con doble clic, con centro en (300, 300) y (800, 300).
+priv fn pair() -> taller.vista.App {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    press(mut s, 300.0, 300.0, true, false)
+    press(mut s, 800.0, 300.0, true, false)
+    s
+}
+
+test "arrastrar una tarjeta es un solo paso de deshacer" {
+    let s = pair()
+    let x = s.doc.cards[0].x
+    drag(mut s, 300.0, 300.0, 340.0, 420.0)
+    assert near(s.doc.cards[0].x, x + 40.0)
+    taller.vista.update(mut s, .Undo)
+    assert near(s.doc.cards[0].x, x) && s.doc.cards.len() == 2
+}
+
+test "escape a medio arrastre regresa la tarjeta" {
+    let s = pair()
+    let x = s.doc.cards[0].x
+    press(mut s, 300.0, 300.0, false, false)
+    taller.vista.update(mut s, .Move { x: 500.0, y: 300.0 })
+    taller.vista.update(mut s, .Cancel)
+    assert near(s.doc.cards[0].x, x) && s.drag is .None
+}
+
+test "el punto de salida conecta y repetirlo quita el cable" {
+    let s = pair()
+    drag(mut s, 410.0, 300.0, 800.0, 300.0)
+    assert s.doc.wires.len() == 1 && s.doc.wires[0].a == s.doc.cards[0].id
+    drag(mut s, 410.0, 300.0, 800.0, 300.0)
+    assert s.doc.wires.len() == 0
+}
+
+test "arrastrar el fondo mueve la vista y no las tarjetas" {
+    let s = pair()
+    let x = s.doc.cards[0].x
+    drag(mut s, 600.0, 600.0, 650.0, 600.0)
+    assert near(s.doc.cards[0].x, x) && near(s.cam.x, -50.0) && s.picked.len() == 0
+}
+
+test "borrar quita la tarjeta con su cable y deshacer trae ambos" {
+    let s = pair()
+    drag(mut s, 410.0, 300.0, 800.0, 300.0)
+    press(mut s, 800.0, 300.0, false, false)
+    taller.vista.update(mut s, .Up)
+    taller.vista.update(mut s, .Remove)
+    assert s.doc.cards.len() == 1 && s.doc.wires.len() == 0
+    taller.vista.update(mut s, .Undo)
+    assert s.doc.cards.len() == 2 && s.doc.wires.len() == 1
+}
+
+test "la rueda acerca hacia el cursor" {
+    let s = pair()
+    let (wx, wy) = s.cam.to_world(500.0, 200.0)
+    taller.vista.update(mut s, .Wheel { x: 500.0, y: 200.0, dy: -90.0 })
+    let (x, y) = s.cam.to_world(500.0, 200.0)
+    assert s.cam.step == 3 && near(x, wx) && near(y, wy)
+}
+
+test "la ventana de verdad recibe doble clic, arrastre, teclas y botones" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(512u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    for _ in 0..2u64 {
+        w.input_with(mut s, .Down { x: 300.0, y: 300.0 }, taller.vista.draw, hear)
+        w.input_with(mut s, .Up { x: 300.0, y: 300.0 }, taller.vista.draw, hear)
+    }
+    assert s.doc.cards.len() == 1
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    let x = s.doc.cards[0].x
+    w.input_with(mut s, .Down { x: 300.0, y: 300.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Move { x: 360.0, y: 300.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 360.0, y: 300.0 }, taller.vista.draw, hear)
+    assert near(s.doc.cards[0].x, x + 60.0)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    w.input_with(mut s, .Key { key: .Delete }, taller.vista.draw, hear)
+    assert s.doc.cards.len() == 0
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // La barra flotante mide 48 y está a 16 del fondo; un clic ahí no debe llegar al lienzo.
+    w.input_with(mut s, .Down { x: 640.0, y: 738.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 640.0, y: 738.0 }, taller.vista.draw, hear)
+    assert s.drag is .None && s.doc.cards.len() == 0
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // El botón de cerrar ocupa los últimos 46 puntos de la barra de título.
+    w.input_with(mut s, .Down { x: 1257.0, y: 20.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 1257.0, y: 20.0 }, taller.vista.draw, hear)
+    assert s.ask is .Close
+}
+
+test "soltar el cable en vacío crea la tarjeta conectada en un paso" {
+    let s = pair()
+    drag(mut s, 410.0, 300.0, 420.0, 305.0)
+    assert s.doc.cards.len() == 2 && s.doc.wires.len() == 0
+    drag(mut s, 410.0, 300.0, 500.0, 600.0)
+    assert s.doc.cards.len() == 3 && s.doc.wires.len() == 1 && s.editing == s.doc.cards[2].id
+    assert near(s.doc.cards[2].x, 500.0) && s.doc.wires[0].b == s.doc.cards[2].id
+    taller.vista.update(mut s, .Undo)
+    assert s.doc.cards.len() == 2 && s.doc.wires.len() == 0
+}
+
+test "escribir separa título y texto, y se deshace sin mover la tarjeta" {
+    let s = pair()
+    let id = s.doc.cards[0].id
+    drag(mut s, 300.0, 300.0, 340.0, 300.0)
+    let x = s.doc.cards[0].x
+    s.finish_edit(id, "El pueblo\nLlegan de noche.\nNadie abre.")
+    assert s.doc.cards[0].title == "El pueblo" && s.doc.cards[0].body == "Llegan de noche.\nNadie abre."
+    assert s.edit_text(0) == "El pueblo\nLlegan de noche.\nNadie abre."
+    taller.vista.update(mut s, .Undo)
+    assert s.doc.cards[0].title == "" && near(s.doc.cards[0].x, x)
+}
+
+test "forma y color cambian la selección y la próxima tarjeta" {
+    let s = pair()
+    taller.vista.update(mut s, .All)
+    taller.vista.update(mut s, .Shape { n: 3 })
+    taller.vista.update(mut s, .Color { n: 2 })
+    assert s.doc.cards[0].shape == 3 && s.doc.cards[1].color == 2
+    press(mut s, 300.0, 600.0, true, false)
+    assert s.doc.cards[2].shape == 3 && s.doc.cards[2].color == 2
+}
+
+test "mayúsculas y arrastrar selecciona lo que toca" {
+    let s = pair()
+    s.picked.clear()
+    press(mut s, 100.0, 100.0, false, true)
+    taller.vista.update(mut s, .Move { x: 350.0, y: 320.0 })
+    taller.vista.update(mut s, .Up)
+    assert s.picked.len() == 1 && s.picked[0] == s.doc.cards[0].id
+}
+
+test "guarda tras una pausa y luego apaga el reloj" {
+    let s = pair()
+    s.editing = 0
+    assert s.needs_clock() && !s.should_save()
+    for _ in 0..6u64 { taller.vista.update(mut s, .Tick) }
+    assert s.should_save()
+    s.saved(false)
+    assert s.status() is .Failed && s.needs_clock() && !s.should_save()
+    for _ in 0..6u64 { taller.vista.update(mut s, .Tick) }
+    assert s.should_save()
+    s.saved(true)
+    taller.vista.update(mut s, .Tick)
+    assert s.status() is .Saved && !s.needs_clock()
+}
+
+priv fn hear(mut s: taller.vista.App, move msg: taller.vista.Msg, move cmds: ui.Cmds<taller.vista.Msg>) -> ui.Cmds<taller.vista.Msg> {
+    taller.vista.update(mut s, msg)
+    cmds
+}
+
+test "lo que sigue a un personaje es su diálogo" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    taller.vista.update(mut s, .Create { n: 1, w: 1280.0, h: 800.0 })
+    s.finish_edit(s.doc.cards[0].id, "Amarie")
+    drag(mut s, 750.0, 400.0, 900.0, 500.0)
+    assert s.doc.cards.len() == 2 && s.doc.cards[1].kind == "dialogo" && s.caption(s.doc.cards[1]) == "Amarie dice"
+    s.picked = [s.doc.cards[1].id]
+    taller.vista.update(mut s, .Kind { n: 3 })
+    assert s.doc.cards[1].kind == "decision" && s.doc.cards[1].shape == 3
+}
+
+test "crear dos veces no las encima" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    taller.vista.update(mut s, .Create { n: 2, w: 1280.0, h: 800.0 })
+    taller.vista.update(mut s, .Create { n: 2, w: 1280.0, h: 800.0 })
+    assert s.doc.cards[1].x > s.doc.cards[0].x && s.doc.cards[1].y > s.doc.cards[0].y
+}

@@ -1,0 +1,51 @@
+# LYRK
+
+Lienzo para planear juegos: personajes, diálogos y decisiones en tarjetas unidas por cables, que Unity lee y actualiza
+solo. Es una app de escritorio ligera escrita en [Blood](https://github.com/anomalyco/blood) 0.0.20. Está en desarrollo
+y por ahora solo funciona en Windows.
+
+> La ventana, las carpetas y el menú de Unity todavía dicen «Taller», su nombre anterior.
+
+## Qué hace hoy
+
+- **Tarjetas** de nota, personaje, diálogo y decisión, con colores, copiar, deshacer y rehacer.
+- **Cables:** arrastra desde el punto azul de una tarjeta para crear la siguiente.
+- **Guardado automático** en un JSON legible, con copia por si el archivo se daña.
+- **Personajes en pixel art:** crea sus hojas de sprites con Antigravity, usando tu propia sesión y tu propia cuota.
+  LYRK no lee ni guarda esa sesión.
+- **Unity:** un paquete convierte cada lienzo en un recurso con diálogos, opciones y animaciones ya cortadas.
+
+## Cómo funciona
+
+```
+app (lienzo) ──▶ lienzo.json + personajes/*.png ──▶ paquete de Unity ──▶ tu juego
+     └──▶ personajes/generar.py ──▶ Antigravity ──▶ limpiar.py (fondo, píxeles y paleta)
+```
+
+| Carpeta | Contenido |
+|---|---|
+| `app/` | La ventana, el modelo de datos y el guardado. `app/c/` tiene lo que Blood aún no ofrece en Windows |
+| `personajes/` | Genera la hoja y la convierte en pixel art con transparencia |
+| `unity/com.taller.lienzo/` | Paquete para Unity 6000.3. Su [guía](unity/com.taller.lienzo/README.md) explica cómo usarlo |
+| `parches/` | Cambios que Blood 0.0.20 necesita para la ventana en Windows |
+
+El lienzo solo pasa datos: nunca escribe en tu proyecto de Unity ni ejecuta el juego.
+
+## Compilar
+
+Necesitas Blood 0.0.20 con su código fuente, LLVM y Python con Pillow y NumPy.
+
+```sh
+export BLOOD_DIR=/ruta/a/blood
+git -C "$BLOOD_DIR" apply "$PWD/parches/blood-0.0.20-windows.patch"   # una sola vez
+./construir.sh revisar    # revisa el código
+./construir.sh probar     # pruebas
+./construir.sh compilar   # crea lyrk.exe
+```
+
+## Falta
+
+- Probar el paquete dentro del editor de Unity.
+- Linux y macOS.
+
+El código de terceros y sus licencias están en [AVISOS.md](AVISOS.md).

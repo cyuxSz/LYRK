@@ -1,0 +1,25 @@
+/// `taller`: lienzo de planeación para juegos. Tarjetas y cables en un archivo JSON legible.
+Package {
+    name: "taller"
+    src: "."
+    entry: "taller.main"
+    deps: [
+        Dep { name: "ui", allow_ffi: true },
+        Dep { name: "ui.app", allow_ffi: true },
+        Dep { name: "ui.desktop", allow_ffi: true },
+        Dep { name: "ui.tokens" },
+        Dep { name: "image" },
+    ]
+    ffi: Ffi {
+        symbols: ["taller_*"]
+        windows: Link {
+            c_sources: ["c/ventana.c"]
+            c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
+            libs: ["user32", "gdi32"]
+        }
+    }
+    batches: [
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["apps/taller/*_tests.blood"] }
+        Batch { name: "taller", include: ["apps/taller/*.blood"] }
+    ]
+}

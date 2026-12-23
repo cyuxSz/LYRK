@@ -1,0 +1,139 @@
+namespace taller.modelo_tests
+
+priv fn near(a: f32, b: f32) -> bool { let d = a - b; d < 0.01 && d > 0.0 - 0.01 }
+
+priv fn trio() -> taller.modelo.Doc {
+    let d = taller.modelo.Doc.new()
+    let a = d.add(0, 0, 0.0, 0.0, "Pueblo")
+    let b = d.add(1, 0, 300.0, 0.0, "¿Ayudar?")
+    let c = d.add(2, 0, 600.0, 0.0, "Amarie")
+    d.toggle_wire(a, b)
+    d.toggle_wire(b, c)
+    d
+}
+
+test "borrar quita los cables y deshacer lo devuelve todo" {
+    let d = trio()
+    d.remove([2])
+    assert d.cards.len() == 2 && d.wires.len() == 0
+    assert d.undo_step()
+    assert d.cards.len() == 3 && d.wires.len() == 2
+    let .Some(i) = d.find(2) else { assert false; return }
+    assert d.cards[i].title == "¿Ayudar?"
+    assert d.redo_step()
+    assert d.cards.len() == 2 && d.wires.len() == 0
+}
+
+test "deshacer hasta el inicio y rehacer hasta el final" {
+    let d = trio()
+    let full = d.to_json()
+    let n: u64 = 0
+    while d.undo_step() { n += 1 }
+    assert n == 5 && d.cards.len() == 0 && d.wires.len() == 0
+    while d.redo_step() { }
+    assert d.to_json() == full
+}
+
+test "un arrastre cuenta como un solo paso" {
+    let d = trio()
+    for _ in 0..10u64 { d.nudge([1, 2], 5.0, 2.0) }
+    d.commit_move([1, 2], 50.0, 20.0)
+    assert near(d.cards[0].x, 50.0) && near(d.cards[1].x, 350.0) && near(d.cards[2].x, 600.0)
+    assert d.undo_step()
+    assert near(d.cards[0].x, 0.0) && near(d.cards[0].y, 0.0) && near(d.cards[1].x, 300.0)
+}
+
+test "teclear seguido se deshace junto" {
+    let d = trio()
+    for t in ["P", "Pu", "Puerto"] { d.edit(taller.modelo.Card { title: t.clone(), ..d.cards[0].clone() }, t != "P") }
+    assert d.cards[0].title == "Puerto"
+    assert d.undo_step()
+    assert d.cards[0].title == "Pueblo"
+}
+
+test "un cable repetido se quita y uno a sí misma no existe" {
+    let d = trio()
+    d.toggle_wire(1, 2)
+    assert d.wires.len() == 1
+    d.toggle_wire(3, 3)
+    d.toggle_wire(1, 99)
+    assert d.wires.len() == 1
+}
+
+test "guardar y abrir conserva todo, también acentos y comillas" {
+    let d = trio()
+    d.edit(taller.modelo.Card { body: "Dijo \"no\" \\ canción ñ 🎮", ..d.cards[2].clone() }, false)
+    let text = d.to_json()
+    let e = try { taller.modelo.from_json(text)? } catch { _ => { assert false; return } }
+    assert e.to_json() == text
+    assert e.add(0, 0, 0.0, 0.0, "nueva") == 4
+}
+
+priv fn why(text: str) -> Option<taller.modelo.LoadError> {
+    try { let _ = taller.modelo.from_json(text)?; .None } catch { e => .Some(e) }
+}
+
+test "un archivo dañado se rechaza" {
+    assert why("{ hola") is .Some(.NotJson)
+    assert why("{\"formato\":9,\"tarjetas\":[],\"cables\":[]}") is .Some(.NewerFormat)
+    let c = "{\"id\":1,\"shape\":0,\"color\":0,\"x\":0,\"y\":0,\"title\":\"a\",\"body\":\"\"}"
+    assert why("{\"formato\":1,\"tarjetas\":[$c,$c],\"cables\":[]}") is .Some(.RepeatedId)
+    assert why("{\"formato\":1,\"tarjetas\":[$c],\"cables\":[{\"a\":1,\"b\":7}]}") is .Some(.LostWire)
+}
+
+test "el zoom deja quieto el punto bajo el cursor" {
+    let c = taller.modelo.Camera { x: 40.0, y: 0.0 - 25.0 }
+    let (wx, wy) = c.to_world(500.0, 300.0)
+    for by in [3i64, -7i64, 40i64, -60i64] {
+        c = c.zoom_at(500.0, 300.0, by)
+        let (x, y) = c.to_world(500.0, 300.0)
+        assert near(x, wx) && near(y, wy)
+    }
+    assert c.step == taller.modelo.MIN_STEP
+}
+
+test "tocar elige la tarjeta de arriba" {
+    let d = trio()
+    let top = d.add(0, 0, 10.0, 10.0, "encima")
+    assert d.hit(50.0, 50.0) is .Some(4) && top == 4
+    assert d.hit(5.0, 5.0) is .Some(1)
+    assert d.hit(250.0, 50.0) is .None
+    assert d.inside(0.0, 0.0, 310.0, 10.0).len() == 2
+}
+
+test "deshacer tiene tope" {
+    let d = taller.modelo.Doc.new()
+    for i in 0..250u64 { let _ = d.add(0, 0, i.to_f32(), 0.0, "t") }
+    let n: u64 = 0
+    while d.undo_step() { n += 1 }
+    assert n == taller.modelo.MAX_UNDO && d.cards.len() == 50
+}
+
+test "crear conectada y cambiar estilo son un paso cada uno" {
+    let d = trio()
+    let id = d.add_linked(3, 1, 2, 900.0, 0.0)
+    assert d.wires.len() == 3
+    d.restyle([1, id], .None, .Some(5))
+    assert d.cards[0].color == 5 && d.cards[0].shape == 0 && d.cards[3].color == 5 && d.cards[3].shape == 1
+    assert d.undo_step() && d.cards[0].color == 0 && d.cards[3].color == 2
+    assert d.undo_step() && d.cards.len() == 3 && d.wires.len() == 2
+}
+
+test "abre archivos del formato anterior y no reusa ids borrados" {
+    let old = "{\"formato\":1,\"tarjetas\":[{\"id\":7,\"shape\":0,\"color\":0,\"x\":0.0,\"y\":0.0,\"title\":\"A\",\"body\":\"\"}],\"cables\":[]}"
+    let d = try { taller.modelo.from_json(old)? } catch { _ => { assert false; return } }
+    assert d.cards[0].kind == "nota" && d.cards[0].sheet == ""
+    let gone = d.add(0, 0, 0.0, 0.0, "B")
+    d.remove([gone])
+    let again = try { taller.modelo.from_json(d.to_json())? } catch { _ => { assert false; return } }
+    assert again.add(0, 0, 0.0, 0.0, "C") == gone + 1
+}
+
+test "un cable desde un personaje dice quién habla" {
+    let d = trio()
+    d.set_kind([1], "personaje")
+    d.set_kind([2, 3], "dialogo")
+    assert d.speaker(2) is .Some(i) && d.cards[i].id == 1
+    assert d.speaker(3) is .None
+    assert d.undo_step() && d.cards[1].kind == "nota" && d.cards[2].kind == "nota"
+}

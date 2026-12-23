@@ -1,0 +1,111 @@
+using System;
+using System.IO;
+using NUnit.Framework;
+using Taller.Editor;
+using UnityEditor;
+using UnityEngine;
+
+namespace Taller.Tests
+{
+    public class PruebasLienzo
+    {
+        const string Json = @"{""formato"":2,""tarjetas"":[
+            {""id"":1,""x"":0,""y"":0,""title"":""Amarie"",""body"":"""",""kind"":""personaje"",""sheet"":""""},
+            {""id"":2,""x"":300,""y"":0,""title"":""Saludo"",""body"":""Hola."",""kind"":""dialogo""},
+            {""id"":3,""x"":600,""y"":0,""title"":""¿Abren?"",""body"":"""",""kind"":""decision""},
+            {""id"":4,""x"":900,""y"":200,""title"":""No"",""body"":""Se van."",""kind"":""dialogo""},
+            {""id"":5,""x"":900,""y"":0,""title"":""Sí"",""body"":""Entran."",""kind"":""dialogo""}],
+            ""cables"":[{""a"":1,""b"":2},{""a"":2,""b"":3},{""a"":3,""b"":4},{""a"":3,""b"":5}],""siguiente"":6}";
+
+        static Lienzo Abrir(string json)
+        {
+            var l = ScriptableObject.CreateInstance<Lienzo>();
+            l.Leer(json);
+            return l;
+        }
+
+        [Test]
+        public void LeeQuienHablaYLasOpcionesDeArribaAbajo()
+        {
+            var l = Abrir(Json);
+            Assert.AreEqual(2, l.Inicio().id);
+            Assert.AreEqual("Amarie", l.Buscar(l.Buscar(2).quien).titulo);
+            var d = l.Buscar(3);
+            Assert.AreEqual(Tipo.Decision, d.tipo);
+            Assert.AreEqual("Sí", d.salidas[0].texto);
+            Assert.AreEqual("No", d.salidas[1].texto);
+        }
+
+        [Test]
+        public void RechazaArchivosDanados()
+        {
+            Assert.Throws<FormatException>(() => Abrir("{no"));
+            Assert.Throws<FormatException>(() => Abrir("{}"));
+            Assert.Throws<FormatException>(() => Abrir(Json.Replace("\"formato\":2", "\"formato\":99")));
+            Assert.Throws<FormatException>(() => Abrir(Json.Replace("\"b\":5", "\"b\":77")));
+        }
+
+        [Test]
+        public void CambiarUnDialogoLlegaAlMismoAsset()
+        {
+            string carpeta = Path.Combine(Path.GetTempPath(), "taller-prueba-" + Guid.NewGuid().ToString("N"));
+            string nombre = "prueba-" + Guid.NewGuid().ToString("N");
+            string archivo = Path.Combine(carpeta, nombre + ".json"), asset = $"{Sincronizar.Destino}/{nombre}.taller";
+            Directory.CreateDirectory(carpeta);
+            try
+            {
+                File.WriteAllText(archivo, Json);
+                Assert.AreEqual(1, Sincronizar.Traer(carpeta));
+                Assert.AreEqual("Hola.", AssetDatabase.LoadAssetAtPath<Lienzo>(asset).Buscar(2).texto);
+                string guid = AssetDatabase.AssetPathToGUID(asset);
+                Assert.AreEqual(0, Sincronizar.Traer(carpeta));
+                File.WriteAllText(archivo, Json.Replace("Hola.", "Buenas noches."));
+                Assert.AreEqual(1, Sincronizar.Traer(carpeta));
+                Assert.AreEqual("Buenas noches.", AssetDatabase.LoadAssetAtPath<Lienzo>(asset).Buscar(2).texto);
+                Assert.AreEqual(guid, AssetDatabase.AssetPathToGUID(asset));
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(asset);
+                Directory.Delete(carpeta, true);
+            }
+        }
+
+        [Test]
+        public void ElPersonajeTraeTodasSusAcciones()
+        {
+            string id = Guid.NewGuid().ToString("N"), carpeta = Path.Combine(Path.GetTempPath(), "taller-prueba-" + id);
+            string suya = Path.Combine(carpeta, "personajes", id), asset = $"{Sincronizar.Destino}/{id}.taller";
+            Directory.CreateDirectory(suya);
+            try
+            {
+                Hoja(suya, "espera", 10);
+                File.WriteAllText(Path.Combine(carpeta, id + ".json"), Json.Replace("\"sheet\":\"\"", $"\"sheet\":\"personajes/{id}/espera.png\""));
+                Sincronizar.Traer(carpeta);
+                Assert.AreEqual(1, AssetDatabase.LoadAssetAtPath<Lienzo>(asset).Buscar(1).acciones.Count);
+                Hoja(suya, "caminar", 12);
+                Sincronizar.Traer(carpeta);
+                var p = AssetDatabase.LoadAssetAtPath<Lienzo>(asset).Buscar(1);
+                Assert.AreEqual("espera", p.acciones[0].nombre);
+                var c = p.BuscarAccion("caminar");
+                Assert.AreEqual(3, c.cuadros.Length);
+                Assert.AreEqual(new Rect(12, 0, 12, 20), c.cuadros[1].rect);
+                Assert.AreEqual(new Vector2(4, 1), c.cuadros[1].pivot);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(asset);
+                AssetDatabase.DeleteAsset($"{Sincronizar.Destino}/personajes/{id}");
+                Directory.Delete(carpeta, true);
+            }
+        }
+
+        static void Hoja(string carpeta, string accion, int ancho)
+        {
+            var t = new Texture2D(ancho * 3, 20);
+            File.WriteAllBytes(Path.Combine(carpeta, accion + ".png"), t.EncodeToPNG());
+            File.WriteAllText(Path.Combine(carpeta, accion + ".json"), $"{{\"version\":1,\"cuadro\":{{\"ancho\":{ancho},\"alto\":20}},\"ancla\":{{\"x\":4,\"y\":1}},\"acciones\":[{{\"nombre\":\"{accion}\",\"desde\":0,\"cuadros\":3,\"ms\":120,\"repetir\":true}}]}}");
+            UnityEngine.Object.DestroyImmediate(t);
+        }
+    }
+}

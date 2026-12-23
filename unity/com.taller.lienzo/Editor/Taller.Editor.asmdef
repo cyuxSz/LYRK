@@ -1,0 +1,1 @@
+{ "name": "Taller.Editor", "rootNamespace": "Taller.Editor", "references": ["Taller", "Unity.2D.Sprite.Editor"], "includePlatforms": ["Editor"], "autoReferenced": true }

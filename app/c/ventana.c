@@ -1,0 +1,373 @@
+// Lo que Blood no ofrece en Windows: marco propio, una sola instancia y un campo de texto de varias líneas.
+#include <windows.h>
+#include <windowsx.h>
+#include <stdint.h>
+#include <math.h>
+#include <wchar.h>
+
+#define BARRA 40   // Alto de la barra de título en puntos; igual que BAR en vista.blood.
+#define BOTON 46   // Ancho de cada botón de ventana; igual que WIN_BTN.
+#define MENU 140   // «Nuevo» y «Abrir», a la izquierda de la barra.
+#define BORDE 6
+#define MAX_TEXTO 65536
+
+static HWND g_win, g_caja, g_edit;
+static WNDPROC g_win_proc, g_edit_proc;
+static HBRUSH g_fondo;
+static COLORREF g_color_fondo, g_color_texto;
+static HFONT g_letra;
+static wchar_t g_texto[MAX_TEXTO];
+static int g_estado;   // 0 cerrado, 1 escribiendo, 2 terminado y sin recoger.
+
+static double escala(HWND h) { UINT d = GetDpiForWindow(h); return d >= 48 ? d / 96.0 : 1.0; }
+
+static void terminar(void) {
+    if (g_estado != 1) return;
+    GetWindowTextW(g_edit, g_texto, MAX_TEXTO);
+    g_estado = 2;
+}
+
+static int zona(HWND h, LPARAM lp) {
+    POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+    RECT r;
+    ScreenToClient(h, &p);
+    GetClientRect(h, &r);
+    double k = escala(h);
+    if (!IsZoomed(h) && p.y >= 0 && p.y < BORDE * k) {
+        if (p.x < BORDE * 2 * k) return HTTOPLEFT;
+        if (p.x > r.right - BORDE * 2 * k) return HTTOPRIGHT;
+        return HTTOP;
+    }
+    if (p.y < 0 || p.y >= BARRA * k) return HTCLIENT;
+    double desde = r.right - p.x;
+    if (p.x < MENU * k) return HTCLIENT;
+    if (desde > BOTON * 3 * k) return HTCAPTION;
+    // Decir «maximizar» hace que Windows 11 muestre su menú de acomodo.
+    return desde > BOTON * k && desde <= BOTON * 2 * k ? HTMAXBUTTON : HTCLIENT;
+}
+
+static LRESULT CALLBACK marco(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+        case WM_NCCALCSIZE: {
+            if (!wp) break;
+            RECT *r = &((NCCALCSIZE_PARAMS *)lp)->rgrc[0];
+            LONG arriba = r->top;
+            CallWindowProcW(g_win_proc, h, m, wp, lp);
+            UINT d = GetDpiForWindow(h);
+            r->top = arriba + (IsZoomed(h) ? GetSystemMetricsForDpi(SM_CYFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d) : 0);
+            return 0;
+        }
+        case WM_NCHITTEST: {
+            LRESULT r = CallWindowProcW(g_win_proc, h, m, wp, lp);
+            return r == HTCLIENT || r == HTCAPTION || r == HTTOP ? zona(h, lp) : r;
+        }
+        case WM_NCMOUSEMOVE:
+            if (wp == HTMAXBUTTON) {
+                // Para que Blood ilumine el botón, que para Windows no es parte del contenido.
+                POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+                ScreenToClient(h, &p);
+                TRACKMOUSEEVENT t = { sizeof t, TME_LEAVE | TME_NONCLIENT, h, 0 };
+                TrackMouseEvent(&t);
+                CallWindowProcW(g_win_proc, h, WM_MOUSEMOVE, 0, MAKELPARAM(p.x, p.y));
+                return 0;
+            }
+            break;
+        case WM_NCMOUSELEAVE: CallWindowProcW(g_win_proc, h, WM_MOUSELEAVE, 0, 0); break;
+        case WM_NCLBUTTONDOWN: case WM_NCLBUTTONDBLCLK: if (wp == HTMAXBUTTON) return 0; break;
+        case WM_NCLBUTTONUP:
+            if (wp == HTMAXBUTTON) { ShowWindow(h, IsZoomed(h) ? SW_RESTORE : SW_MAXIMIZE); return 0; }
+            break;
+        case WM_GETMINMAXINFO: {
+            LRESULT r = CallWindowProcW(g_win_proc, h, m, wp, lp);
+            MINMAXINFO *i = (MINMAXINFO *)lp;
+            double k = escala(h);
+            i->ptMinTrackSize.x = (LONG)(760 * k);
+            i->ptMinTrackSize.y = (LONG)(480 * k);
+            return r;
+        }
+        case WM_NCDESTROY: g_win = NULL; break;
+    }
+    return CallWindowProcW(g_win_proc, h, m, wp, lp);
+}
+
+// Se engancha antes de que la ventana exista, para que nunca se vea el marco de Windows.
+static LRESULT CALLBACK al_crear(int code, WPARAM wp, LPARAM lp) {
+    if (code == HCBT_CREATEWND) {
+        wchar_t clase[64];
+        HWND h = (HWND)wp;
+        if (GetClassNameW(h, clase, 64) && !wcscmp(clase, L"BloodUiWindowClass")) {
+            g_win = h;
+            g_win_proc = (WNDPROC)SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)marco);
+        }
+    }
+    return CallNextHookEx(NULL, code, wp, lp);
+}
+
+/// 1 si esta es la única copia abierta; si no, trae la otra al frente y devuelve 0.
+int32_t taller_prepare(void) {
+    CreateMutexW(NULL, FALSE, L"Local\\TallerLienzo");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        HWND otra = FindWindowW(L"BloodUiWindowClass", L"Taller");
+        if (otra) { if (IsIconic(otra)) ShowWindow(otra, SW_RESTORE); SetForegroundWindow(otra); }
+        return 0;
+    }
+    SetWindowsHookExW(WH_CBT, al_crear, NULL, GetCurrentThreadId());
+    return 1;
+}
+
+void taller_icon(void) {
+    if (!g_win) return;
+    for (int grande = 0; grande < 2; grande++) {
+        int n = GetSystemMetricsForDpi(grande ? SM_CXICON : SM_CXSMICON, GetDpiForWindow(g_win));
+        HANDLE i = LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, n, n, 0);
+        if (i) SendMessageW(g_win, WM_SETICON, (WPARAM)grande, (LPARAM)i);
+    }
+}
+
+/// 0 minimiza, 1 maximiza o restaura, 2 cierra.
+void taller_window(int32_t que) {
+    if (!g_win) return;
+    if (que == 0) ShowWindow(g_win, SW_MINIMIZE);
+    if (que == 1) ShowWindow(g_win, IsZoomed(g_win) ? SW_RESTORE : SW_MAXIMIZE);
+    if (que == 2) PostMessageW(g_win, WM_CLOSE, 0, 0);
+}
+
+void taller_alert(const uint8_t *texto, uint64_t largo) {
+    wchar_t w[1024];
+    int n = largo < 1000 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, w, 1000) : 0;
+    w[n] = 0;
+    MessageBoxW(g_win, w, L"Taller", MB_OK | MB_ICONWARNING);
+}
+
+int32_t taller_maximized(void) { return g_win && IsZoomed(g_win); }
+
+static LRESULT CALLBACK teclas(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    bool ctrl = GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0;
+    if (m == WM_KEYDOWN && (wp == VK_ESCAPE || (wp == VK_RETURN && ctrl))) {
+        terminar();
+        SetForegroundWindow(g_win);
+        SetFocus(g_win);
+        return 0;
+    }
+    if (m == WM_KEYDOWN && wp == 'A' && ctrl) { SendMessageW(h, EM_SETSEL, 0, -1); return 0; }
+    // Esc, Ctrl+Enter y Ctrl+A también llegan como letra y harían sonar el aviso de Windows.
+    if (m == WM_CHAR && (wp == 27 || wp == 1 || (wp == 10 && ctrl))) return 0;
+    if (m == WM_KILLFOCUS) terminar();
+    return CallWindowProcW(g_edit_proc, h, m, wp, lp);
+}
+
+static LRESULT CALLBACK caja(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == WM_CTLCOLOREDIT) {
+        SetTextColor((HDC)wp, g_color_texto);
+        SetBkColor((HDC)wp, g_color_fondo);
+        return (LRESULT)g_fondo;
+    }
+    if (m == WM_CLOSE) { terminar(); if (g_win) PostMessageW(g_win, WM_CLOSE, 0, 0); return 0; }
+    if (m == WM_SETFOCUS) { SetFocus(g_edit); return 0; }
+    if (m == WM_DESTROY) terminar();
+    return DefWindowProcW(h, m, wp, lp);
+}
+
+static void quitar(void) {
+    if (g_caja) DestroyWindow(g_caja);
+    if (g_fondo) DeleteObject(g_fondo);
+    if (g_letra) DeleteObject(g_letra);
+    g_caja = g_edit = NULL; g_fondo = NULL; g_letra = NULL;
+}
+
+static COLORREF bgr(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
+
+/// Abre el campo sobre la tarjeta. Medidas en puntos de la ventana y colores 0xRRGGBB.
+int32_t taller_edit_open(double x, double y, double w, double h, double letra, uint32_t fondo, uint32_t tinta, int32_t centrado, const uint8_t *texto, uint64_t largo) {
+    if (!g_win || g_estado == 1 || largo > MAX_TEXTO / 2) return 0;
+    quitar();
+    static bool lista;
+    if (!lista) {
+        WNDCLASSW c = { .lpfnWndProc = caja, .hInstance = GetModuleHandleW(NULL), .hCursor = LoadCursorW(NULL, IDC_IBEAM), .lpszClassName = L"TallerTexto" };
+        RegisterClassW(&c);
+        lista = true;
+    }
+    double k = escala(g_win);
+    POINT p = { (LONG)lround(x * k), (LONG)lround(y * k) };
+    ClientToScreen(g_win, &p);
+    int pw = (int)lround(w * k), ph = (int)lround(h * k);
+    g_color_fondo = bgr(fondo);
+    g_color_texto = bgr(tinta);
+    g_fondo = CreateSolidBrush(g_color_fondo);
+    g_letra = CreateFontW(-(int)lround(letra * k), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    g_caja = CreateWindowExW(WS_EX_TOOLWINDOW, L"TallerTexto", L"", WS_POPUP | WS_CLIPCHILDREN, p.x, p.y, pw, ph, g_win, NULL, GetModuleHandleW(NULL), NULL);
+    if (!g_caja) return 0;
+    SetClassLongPtrW(g_caja, GCLP_HBRBACKGROUND, 0);
+    g_edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | (centrado ? ES_CENTER : 0), 0, 0, pw, ph, g_caja, NULL, GetModuleHandleW(NULL), NULL);
+    if (!g_edit) { quitar(); return 0; }
+    g_edit_proc = (WNDPROC)SetWindowLongPtrW(g_edit, GWLP_WNDPROC, (LONG_PTR)teclas);
+    SendMessageW(g_edit, EM_SETLIMITTEXT, MAX_TEXTO / 2, 0);
+    SendMessageW(g_edit, WM_SETFONT, (WPARAM)g_letra, 0);
+    SendMessageW(g_edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
+    // El campo de Windows separa renglones con \r\n y el lienzo con \n.
+    static wchar_t crudo[MAX_TEXTO];
+    int n = largo ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, crudo, MAX_TEXTO / 2) : 0;
+    int j = 0;
+    for (int i = 0; i < n; i++) { if (crudo[i] == L'\n') g_texto[j++] = L'\r'; g_texto[j++] = crudo[i]; }
+    g_texto[j] = 0;
+    SetWindowTextW(g_edit, g_texto);
+    SendMessageW(g_edit, EM_SETSEL, (WPARAM)j, (LPARAM)j);
+    g_estado = 1;
+    ShowWindow(g_caja, SW_SHOW);
+    SetFocus(g_edit);
+    return 1;
+}
+
+int32_t taller_edit_state(void) { return g_estado; }
+
+void taller_edit_finish(void) { terminar(); }
+
+/// Entrega el texto y quita el campo. Devuelve los bytes escritos en `out`.
+uint64_t taller_edit_take(uint8_t *out, uint64_t cap) {
+    if (g_estado != 2) return 0;
+    g_estado = 0;
+    int j = 0;
+    for (int i = 0; g_texto[i]; i++) if (g_texto[i] != L'\r') g_texto[j++] = g_texto[i];
+    int n = j ? WideCharToMultiByte(CP_UTF8, 0, g_texto, j, (char *)out, (int)cap, NULL, NULL) : 0;
+    quitar();
+    return (uint64_t)n;
+}
+
+// ---- Programa aparte que crea personajes: corre sin ventana y se puede cancelar. ----
+
+static HANDLE g_trabajo, g_proceso;
+static wchar_t g_registro[MAX_PATH], g_generador[MAX_PATH];
+
+static int ancho(const uint8_t *s, uint64_t n, wchar_t *w, int cap) {
+    int k = n && n < (uint64_t)cap ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)s, (int)n, w, cap - 1) : 0;
+    w[k] = 0;
+    return k;
+}
+
+/// 1 si el generador está junto a la app o en la carpeta de arriba.
+int32_t taller_maker(void) {
+    wchar_t aqui[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, aqui, MAX_PATH);
+    if (!n || n >= MAX_PATH) return 0;
+    for (int subir = 0; subir < 2; subir++) {
+        wchar_t *barra = wcsrchr(aqui, L'\\');
+        if (!barra) return 0;
+        *barra = 0;
+        if (swprintf(g_generador, MAX_PATH, L"%ls\\personajes\\generar.py", aqui) > 0 && GetFileAttributesW(g_generador) != INVALID_FILE_ATTRIBUTES) return 1;
+    }
+    g_generador[0] = 0;
+    return 0;
+}
+
+// Comillas de Windows: una barra solo se duplica si queda antes de una comilla.
+static int citar(wchar_t *out, int at, int cap, const wchar_t *s) {
+    if (at + (int)wcslen(s) * 2 + 4 > cap) return -1;
+    if (at) out[at++] = L' ';
+    out[at++] = L'"';
+    for (int barras = 0;; s++) {
+        if (*s == L'\\') { barras++; out[at++] = *s; continue; }
+        if (!*s || *s == L'"') for (; barras > 0; barras--) out[at++] = L'\\';
+        barras = 0;
+        if (!*s) break;
+        if (*s == L'"') out[at++] = L'\\';
+        out[at++] = *s;
+    }
+    out[at++] = L'"';
+    out[at] = 0;
+    return at;
+}
+
+void taller_make_stop(void) {
+    if (g_trabajo) CloseHandle(g_trabajo);   // Cierra también lo que el generador haya abierto.
+    if (g_proceso) CloseHandle(g_proceso);
+    g_trabajo = g_proceso = NULL;
+}
+
+/// Crea una acción. `ref` vacía es personaje nuevo. Devuelve 1 si arrancó.
+int32_t taller_make(const uint8_t *desc, uint64_t dn, const uint8_t *dir, uint64_t rn, const uint8_t *accion, uint64_t an, const uint8_t *ref, uint64_t fn) {
+    static wchar_t linea[16384], d[4096], r[MAX_PATH], a[64], f[MAX_PATH];
+    if (g_proceso || !g_generador[0]) return 0;
+    if ((dn && !ancho(desc, dn, d, 4096)) || !ancho(dir, rn, r, MAX_PATH) || !ancho(accion, an, a, 64) || (fn && !ancho(ref, fn, f, MAX_PATH))) return 0;
+    if (!dn) d[0] = 0;
+    const wchar_t *partes[] = { L"python", g_generador, d, r, L"--accion", a, L"--cuadros", L"4", L"--referencia", f };
+    int at = 0;
+    for (int i = 0; i < (fn ? 10 : 8); i++) { at = citar(linea, at, 16384, partes[i]); if (at < 0) return 0; }
+
+    wchar_t temp[MAX_PATH];
+    if (!GetTempPathW(MAX_PATH, temp) || !GetTempFileNameW(temp, L"tal", 0, g_registro)) return 0;
+    SECURITY_ATTRIBUTES hereda = { sizeof hereda, NULL, TRUE };
+    HANDLE log = CreateFileW(g_registro, GENERIC_WRITE, FILE_SHARE_READ, &hereda, CREATE_ALWAYS, 0, NULL);
+    if (log == INVALID_HANDLE_VALUE) return 0;
+    HANDLE nada = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &hereda, OPEN_EXISTING, 0, NULL);
+    STARTUPINFOW si = { .cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = nada, .hStdOutput = nada, .hStdError = log };
+    PROCESS_INFORMATION pi = { 0 };
+    g_trabajo = CreateJobObjectW(NULL, NULL);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = { .BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE };
+    SetInformationJobObject(g_trabajo, JobObjectExtendedLimitInformation, &lim, sizeof lim);
+    SetEnvironmentVariableW(L"PYTHONIOENCODING", L"utf-8");
+    BOOL ok = CreateProcessW(NULL, linea, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, NULL, &si, &pi);
+    CloseHandle(log);
+    CloseHandle(nada);
+    if (!ok) { taller_make_stop(); DeleteFileW(g_registro); return 0; }
+    AssignProcessToJobObject(g_trabajo, pi.hProcess);
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    g_proceso = pi.hProcess;
+    return 1;
+}
+
+/// 0 nada, 1 trabajando, 2 salió bien, 3 falló.
+int32_t taller_make_state(void) {
+    if (!g_proceso) return 0;
+    if (WaitForSingleObject(g_proceso, 0) == WAIT_TIMEOUT) return 1;
+    DWORD c = 1;
+    GetExitCodeProcess(g_proceso, &c);
+    return c == 0 ? 2 : 3;
+}
+
+/// Cierra el trabajo y entrega el final de lo que dijo el generador, en UTF-8.
+uint64_t taller_make_end(uint8_t *out, uint64_t cap) {
+    taller_make_stop();
+    DWORD n = 0;
+    HANDLE f = CreateFileW(g_registro, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        LARGE_INTEGER t;
+        if (GetFileSizeEx(f, &t) && t.QuadPart > 600) SetFilePointer(f, -600, NULL, FILE_END);
+        if (!ReadFile(f, out, cap < 600 ? (DWORD)cap : 600, &n, NULL)) n = 0;
+        CloseHandle(f);
+    }
+    DeleteFileW(g_registro);
+    return n;
+}
+
+/// Copia `png` a la carpeta `a`, con su JSON, y las demás hojas de su carpeta que también tengan JSON.
+int32_t taller_adopt(const uint8_t *png, uint64_t pn, const uint8_t *a, uint64_t an) {
+    static wchar_t de[MAX_PATH], hacia[MAX_PATH], x[MAX_PATH], y[MAX_PATH];
+    if (!ancho(png, pn, de, MAX_PATH) || !ancho(a, an, hacia, MAX_PATH)) return 0;
+    for (wchar_t *p = de; *p; p++) if (*p == L'/') *p = L'\\';
+    wchar_t *nombre = wcsrchr(de, L'\\');
+    if (!nombre) return 0;
+    *nombre++ = 0;
+    swprintf(x, MAX_PATH, L"%ls\\%ls", de, nombre);
+    swprintf(y, MAX_PATH, L"%ls\\%ls", hacia, nombre);
+    if (!CopyFileW(x, y, FALSE)) return 0;
+    WIN32_FIND_DATAW w;
+    swprintf(x, MAX_PATH, L"%ls\\*.json", de);
+    HANDLE h = FindFirstFileW(x, &w);
+    if (h == INVALID_HANDLE_VALUE) return 1;
+    do {
+        wchar_t *punto = wcsrchr(w.cFileName, L'.');
+        if (!punto) continue;
+        *punto = 0;
+        swprintf(x, MAX_PATH, L"%ls\\%ls.png", de, w.cFileName);
+        if (GetFileAttributesW(x) == INVALID_FILE_ATTRIBUTES) continue;
+        static const wchar_t *const tipos[] = { L"png", L"json", L"crudo.jpg" };
+        for (int i = 0; i < 3; i++) {
+            swprintf(x, MAX_PATH, L"%ls\\%ls.%ls", de, w.cFileName, tipos[i]);
+            swprintf(y, MAX_PATH, L"%ls\\%ls.%ls", hacia, w.cFileName, tipos[i]);
+            CopyFileW(x, y, FALSE);
+        }
+    } while (FindNextFileW(h, &w));
+    FindClose(h);
+    return 1;
+}

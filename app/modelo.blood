@@ -1,0 +1,341 @@
+/// Datos del lienzo sin nada de interfaz: tarjetas, cables, deshacer y archivo.
+namespace taller.modelo
+
+pub const CARD_W: f32 = 220.0
+pub const CARD_H: f32 = 130.0
+/// Pasos que se pueden deshacer; los más viejos se sueltan para no gastar RAM.
+pub const MAX_UNDO: u64 = 200
+pub const FORMAT: u64 = 2
+
+@derive(std.Json, Eq, Show)
+pub struct Card {
+    pub id: u64
+    pub shape: u64
+    pub color: u64
+    pub x: f32
+    pub y: f32
+    pub title: str
+    pub body: str
+    /// Qué es para el juego: uno de `KINDS`.
+    pub kind: str = "nota"
+    /// Hoja de sprites de un personaje, relativa a la carpeta del lienzo.
+    pub sheet: str = ""
+}
+
+pub const KINDS: [str; 4] = ["nota", "personaje", "dialogo", "decision"]
+
+/// Forma y color con que nace cada tipo.
+pub fn look(kind: str) -> (u64, u64) {
+    if kind == "personaje" { return (0, 6) }
+    if kind == "dialogo" { return (0, 1) }
+    if kind == "decision" { return (3, 3) }
+    (0, 0)
+}
+
+@derive(std.Json, Eq, Show, Copy)
+pub struct Wire { pub a: u64, pub b: u64 }
+
+@derive(std.Json)
+pub struct Saved {
+    pub formato: u64
+    pub tarjetas: Vec<Card>
+    pub cables: Vec<Wire>
+    /// Próximo id. Se guarda para no reusar el de una tarjeta borrada: Unity las reconoce por id.
+    pub siguiente: u64 = 1
+}
+
+/// Lo que cambió en un paso. Solo guarda las tarjetas y cables tocados, no el lienzo entero.
+pub struct Change {
+    pub cards_before: Vec<Card> = []
+    pub cards_after: Vec<Card> = []
+    pub wires_before: Vec<Wire> = []
+    pub wires_after: Vec<Wire> = []
+}
+
+pub struct Doc {
+    pub cards: Vec<Card> = []
+    pub wires: Vec<Wire> = []
+    /// `slot[id]` es la posición de la tarjeta más uno; 0 si no existe.
+    slot: Vec<u64> = []
+    next: u64 = 1
+    undo: Vec<Change> = []
+    redo: Vec<Change> = []
+    /// Sube con cada cambio; sirve para saber si falta guardar.
+    pub rev: u64 = 0
+}
+
+pub fn Doc.new() -> Doc { Doc {} }
+
+pub fn Doc.find(d: Doc, id: u64) -> Option<u64> {
+    if id >= d.slot.len() || d.slot[id] == 0 { return .None }
+    .Some(d.slot[id] - 1)
+}
+
+priv fn Doc.reindex(mut d: Doc) {
+    let top: u64 = 0
+    for c in d.cards { if c.id > top { top = c.id } }
+    d.slot.clear()
+    for _ in 0..top + 1 { d.slot.push(0) }
+    for i in 0..d.cards.len() { let id = d.cards[i].id; d.slot[id] = i + 1 }
+    if top >= d.next { d.next = top + 1 }
+}
+
+priv fn has(cards: Vec<Card>, id: u64) -> bool {
+    for c in cards { if c.id == id { return true } }
+    false
+}
+
+/// Cambia el estado `from` por `to`: quita lo que ya no está y pone o reemplaza lo demás.
+priv fn Doc.swap(mut d: Doc, cards_from: Vec<Card>, cards_to: Vec<Card>, wires_from: Vec<Wire>, wires_to: Vec<Wire>) {
+    let structural = false
+    for c in cards_from { if !has(cards_to, c.id) { structural = true } }
+    if structural {
+        let gone: Vec<bool> = std.Vec.filled<bool>(d.slot.len(), false)
+        for c in cards_from { if !has(cards_to, c.id) && c.id < gone.len() { gone[c.id] = true } }
+        d.cards.retain { c => !gone[c.id] }
+        d.reindex()
+    }
+    let added = false
+    for c in cards_to {
+        if d.find(c.id) is .Some(i) { d.cards[i] = c.clone() } else { d.cards.push(c.clone()); added = true }
+    }
+    if added { d.reindex() }
+    if wires_from.len() > 0 { d.wires.retain { w => !holds(wires_from, w) } }
+    for w in wires_to { if !holds(d.wires, w) { d.wires.push(w) } }
+    d.rev += 1
+}
+
+priv fn holds(ws: Vec<Wire>, w: Wire) -> bool {
+    for x in ws { if x.a == w.a && x.b == w.b { return true } }
+    false
+}
+
+/// Aplica un cambio nuevo y lo deja listo para deshacer.
+pub fn Doc.apply(mut d: Doc, move c: Change) {
+    d.swap(c.cards_before, c.cards_after, c.wires_before, c.wires_after)
+    d.undo.push(move c)
+    if d.undo.len() > MAX_UNDO { d.undo.reverse(); try { let _ = d.undo.pop()? } catch { _ => {} }; d.undo.reverse() }
+    d.redo.clear()
+}
+
+pub fn Doc.undo_step(mut d: Doc) -> bool {
+    if d.undo.len() == 0 { return false }
+    let c = try { d.undo.pop()? } catch { _ => return false }
+    d.swap(c.cards_after, c.cards_before, c.wires_after, c.wires_before)
+    d.redo.push(move c)
+    true
+}
+
+pub fn Doc.redo_step(mut d: Doc) -> bool {
+    if d.redo.len() == 0 { return false }
+    let c = try { d.redo.pop()? } catch { _ => return false }
+    d.swap(c.cards_before, c.cards_after, c.wires_before, c.wires_after)
+    d.undo.push(move c)
+    true
+}
+
+pub fn Doc.add(mut d: Doc, shape: u64, color: u64, x: f32, y: f32, title: str) -> u64 {
+    d.create(Card { id: 0, shape, color, x, y, title: title.clone(), body: "" }, 0)
+}
+
+/// Agrega `card` con un id nuevo y, si `from` no es 0, el cable que llega de ahí, en un solo paso.
+pub fn Doc.create(mut d: Doc, move card: Card, from: u64) -> u64 {
+    let id = d.next
+    d.next += 1
+    let c = Change { cards_after: [Card { id, ..card }] }
+    if from != 0 { c.wires_after.push(Wire { a: from, b: id }) }
+    d.apply(move c)
+    id
+}
+
+/// El personaje que dice este diálogo: el que tiene un cable hacia él.
+pub fn Doc.speaker(d: Doc, id: u64) -> Option<u64> {
+    for w in d.wires { if w.b == id { if d.find(w.a) is .Some(i) { if d.cards[i].kind == "personaje" { return .Some(i) } } } }
+    .None
+}
+
+/// Cambia el tipo de varias tarjetas, con su forma y color, en un solo paso.
+pub fn Doc.set_kind(mut d: Doc, ids: Vec<u64>, kind: str) {
+    let (shape, color) = look(kind)
+    let c = Change {}
+    for id in ids {
+        if d.find(id) is .Some(i) {
+            let old = d.cards[i].clone()
+            if old.kind != kind { c.cards_after.push(Card { kind: kind.clone(), shape, color, ..old.clone() }); c.cards_before.push(move old) }
+        }
+    }
+    if c.cards_after.len() > 0 { d.apply(move c) }
+}
+
+/// Crea una tarjeta ya conectada desde `from`; ambas cosas se deshacen juntas.
+pub fn Doc.add_linked(mut d: Doc, from: u64, shape: u64, color: u64, x: f32, y: f32) -> u64 {
+    d.create(Card { id: 0, shape, color, x, y, title: "", body: "" }, from)
+}
+
+/// Cambia la forma o el color de varias tarjetas en un solo paso.
+pub fn Doc.restyle(mut d: Doc, ids: Vec<u64>, shape: Option<u64>, color: Option<u64>) {
+    let c = Change {}
+    for id in ids {
+        if d.find(id) is .Some(i) {
+            let old = d.cards[i].clone()
+            let next = Card { shape: shape ?? old.shape, color: color ?? old.color, ..old.clone() }
+            if next != old { c.cards_before.push(move old); c.cards_after.push(move next) }
+        }
+    }
+    if c.cards_after.len() > 0 { d.apply(move c) }
+}
+
+/// Borra tarjetas junto con los cables que llegan a ellas.
+pub fn Doc.remove(mut d: Doc, ids: Vec<u64>) {
+    let c = Change {}
+    for id in ids { if d.find(id) is .Some(i) { c.cards_before.push(d.cards[i].clone()) } }
+    if c.cards_before.len() == 0 { return }
+    for w in d.wires { if has(c.cards_before, w.a) || has(c.cards_before, w.b) { c.wires_before.push(w) } }
+    d.apply(move c)
+}
+
+/// Conecta `a` con `b`; si ya estaban conectadas en ese sentido, quita el cable.
+pub fn Doc.toggle_wire(mut d: Doc, a: u64, b: u64) {
+    if a == b || d.find(a) is .None || d.find(b) is .None { return }
+    let w = Wire { a, b }
+    if holds(d.wires, w) { d.apply(Change { wires_before: [w] }) } else { d.apply(Change { wires_after: [w] }) }
+}
+
+/// Mueve sin dejar un paso por cada cuadro: el arrastre llama a esto y al soltar a `commit_move`.
+pub fn Doc.nudge(mut d: Doc, ids: Vec<u64>, dx: f32, dy: f32) {
+    for id in ids { if d.find(id) is .Some(i) { d.cards[i].x += dx; d.cards[i].y += dy } }
+}
+
+/// Registra como un solo paso un arrastre ya aplicado que sumó (dx, dy).
+pub fn Doc.commit_move(mut d: Doc, ids: Vec<u64>, dx: f32, dy: f32) {
+    if dx == 0.0 && dy == 0.0 { return }
+    let c = Change {}
+    for id in ids {
+        if d.find(id) is .Some(i) {
+            let now = d.cards[i].clone()
+            c.cards_before.push(Card { x: now.x - dx, y: now.y - dy, ..now.clone() })
+            c.cards_after.push(move now)
+        }
+    }
+    if c.cards_after.len() > 0 { d.apply(move c) }
+}
+
+/// Cambia una tarjeta. Teclear seguido en la misma tarjeta cuenta como un solo paso.
+pub fn Doc.edit(mut d: Doc, move next: Card, join: bool) {
+    let .Some(i) = d.find(next.id) else { return }
+    if d.cards[i] == next { return }
+    if join && d.undo.len() > 0 {
+        let last = d.undo.len() - 1
+        if d.undo[last].cards_after.len() == 1 && d.undo[last].cards_before.len() == 1 && d.undo[last].cards_after[0].id == next.id {
+            d.undo[last].cards_after[0] = next.clone()
+            d.cards[i] = move next
+            d.redo.clear()
+            d.rev += 1
+            return
+        }
+    }
+    let before = d.cards[i].clone()
+    d.apply(Change { cards_before: [move before], cards_after: [move next] })
+}
+
+pub fn Doc.duplicate(mut d: Doc, ids: Vec<u64>) -> Vec<u64> {
+    let c = Change {}
+    let made: Vec<u64> = []
+    for id in ids {
+        if d.find(id) is .Some(i) {
+            let old = d.cards[i].clone()
+            c.cards_after.push(Card { id: d.next, x: old.x + 30.0, y: old.y + 30.0, ..old })
+            made.push(d.next)
+            d.next += 1
+        }
+    }
+    if made.len() > 0 { d.apply(move c) }
+    made
+}
+
+/// La tarjeta de más arriba bajo el punto, en coordenadas del lienzo.
+pub fn Doc.hit(d: Doc, x: f32, y: f32) -> Option<u64> {
+    let i = d.cards.len()
+    while i > 0 {
+        i -= 1
+        if x >= d.cards[i].x && x < d.cards[i].x + CARD_W && y >= d.cards[i].y && y < d.cards[i].y + CARD_H { return .Some(d.cards[i].id) }
+    }
+    .None
+}
+
+/// Todas las tarjetas que toca el rectángulo.
+pub fn Doc.inside(d: Doc, x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in d.cards { if c.x < x1 && c.x + CARD_W > x0 && c.y < y1 && c.y + CARD_H > y0 { out.push(c.id) } }
+    out
+}
+
+pub fn Doc.to_json(d: Doc) -> str {
+    std.json.encode<Saved>(Saved { formato: FORMAT, tarjetas: d.cards.clone(), cables: d.wires.clone(), siguiente: d.next })
+}
+
+@derive(Eq, Show)
+pub enum LoadError { NotJson, NewerFormat, RepeatedId, LostWire }
+
+/// Lee un lienzo. Rechaza archivos dañados en vez de abrirlos a medias.
+pub fn from_json(text: str) -> Doc fails { LoadError } {
+    let s = try { std.json.decode<Saved>(text)? } catch { _ => fail LoadError.NotJson }
+    if s.formato > FORMAT { fail LoadError.NewerFormat }
+    let seen: std.Set<u64> = std.Set.new<u64>()
+    for c in s.tarjetas {
+        // `slot` se indexa por id: un id enorme en un archivo dañado pediría toda la RAM.
+        if c.id == 0 || c.id > 10000000 || !seen.insert(c.id) { fail LoadError.RepeatedId }
+    }
+    for w in s.cables { if !seen.contains(w.a) || !seen.contains(w.b) { fail LoadError.LostWire } }
+    let d = Doc { cards: s.tarjetas.clone(), wires: s.cables.clone(), next: if s.siguiente > 0 && s.siguiente <= 10000000 { s.siguiente } else { 1 } }
+    d.reindex()
+    d
+}
+
+/// Cámara: qué parte del lienzo se ve y a qué escala.
+@derive(Copy, Eq, Show)
+pub struct Camera { pub x: f32 = 0.0, pub y: f32 = 0.0, pub step: i64 = 0 }
+
+pub const MIN_STEP: i64 = -14
+pub const MAX_STEP: i64 = 8
+
+/// La escala va por pasos fijos para que el atlas de letras no crezca con cada tamaño intermedio.
+pub fn Camera.zoom(c: Camera) -> f32 {
+    let z: f32 = 1.0
+    let n = if c.step < 0 { 0 - c.step } else { c.step }
+    for _ in 0..n { z = if c.step < 0 { z / 1.125 } else { z * 1.125 } }
+    z
+}
+
+pub fn Camera.to_world(c: Camera, sx: f32, sy: f32) -> (f32, f32) { let z = c.zoom(); (sx / z + c.x, sy / z + c.y) }
+pub fn Camera.to_screen(c: Camera, x: f32, y: f32) -> (f32, f32) { let z = c.zoom(); ((x - c.x) * z, (y - c.y) * z) }
+
+/// Acerca o aleja dejando quieto el punto bajo el cursor.
+pub fn Camera.zoom_at(c: Camera, sx: f32, sy: f32, by: i64) -> Camera {
+    let (wx, wy) = c.to_world(sx, sy)
+    let want = c.step + by
+    let step = if want < MIN_STEP { MIN_STEP } else if want > MAX_STEP { MAX_STEP } else { want }
+    let z = Camera { step, ..c }.zoom()
+    Camera { x: wx - sx / z, y: wy - sy / z, step }
+}
+
+/// Encuadra todas las tarjetas en una ventana de `w` por `h`.
+pub fn Camera.fit(d: Doc, w: f32, h: f32) -> Camera {
+    if d.cards.len() == 0 { return Camera {} }
+    let x0 = d.cards[0].x
+    let y0 = d.cards[0].y
+    let x1 = x0
+    let y1 = y0
+    for c in d.cards {
+        if c.x < x0 { x0 = c.x }
+        if c.y < y0 { y0 = c.y }
+        if c.x > x1 { x1 = c.x }
+        if c.y > y1 { y1 = c.y }
+    }
+    let ww = x1 + CARD_W - x0 + 80.0
+    let hh = y1 + CARD_H - y0 + 80.0
+    let cam = Camera { step: 0 }
+    while cam.step > MIN_STEP && (ww * cam.zoom() > w || hh * cam.zoom() > h) { cam.step -= 1 }
+    let z = cam.zoom()
+    Camera { x: x0 - 40.0 - (w / z - ww) / 2.0, y: y0 - 40.0 - (h / z - hh) / 2.0, step: cam.step }
+}
