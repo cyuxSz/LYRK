@@ -144,9 +144,9 @@ static int mensaje(const uint8_t *texto, uint64_t largo, UINT tipo) {
 
 void taller_alert(const uint8_t *texto, uint64_t largo) { mensaje(texto, largo, MB_OK); }
 
-/// Con «Sí», «No» y «Cancelar»: 1 reintentar, 2 cerrar sin guardar, 0 volver.
-int32_t taller_ask(const uint8_t *texto, uint64_t largo) {
-    int r = mensaje(texto, largo, MB_YESNOCANCEL);
+/// Con «Sí» y «No», y «Cancelar» si se puede volver: 1 reintentar, 2 cerrar sin guardar, 0 volver.
+int32_t taller_ask(const uint8_t *texto, uint64_t largo, int32_t volver) {
+    int r = mensaje(texto, largo, volver ? MB_YESNOCANCEL : MB_YESNO);
     return r == IDYES ? 1 : r == IDNO ? 2 : 0;
 }
 

@@ -10,7 +10,7 @@ extern service Desktop {
     priv fn window(what: i32) = "taller_window";
     priv fn maximized() -> i32 = "taller_maximized";
     priv fn alert(text: [u8]) = "taller_alert";
-    priv fn ask(text: [u8]) -> i32 = "taller_ask";
+    priv fn ask(text: [u8], back: i32) -> i32 = "taller_ask";
     priv fn adopt(png: [u8], dir: [u8]) -> i32 = "taller_adopt";
     priv fn maker() -> i32 = "taller_maker";
     priv fn make(desc: [u8], dir: [u8], action: [u8], reference: [u8]) -> i32 = "taller_make";
@@ -32,20 +32,18 @@ struct Sheet { cuadro: Frame }
 
 /// Devuelve por qué no se pudo, o vacío si quedó guardado.
 priv fn save(path: str, mut s: taller.vista.App) -> str needs { std.sys.Fs } {
-    let text = s.doc.to_json()
-    let bytes = std.bytes.of_str(text)
-    let why = try { taller.guardado.guardar(path, bytes.view_of(), taller.inicio.readable)?; "" } catch { e => taller.guardado.motivo(e) }
+    let why = taller.inicio.save(path, s.doc.to_json(), mut s.recent)
     s.saved(why.len == 0)
     why
 }
 
-/// Guarda lo que falte antes de cerrar. Devuelve `false` si la persona prefiere volver a su lienzo.
-priv fn leave(path: str, mut s: taller.vista.App) -> bool needs { std.sys.Fs, Desktop } {
+/// Guarda lo que falte antes de cerrar. Devuelve `false` si la persona prefiere volver a su lienzo, que solo se ofrece con `back`.
+priv fn leave(path: str, mut s: taller.vista.App, back: bool) -> bool needs { std.sys.Fs, Desktop } {
     taller.guardado.al_cerrar(
         || if s.doc.rev == s.saved_rev { "" } else { save(path, mut s) },
         |why: str| {
-            let b = std.bytes.of_str("No se pudo guardar el lienzo: $why.\n\n$path\n\n¿Intentarlo otra vez?\n\nSí: volver a guardar.\nNo: cerrar sin guardar los últimos cambios.\nCancelar: volver al lienzo.")
-            match Desktop.ask(b.view_of()) { 1i32 => .Reintentar, 2i32 => .Cerrar, _ => .Volver }
+            let b = std.bytes.of_str("No se pudo guardar el lienzo: $why.\n\n$path\n\n¿Intentarlo otra vez?\n\nSí: volver a guardar.\nNo: cerrar sin guardar los últimos cambios.${if back { "\nCancelar: volver al lienzo." } else { "" }}")
+            match Desktop.ask(b.view_of(), if back { 1i32 } else { 0i32 }) { 1i32 => .Reintentar, 2i32 => .Cerrar, _ => .Volver }
         })
 }
 
@@ -262,6 +260,7 @@ pub fn main() -> u8 {
         defer r.close()
         let app = taller.vista.App.new(move opened.doc)
         app.name = stem(path)
+        if opened.aside { app.recent = "$dir/ultimo.txt" }
         let room = std.Vec.filled<u8>(MAX_TEXT, 0u8)
         let open: u64 = 0
         let first = true
@@ -297,7 +296,8 @@ pub fn main() -> u8 {
                 .Minimize => Desktop.window(0i32)
                 .Maximize => Desktop.window(1i32)
                 .Close => Desktop.window(2i32)
-                .Quit => if leave(path, mut app) { left = true; r.request_quit() }
+                // Al final de la vuelta, cuando ya no puede haber más cambios.
+                .Quit => {}
                 .Save => { let _ = save(path, mut app) }
                 .New | .Open => {
                     let to = if ask is .New { pick_new(if folder(path) == "$home/Documents/Taller" { dir.clone() } else { folder(path) }) } else { pick("Abrir lienzo", folder(path), "json") }
@@ -310,12 +310,12 @@ pub fn main() -> u8 {
                         } else {
                             let locked = ""
                             // También al crear: si ahí ya hay un archivo que no se deja leer, no se pisa.
-                            let next = try { taller.inicio.read_doc(to)? } catch { e => { locked = taller.guardado.motivo(e); .None } }
-                            if ask is .New && locked.len == 0 { next = .Some(taller.modelo.Doc.new()) }
-                            if move next is .Some(d) {
+                            let next = try { if ask is .New { let _ = taller.inicio.read_doc(to)?; Option<taller.inicio.Opened>.Some(taller.inicio.Opened { doc: taller.modelo.Doc.new() }) } else { taller.inicio.open_doc(to)? } } catch { e => { locked = taller.guardado.motivo(e); .None } }
+                            if move next is .Some(o) {
+                                if o.warning.len > 0 { alert(o.warning) }
                                 drop_pictures(mut r, mut app)
                                 let (theme, back, face) = (app.theme, app.back, app.font)
-                                app = taller.vista.App.new(move d)
+                                app = taller.vista.App.new(move o.doc)
                                 app.theme = theme
                                 app.back = back
                                 app.font = face
@@ -392,11 +392,13 @@ pub fn main() -> u8 {
             }
             let maxed = Desktop.maximized() != 0
             if maxed != app.maxed { app.maxed = maxed; app.stale = true }
+            if ask is .Quit { if leave(path, mut app, true) { left = true; break } }
             if app.should_save() { let _ = save(path, mut app) }
         }
         // Cerrar a media frase no pierde lo escrito.
         if open != 0 { app.editing = 0; let _ = sync_text(mut app, open, mut room) }
-        while !left && !leave(path, mut app) {}
+        // Si la ventana terminó por su cuenta ya no hay a dónde volver.
+        if !left { let _ = leave(path, mut app, false) }
         0u8
     }
 }

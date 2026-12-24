@@ -106,6 +106,8 @@ pub struct App {
     pub stale: bool = false
     pub saved_rev: u64 = 0
     pub failed: bool = false
+    /// `ultimo.txt` que el próximo guardado bueno debe apuntar a este lienzo; vacío si ya lo hace.
+    pub recent: str = ""
     seen_rev: u64 = 0
     calm: u64 = 0
     /// La rueda fina de un panel táctil manda pedazos; se juntan hasta completar un paso.

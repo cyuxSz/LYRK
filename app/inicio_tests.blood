@@ -127,3 +127,61 @@ test "si falla el guardado al cerrar se pregunta, y reintentar guarda" {
         assert tries == 4 && raw("d/a.json") == "{}"
     }
 }
+
+priv fn text_of(title: str) -> str {
+    let d = taller.modelo.Doc.new()
+    let _ = d.add(0, 0, 0.0, 0.0, title)
+    d.to_json()
+}
+
+test "lo escrito en el lienzo aparte se vuelve a abrir en el siguiente arranque" {
+    provide { std.sys.MemFs } {
+        for d in ["d", "d/LYRK"] { std.sys.Fs.create_dir(d)? }
+        put("d/LYRK/bloqueado.json", "Mío")?
+        std.sys.Fs.write("d/LYRK/ultimo.txt", std.bytes.of_str("d/LYRK/bloqueado.json"))?
+        provide { Bloqueado("bloqueado.json") } {
+            let s = taller.inicio.open(taller.inicio.first("d"), "d/LYRK")
+            assert s.aside && s.path == "d/LYRK/lienzo 2.json"
+            // Sin guardar nada, el que toca sigue siendo el suyo.
+            assert taller.inicio.first("d") == "d/LYRK/bloqueado.json"
+            let recent = "d/LYRK/ultimo.txt"
+            assert taller.inicio.save(s.path, text_of("Aparte"), mut recent) == "" && recent == ""
+            let again = taller.inicio.open(taller.inicio.first("d"), "d/LYRK")
+            assert again.path == s.path && again.warning == "" && again.doc.cards[0].title == "Aparte"
+        }
+        assert title("d/LYRK/bloqueado.json") == "Mío"
+    }
+}
+
+test "con muchos lienzos aparte todavía encuentra un nombre libre" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("d")?
+        put("d/bloqueado.json", "Mío")?
+        for n in 2..150u64 { std.sys.Fs.write("d/lienzo $n.json", std.bytes.of_str("x"))? }
+        provide { Bloqueado("bloqueado.json") } { assert taller.inicio.open("d/bloqueado.json", "d").path == "d/lienzo 150.json" }
+        // Si nada se deja leer, no se queda buscando para siempre.
+        provide { Bloqueado("") } { assert taller.inicio.open("d/bloqueado.json", "d").path == "" }
+    }
+}
+
+test "si se abre la copia, el que no sirve se aparta y se avisa antes de guardar encima" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("d")?
+        let newer = "{\"formato\":99,\"tarjetas\":[],\"cables\":[]}"
+        put("d/a.json.bak", "Copia")?
+        let none = ""
+        for (bad, to) in [("roto", "d/a.json.danado"), (newer, "d/a.json.danado2")] {
+            std.sys.Fs.write("d/a.json", std.bytes.of_str(bad))?
+            let s = taller.inicio.open("d/a.json", "d")
+            assert s.warning.len > 0 && !s.aside && s.doc.cards[0].title == "Copia"
+            // Abrirlo otra vez no crea más copias.
+            assert taller.inicio.open("d/a.json", "d").warning == s.warning
+            assert taller.inicio.save("d/a.json", text_of("Nuevo"), mut none) == ""
+            assert raw(to) == bad && title("d/a.json") == "Nuevo" && title("d/a.json.bak") == "Copia"
+        }
+        assert raw("d/a.json.danado") == "roto" && raw("d/a.json.danado3") == ""
+        // Sin copia también se avisa.
+        std.sys.Fs.write("d/b.json", std.bytes.of_str("roto"))?
+        assert taller.inicio.open("d/b.json", "d").warning.len > 0 && raw("d/b.json.danado") == "roto"
+    }
+}
