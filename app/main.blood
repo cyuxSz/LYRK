@@ -9,7 +9,6 @@ extern service Desktop {
     priv fn icon() = "taller_icon";
     priv fn window(what: i32) = "taller_window";
     priv fn maximized() -> i32 = "taller_maximized";
-    priv fn backdrop(n: u32, mut out: [u8]) -> u64 = "taller_backdrop";
     priv fn alert(text: [u8]) = "taller_alert";
     priv fn adopt(png: [u8], dir: [u8]) -> i32 = "taller_adopt";
     priv fn maker() -> i32 = "taller_maker";
@@ -181,12 +180,11 @@ priv fn drop_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s
 }
 
 /// Sube el fondo del tema elegido y suelta el anterior.
-priv fn load_back(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App, mut room: Vec<u8>) needs { Desktop, ui.WindowHost } {
-    let n = Desktop.backdrop(s.theme.to_u32(), mut room)
+priv fn load_back(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App) needs { ui.WindowHost } {
     let old = s.back
     s.back = ui.ImageId.none()
     s.stale = true
-    let one = try { image.decode(room.view_of()[0..n], image.Caps.default())? } catch { _ => return }
+    let one = taller.fondo.paint(s.theme)
     // El dibujo se sube al doble y sin suavizar para que sus píxeles se vean cuadrados.
     let k: u64 = if s.theme == 3 { 1 } else { 2 }
     let w = one.w.to_u64()
@@ -194,7 +192,7 @@ priv fn load_back(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: ta
     let out = std.Vec.with_capacity<u8>(w * h * k * k * 4)
     for y in 0..h * k { for x in 0..w * k {
         let at = ((y / k) * w + x / k) * 4
-        for c in 0..4u64 { out.push(one.pixels[at + c]) }
+        for c in 0..4u64 { out.push(one.px[at + c]) }
     } }
     let _ = r.with_window(ui.app.MAIN) { mut win =>
         if !old.is_none() { win.release_image(old) }
@@ -339,7 +337,7 @@ pub fn main() -> u8 {
             }
             load_pictures(mut r, mut app, folder(path))
             if app.theme != shown {
-                load_back(mut r, mut app, mut room)
+                load_back(mut r, mut app)
                 if shown < taller.tema.COUNT {
                     let bytes = std.bytes.of_str(taller.tema.key(app.theme))
                     try { std.sys.Fs.write_atomic("$dir/tema.txt", bytes.view_of())? } catch { _ => {} }

@@ -371,26 +371,3 @@ int32_t taller_adopt(const uint8_t *png, uint64_t pn, const uint8_t *a, uint64_t
     FindClose(h);
     return 1;
 }
-
-static const uint8_t g_fondo0[] = {
-#embed "fondo0.png"
-};
-static const uint8_t g_fondo1[] = {
-#embed "fondo1.png"
-};
-static const uint8_t g_fondo2[] = {
-#embed "fondo2.png"
-};
-static const uint8_t g_fondo3[] = {
-#embed "fondo3.png"
-};
-
-/// Copia el PNG del fondo de un tema. Devuelve sus bytes, o 0 si no existe o no cabe.
-uint64_t taller_backdrop(uint32_t n, uint8_t *out, uint64_t cap) {
-    static const struct { const uint8_t *p; size_t n; } todos[] = {
-        {g_fondo0, sizeof g_fondo0}, {g_fondo1, sizeof g_fondo1}, {g_fondo2, sizeof g_fondo2}, {g_fondo3, sizeof g_fondo3},
-    };
-    if (n >= 4 || todos[n].n > cap) return 0;
-    memcpy(out, todos[n].p, todos[n].n);
-    return todos[n].n;
-}

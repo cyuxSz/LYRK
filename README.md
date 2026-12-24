@@ -26,7 +26,6 @@ app (lienzo) ──▶ lienzo.json + personajes/*.png ──▶ paquete de Unity
 | Carpeta | Contenido |
 |---|---|
 | `app/` | La ventana, el modelo de datos y el guardado. `app/c/` tiene lo que Blood aún no ofrece en Windows |
-| `app/fondos/` | `pintar.py` dibuja con código los fondos en pixel art de `app/c/` |
 | `personajes/` | Genera la hoja y la convierte en pixel art con transparencia |
 | `unity/com.taller.lienzo/` | Paquete para Unity 6000.3. Su [guía](unity/com.taller.lienzo/README.md) explica cómo usarlo |
 | `parches/` | Cambios que Blood 0.0.21 necesita para la ventana en Windows |

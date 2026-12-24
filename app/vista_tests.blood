@@ -215,3 +215,18 @@ test "una capa llena de cables no descarta ninguno" {
         assert c.dropped == 0
     } }
 }
+
+test "cada tema dibuja su fondo completo y siempre igual" {
+    for n in 0..taller.tema.COUNT {
+        let a = taller.fondo.paint(n)
+        let b = taller.fondo.paint(n)
+        assert a.px.len() == (a.w * a.h * 4).to_u64()
+        let (same, solid, first) = (true, true, 0u64)
+        for i in 0..a.px.len() {
+            if a.px[i] != b.px[i] { same = false }
+            if i % 4 == 3 && a.px[i] != 255u8 { solid = false }
+            if i % 4 == 0 && a.px[i] != a.px[0] { first += 1 }
+        }
+        assert same && solid && first > 100
+    }
+}
