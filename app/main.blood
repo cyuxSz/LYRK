@@ -11,6 +11,7 @@ extern service Desktop {
     priv fn maximized() -> i32 = "taller_maximized";
     priv fn alert(text: [u8]) = "taller_alert";
     priv fn ask(text: [u8], back: i32) -> i32 = "taller_ask";
+    priv fn pending(any: i32) = "taller_pending";
     priv fn adopt(png: [u8], dir: [u8]) -> i32 = "taller_adopt";
     priv fn maker() -> i32 = "taller_maker";
     priv fn make(desc: [u8], dir: [u8], action: [u8], reference: [u8]) -> i32 = "taller_make";
@@ -394,6 +395,7 @@ pub fn main() -> u8 {
             if maxed != app.maxed { app.maxed = maxed; app.stale = true }
             if ask is .Quit { if leave(path, mut app, true) { left = true; break } }
             if app.should_save() { let _ = save(path, mut app) }
+            Desktop.pending(if app.doc.rev != app.saved_rev { 1i32 } else { 0i32 })
         }
         // Cerrar a media frase no pierde lo escrito.
         if open != 0 { app.editing = 0; let _ = sync_text(mut app, open, mut room) }
