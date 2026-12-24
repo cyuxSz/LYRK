@@ -227,7 +227,7 @@ test "una capa llena de cables no descarta ninguno" {
     for theme in 0..taller.tema.COUNT { for near in [true, false] {
         let c = ui.canvas.Ctx.new(ui.Rect.zero(), 0u64)
         let many = if near { taller.vista.WIRES_NEAR } else { taller.vista.WIRES_FAR }
-        for i in 0..many { taller.vista.wire(mut c, theme, 100.0, 100.0, 500.0 - 5.0 * i.to_f32(), 300.0, if near { 1.0 } else { 0.3 }, 0xffffffu32) }
+        for i in 0..many { taller.vista.wire(mut c, theme, 100.0, 100.0, 500.0 - 5.0 * i.to_f32(), 300.0, if near { 1.0 } else { 0.3 }, 0xffffffu32, near) }
         assert c.dropped == 0
     } }
 }
@@ -244,5 +244,37 @@ test "cada tema dibuja su fondo completo y siempre igual" {
             if i % 4 == 0 && a.px[i] != a.px[0] { first += 1 }
         }
         assert same && solid && first > 100
+    }
+}
+
+test "el reparto nunca pide más de lo que Blood dibuja" {
+    let most = taller.vista.MAX_SHAPES
+    for cards in [0u64, 40, 400, 1800, 3700, 5000, 7000] { for part in [0u64, 4, 2, 1] { for wires in [0u64, 100, 1700, 3000, 5000, 20000] { for near in [true, false] {
+        let some = if part == 0 { 0 } else { cards / part }
+        for ovals in [0, some] {
+            let rhombs = if ovals == 0 { some } else { cards - ovals }
+            let p = taller.vista.plan(cards, ovals, rhombs, wires, cards * 60, near)
+            let extra = if cards > most { cards - most } else { 0 }
+            let cost: u64 = if p.rich { 13 } else { 2 }
+            let drawn = p.lines + p.slivers
+            let strokes = extra + (if p.sides > 0 { ovals * p.sides + rhombs * 4 } else { 0 }) + (if p.curves { p.lines * cost } else { p.lines })
+            let tris = (if p.sides > 0 { ovals * p.sides + rhombs * 2 } else if p.rhombs { rhombs * 2 } else { 0 }) + p.slivers + (if p.curves { p.lines * (if p.rich { 13u64 } else { 1u64 }) } else { 0 })
+            assert strokes <= most && tris <= most
+            // Con el lienzo de 5,000 tarjetas en cadena se ven todas y todos sus cables.
+            if cards <= 5000 && wires <= 5000 { assert drawn == wires }
+        }
+    } } } }
+}
+
+test "un lienzo de 5,000 tarjetas cabe en el cuadro a cualquier distancia" {
+    for step in [taller.modelo.MIN_STEP, 0 - 12, 0 - 8, 0 - 6, 0] {
+        let s = taller.vista.App.new(taller.medir.big(5000))
+        s.cam = taller.modelo.Camera { x: 0.0, y: 0.0, step }
+        let sh = ui.Window.headless(.Dark)
+        let text = ui.OutlineText {}
+        let w = ui.Scene.open<taller.vista.Msg>(4096u64, 3840.0, 2400.0)
+        w.prefer(.Instant)
+        let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+        assert sh.core.fb.quads.len() <= 4096 && sh.core.fb.strokes.len() <= 4096 && sh.core.fb.tris.len() <= 4096
     }
 }

@@ -137,3 +137,35 @@ test "un cable desde un personaje dice quién habla" {
     assert d.speaker(3) is .None
     assert d.undo_step() && d.cards[1].kind == "nota" && d.cards[2].kind == "nota"
 }
+
+test "quién habla se actualiza al borrar, deshacer y cambiar el tipo" {
+    let d = taller.medir.big(4)
+    let (who, says): (u64, u64) = (0, 0)
+    for c in d.cards {
+        if c.kind == "personaje" { who = c.id }
+        if c.kind == "dialogo" { says = c.id }
+    }
+    assert who > 0 && says > 0
+    if d.speaker(says) is .None { d.toggle_wire(who, says) }
+    assert d.speaker(says) is .Some(i) && d.cards[i].id == who
+    d.remove([who])
+    assert d.speaker(says) is .None
+    assert d.undo_step()
+    assert d.speaker(says) is .Some(j) && d.cards[j].id == who
+    assert d.redo_step()
+    assert d.speaker(says) is .None
+}
+
+test "borrar cientos de tarjetas quita solo sus cables, y deshacer los devuelve" {
+    let d = taller.medir.big(600)
+    let some: Vec<u64> = []
+    for id in 101..401u64 { some.push(id) }
+    d.remove(some)
+    // La cadena pierde los 299 cables de dentro y los 2 de las orillas.
+    assert d.cards.len() == 300 && d.wires.len() == 298
+    for w in d.wires { assert d.find(w.a) is .Some(_) && d.find(w.b) is .Some(_) }
+    assert d.undo_step()
+    assert d.cards.len() == 600 && d.wires.len() == 599
+    assert d.redo_step()
+    assert d.cards.len() == 300 && d.wires.len() == 298
+}
