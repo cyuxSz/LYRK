@@ -53,35 +53,34 @@ priv fn view(step: i64) -> taller.vista.App {
     s
 }
 
-pub fn main() -> u8 {
-    provide { std.sys.SystemStdio, std.sys.Clock.Live } {
-        std.sys.Stdio.eprintln("$MANY tarjetas")
-        let s = view(0)
-        frames("Mover la vista de cerca", mut s, 1280.0, 800.0, 235.0, 5.0)
-        s = view(-6)
-        frames("Mover la vista con el texto más chico", mut s, 1920.0, 1080.0, 115.0, 3.0)
-        s = view(taller.modelo.MIN_STEP)
-        frames("Mover la vista de lejos", mut s, 1920.0, 1080.0, 1.0, 1.0)
-        s = view(taller.modelo.MIN_STEP)
-        frames("Mover la vista con todo a la vista", mut s, 3840.0, 2400.0, 1.0, 1.0)
-        s = view(taller.modelo.MIN_STEP)
-        taller.vista.update(mut s, .All)
-        frames("Arrastrar todas", mut s, 1920.0, 1080.0, 12.0, 12.0)
-        s = view(0)
-        let t0 = std.sys.Clock.now()
-        taller.vista.update(mut s, .All)
-        taller.vista.update(mut s, .Duplicate)
-        let t1 = std.sys.Clock.now()
-        taller.vista.update(mut s, .Remove)
-        let t2 = std.sys.Clock.now()
-        taller.vista.update(mut s, .Undo)
-        let t3 = std.sys.Clock.now()
-        let text = s.doc.to_json()
-        let t4 = std.sys.Clock.now()
-        let ok = taller.inicio.readable(std.bytes.of_str(text).view_of())
-        let t5 = std.sys.Clock.now()
-        std.sys.Stdio.eprintln("Duplicar todas: ${ms(t1 - t0)}\nBorrarlas: ${ms(t2 - t1)}\nDeshacer: ${ms(t3 - t2)}\nConvertir a JSON: ${ms(t4 - t3)}\nLeer el JSON: ${ms(t5 - t4)}")
-        if !ok { return 1u8 }
-    }
+/// Devuelve 0 si el lienzo guardado se vuelve a leer completo.
+pub fn run() -> u8 needs { std.sys.Clock, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("$MANY tarjetas")
+    let s = view(0)
+    frames("Mover la vista de cerca", mut s, 1280.0, 800.0, 235.0, 5.0)
+    s = view(-6)
+    frames("Mover la vista con el texto más chico", mut s, 1920.0, 1080.0, 115.0, 3.0)
+    s = view(taller.modelo.MIN_STEP)
+    frames("Mover la vista de lejos", mut s, 1920.0, 1080.0, 1.0, 1.0)
+    s = view(taller.modelo.MIN_STEP)
+    frames("Mover la vista con todo a la vista", mut s, 3840.0, 2400.0, 1.0, 1.0)
+    s = view(taller.modelo.MIN_STEP)
+    taller.vista.update(mut s, .All)
+    frames("Arrastrar todas", mut s, 1920.0, 1080.0, 12.0, 12.0)
+    s = view(0)
+    let t0 = std.sys.Clock.now()
+    taller.vista.update(mut s, .All)
+    taller.vista.update(mut s, .Duplicate)
+    let t1 = std.sys.Clock.now()
+    taller.vista.update(mut s, .Remove)
+    let t2 = std.sys.Clock.now()
+    taller.vista.update(mut s, .Undo)
+    let t3 = std.sys.Clock.now()
+    let text = s.doc.to_json()
+    let t4 = std.sys.Clock.now()
+    let ok = taller.inicio.readable(std.bytes.of_str(text).view_of())
+    let t5 = std.sys.Clock.now()
+    std.sys.Stdio.eprintln("Duplicar todas: ${ms(t1 - t0)}\nBorrarlas: ${ms(t2 - t1)}\nDeshacer: ${ms(t3 - t2)}\nConvertir a JSON: ${ms(t4 - t3)}\nLeer el JSON: ${ms(t5 - t4)}")
+    if !ok { return 1u8 }
     0u8
 }
