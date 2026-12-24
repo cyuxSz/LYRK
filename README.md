@@ -44,6 +44,7 @@ Python con Pillow y NumPy.
 ./construir.sh revisar    # revisa el código
 ./construir.sh probar     # pruebas
 ./construir.sh compilar   # crea lyrk.exe
+./construir.sh medir      # cuánto tarda con 5,000 tarjetas, sin ventana
 ```
 
 La primera vez, `preparar.sh` descarga Blood 0.0.21 a `blood/`, comprueba que sea exactamente la versión esperada y le

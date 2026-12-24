@@ -20,6 +20,10 @@ pub const WIRES_FAR: u64 = 120
 /// Separación de los puntos del tema Esquema y lado de su mosaico.
 const DOT: f32 = 26.0
 const TILE: f32 = 208.0
+/// Blood dibuja hasta 4,096 cajas, trazos y triángulos por cuadro y descarta el resto sin avisar. Aquí se deja lugar para la barra.
+pub const MAX_SHAPES: u64 = 3700
+/// Lo mismo con las letras: Blood acepta 32,768.
+pub const MAX_LETTERS: u64 = 30000
 /// Por debajo de esta escala el texto no se lee y solo cuesta.
 const TEXT_ZOOM: f32 = 0.45
 /// Pulsos del reloj sin cambios antes de guardar.
@@ -398,13 +402,13 @@ priv fn star(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, hex: u32) {
 }
 
 /// Un cable con el dibujo de su tema: constelación, enredadera o línea.
-pub fn wire(mut c: ui.canvas.Ctx, theme: u64, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, hex: u32) {
+pub fn wire(mut c: ui.canvas.Ctx, theme: u64, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, hex: u32, rich: bool) {
     let t = taller.tema.look(theme)
     let tip = 9.0 * z
     let end = x1 - tip
     c.tri_solid(.new(x1, y1), .new(end, y1 - tip * 0.6), .new(end, y1 + tip * 0.6), ink(hex), 0u32)
     let b = Bend.new(x0, y0, end, y1, z)
-    if z < TEXT_ZOOM { b.draw(mut c, 1.0, hex); return }
+    if !rich { b.draw(mut c, 1.0, hex); return }
     match theme {
         1 => {
             for n in 1..5u64 {
@@ -445,14 +449,68 @@ pub fn wire(mut c: ui.canvas.Ctx, theme: u64, x0: f32, y0: f32, x1: f32, y1: f32
     }
 }
 
+/// Las tarjetas que se ven, de abajo hacia arriba.
+priv fn visible_cards(s: App, w: f32, h: f32, z: f32) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let (x0, y0) = (s.cam.x - taller.modelo.CARD_W, s.cam.y - taller.modelo.CARD_H)
+    let (x1, y1) = (s.cam.x + w / z, s.cam.y + h / z)
+    for i in 0..s.doc.cards.len() {
+        let (x, y) = (s.doc.cards[i].x, s.doc.cards[i].y)
+        if x > x0 && x < x1 && y > y0 && y < y1 { out.push(i) }
+    }
+    out
+}
+
+/// Cómo se dibuja este cuadro para que nada pase de lo que Blood acepta.
+@derive(Copy, Eq, Show)
+pub struct Plan {
+    /// Las tarjetas llevan texto.
+    pub text: bool
+    /// Lados de cada óvalo; con 0, óvalos y rombos se simplifican.
+    pub sides: u64
+    /// Los rombos conservan su forma.
+    pub rhombs: bool
+    /// Los cables llevan el dibujo de su tema.
+    pub rich: bool
+    /// Los cables son curvas con flecha; si no, rectas.
+    pub curves: bool
+    /// Cables hechos con trazos, y los que siguen con un triángulo delgado cada uno.
+    pub lines: u64
+    pub slivers: u64
+}
+
+/// Reparte trazos y triángulos entre `cards` tarjetas y `wires` cables a la vista. `letters` es cuánto texto se vería.
+pub fn plan(cards: u64, ovals: u64, rhombs: u64, wires: u64, letters: u64, near: bool) -> Plan {
+    let half = MAX_SHAPES / 2
+    // Las tarjetas que no caben como cajas se dibujan con un trazo.
+    let extra = if cards > MAX_SHAPES { cards - MAX_SHAPES } else { 0 }
+    let text = near && letters <= MAX_LETTERS && cards * 2 <= MAX_SHAPES
+    if ovals * 12 + rhombs * 4 <= half && wires <= half {
+        let sides = if ovals == 0 { 48 } else { (half - rhombs * 4) / ovals }
+        if sides > 48 { sides = 48 }
+        let used = extra + ovals * sides + rhombs * 4
+        if used + wires <= MAX_SHAPES {
+            return Plan { text, sides, rhombs: true, rich: text && used + wires * 13 <= MAX_SHAPES, curves: used + wires * 2 <= MAX_SHAPES, lines: wires, slivers: 0 }
+        }
+    }
+    let left = if extra < MAX_SHAPES { MAX_SHAPES - extra } else { 0 }
+    let lines = if wires < left { wires } else { left }
+    let rest = wires - lines
+    let keep = rhombs * 2 + rest <= MAX_SHAPES
+    let tris = if keep { rhombs * 2 } else { 0 }
+    Plan { text, sides: 0, rhombs: keep, rich: false, curves: wires * 2 <= left && tris + wires <= MAX_SHAPES, lines, slivers: if rest < MAX_SHAPES { rest } else { MAX_SHAPES } }
+}
+
 /// Extremos en pantalla de cada cable que toca la ventana.
-priv fn visible_wires(s: App, w: f32, h: f32) -> Vec<[f32; 4]> {
+priv fn visible_wires(s: App, w: f32, h: f32, z: f32) -> Vec<[f32; 4]> {
     let out: Vec<[f32; 4]> = []
-    let pull = 60.0 * s.cam.zoom()
+    let pull = 60.0 * z
+    let (cx, cy) = (s.cam.x, s.cam.y)
+    let mid = taller.modelo.CARD_H / 2.0
     for k in s.doc.wires {
         if s.doc.find(k.a) is .Some(a) { if s.doc.find(k.b) is .Some(b) {
-            let (x0, y0) = s.cam.to_screen(s.doc.cards[a].x + taller.modelo.CARD_W, s.doc.cards[a].y + taller.modelo.CARD_H / 2.0)
-            let (x1, y1) = s.cam.to_screen(s.doc.cards[b].x, s.doc.cards[b].y + taller.modelo.CARD_H / 2.0)
+            let (x0, y0) = ((s.doc.cards[a].x + taller.modelo.CARD_W - cx) * z, (s.doc.cards[a].y + mid - cy) * z)
+            let (x1, y1) = ((s.doc.cards[b].x - cx) * z, (s.doc.cards[b].y + mid - cy) * z)
             if high(x0, x1) + pull > 0.0 && low(x0, x1) - pull < w && high(y0, y1) > 0.0 && low(y0, y1) < h { out.push([x0, y0, x1, y1]) }
         } }
     }
@@ -460,20 +518,23 @@ priv fn visible_wires(s: App, w: f32, h: f32) -> Vec<[f32; 4]> {
 }
 
 /// Óvalo o rombo relleno con borde, del tamaño `w` por `h`.
-priv fn figure(mut c: ui.canvas.Ctx, shape: u64, w: f32, h: f32, fill: u32, edge: u32, width: f32) {
+priv fn figure(mut c: ui.canvas.Ctx, shape: u64, w: f32, h: f32, fill: u32, edge: u32, width: f32, sides: u64) {
     let a = w / 2.0
     let b = h / 2.0
     let st = ui.canvas.StrokeStyle { width, ink: ink(edge) }
     if shape == 3 {
         c.tri_solid(.new(0.0, b), .new(a, 0.0), .new(w, b), ink(fill), 0u32)
         c.tri_solid(.new(0.0, b), .new(w, b), .new(a, h), ink(fill), 0u32)
+        if sides == 0 { return }
         c.line(.new(0.0, b), .new(a, 0.0), st)
         c.line(.new(a, 0.0), .new(w, b), st)
         c.line(.new(w, b), .new(a, h), st)
         c.line(.new(a, h), .new(0.0, b), st)
         return
     }
-    let n: u64 = 48
+    // Los lados que hacen falta para que se vea redondo a este tamaño.
+    let n: u64 = if w < 110.0 { 20 } else if w < 200.0 { 32 } else { 48 }
+    if sides < n { n = sides }
     let step: f32 = 6.2831853 / n.to_f32()
     let px = w
     let py = b
@@ -580,21 +641,18 @@ priv fn split(mut v: ui.View<Msg>, t: taller.tema.Look, key: str) {
     v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fixed(22.0), style: line })
 }
 
-priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32, ch: f32, z: f32) {
+priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32, ch: f32, z: f32, lit: bool, sides: u64) {
     let t = taller.tema.look(s.theme)
     let shape = if card.shape < SHAPES { card.shape } else { 0 }
     let tone = if card.color < COLORS { card.color } else { 0 }
-    let lit = s.is_picked(card.id)
     let edge = if lit { t.accent } else { t.edges[tone] }
     // Una decisión es donde la historia se parte: su borde pesa más.
     let width: f32 = if lit || card.kind == "decision" { 2.0 } else { 1.0 }
-    let drawn = shape >= 2
+    let drawn = shape == 3 || (shape == 2 && sides > 0)
     let back = if drawn { v.style(ui.Style { clip_children: true }) } else {
         v.style(ui.Style { bg: rgb(t.fills[tone]), border: rgb(edge), border_w: width, radius: (if shape == 0 { t.round } else { 65.0f32 }) * z, clip_children: true })
     }
-    if drawn { v.canvas_static("figura", ui.Size { w: cw, h: ch }) { mut c => figure(mut c, shape, cw, ch, t.fills[tone], edge, width) } }
-    if z < TEXT_ZOOM && !drawn { v.rect("fondo", ui.Box { w: .Fixed(cw), h: .Fixed(ch), style: back }); return }
-    if z < TEXT_ZOOM { return }
+    if drawn { v.canvas_static("figura", ui.Size { w: cw, h: ch }) { mut c => figure(mut c, shape, cw, ch, t.fills[tone], edge, width, sides) } }
     let (px, py) = inset(shape)
     let mid = shape != 0
     let align: ui.TextAlign = if mid { .Center } else { .Left }
@@ -634,6 +692,59 @@ priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32
                     v.text_box("titulo", name, .Fill, .Hug, title)
                     if card.body.len > 0 { v.text_box("cuerpo", card.body, .Fill, .Hug, body) }
                 }
+            }
+        }
+    }
+}
+
+/// `ui` no tiene posición absoluta: lo que va dentro se alinea al final de una caja que acaba en ese punto.
+priv fn ending(x: f32, y: f32) -> ui.Box { ui.Box { w: .Fixed(x), h: .Fixed(y), justify: .End, align: .End } }
+
+/// Un cable como triángulo delgado que se afina hacia el destino.
+priv fn sliver(mut c: ui.canvas.Ctx, p: [f32; 4], hex: u32) {
+    let (dx, dy) = (p[2] - p[0], p[3] - p[1])
+    let long = std.f32.abs(dx) + std.f32.abs(dy) + 0.001
+    let (nx, ny) = (dy / long * 1.2, dx / long * 1.2)
+    c.tri_solid(.new(p[0] + nx, p[1] - ny), .new(p[0] - nx, p[1] + ny), .new(p[2], p[3]), ink(hex), 0u32)
+}
+
+/// Las tarjetas sin texto. Un óvalo chico es una caja redonda; las que ya no caben como cajas son un trazo grueso.
+priv fn draw_far(mut v: ui.View<Msg>, s: App, shown: Vec<u64>, picked: Vec<bool>, w: f32, h: f32, z: f32, fit: Plan) {
+    let t = taller.tema.look(s.theme)
+    let (cw, ch) = (taller.modelo.CARD_W * z, taller.modelo.CARD_H * z)
+    // Las que se dibujan como trazo son las de más abajo, y van antes para quedar debajo.
+    let boxes = if shown.len() > MAX_SHAPES { shown.len() - MAX_SHAPES } else { 0 }
+    let from: u64 = 0
+    while from < boxes {
+        let to = if from + 250 < boxes { from + 250 } else { boxes }
+        v.canvas_static("lejos${from}", ui.Size { w, h }) { mut c =>
+            for n in from..to {
+                let card = s.doc.cards[shown[n]]
+                let (x, y) = ((card.x - s.cam.x) * z, (card.y - s.cam.y) * z + ch / 2.0)
+                let hex = if taller.modelo.marked(picked, card.id) { t.accent } else { t.edges[if card.color < COLORS { card.color } else { 0 }] }
+                c.line(.new(x, y), .new(x + cw, y), ui.canvas.StrokeStyle { width: ch, ink: ink(hex) })
+            }
+        }
+        from = to
+    }
+    for n in boxes..shown.len() {
+        let card = s.doc.cards[shown[n]]
+        let (x, y) = ((card.x - s.cam.x) * z, (card.y - s.cam.y) * z)
+        let tone = if card.color < COLORS { card.color } else { 0 }
+        let edge = if taller.modelo.marked(picked, card.id) { t.accent } else { t.edges[tone] }
+        v.row_ix(card.id, ending(x + cw, y + ch)) { mut v =>
+            if (card.shape == 2 || card.shape == 3) && fit.sides > 0 {
+                let width: f32 = if edge == t.accent || card.kind == "decision" { 2.0 } else { 1.0 }
+                v.canvas_static("figura", ui.Size { w: cw, h: ch }) { mut c => figure(mut c, card.shape, cw, ch, t.fills[tone], edge, width, fit.sides) }
+            } else if card.shape == 3 && fit.rhombs {
+                v.canvas_static("rombo", ui.Size { w: cw, h: ch }) { mut c =>
+                    c.tri_solid(.new(0.0, ch / 2.0), .new(cw / 2.0, 0.0), .new(cw, ch / 2.0), ink(edge), 0u32)
+                    c.tri_solid(.new(0.0, ch / 2.0), .new(cw, ch / 2.0), .new(cw / 2.0, ch), ink(edge), 0u32)
+                }
+            } else {
+                let round = if card.shape == 0 || card.shape >= 3 { t.round * z } else { ch / 2.0 }
+                let look = v.style(ui.Style { bg: rgb(t.fills[tone]), border: rgb(edge), border_w: if edge == t.accent || card.kind == "decision" { 2.0 } else { 1.0 }, radius: round })
+                v.rect("fondo", ui.Box { w: .Fixed(cw), h: .Fixed(ch), style: look })
             }
         }
     }
@@ -694,39 +805,52 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
     }
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         draw_back(mut v, s, w, h, z)
-        let ends = visible_wires(s, w, h)
-        let batch = if z < TEXT_ZOOM { WIRES_FAR } else { WIRES_NEAR }
+        let ends = visible_wires(s, w, h, z)
+        let shown = visible_cards(s, w, h, z)
+        let (ovals, rhombs, letters): (u64, u64, u64) = (0, 0, 0)
+        for i in shown {
+            if s.doc.cards[i].shape == 2 { ovals += 1 }
+            if s.doc.cards[i].shape == 3 { rhombs += 1 }
+            let long = s.doc.cards[i].title.len + s.doc.cards[i].body.len + 20
+            letters += if long < 220 { long } else { 220 }
+        }
+        let fit = plan(shown.len(), ovals, rhombs, ends.len(), letters, z >= TEXT_ZOOM)
+        let batch = if fit.rich { WIRES_NEAR } else { WIRES_FAR }
+        let total = fit.lines + fit.slivers
         let from: u64 = 0
-        while from < ends.len() {
-            let to = if from + batch < ends.len() { from + batch } else { ends.len() }
+        while from < total {
+            let to = if from + batch < total { from + batch } else { total }
             v.canvas_static("cables${from}", ui.Size { w, h }) { mut c =>
-                for i in from..to { let p = ends[i]; wire(mut c, s.theme, p[0], p[1], p[2], p[3], z, t.wire) }
+                for i in from..to {
+                    let p = ends[i]
+                    if fit.curves { wire(mut c, s.theme, p[0], p[1], p[2], p[3], z, t.wire, fit.rich) }
+                    else if i < fit.lines { c.line(.new(p[0], p[1]), .new(p[2], p[3]), ui.canvas.StrokeStyle { width: 1.0, ink: ink(t.wire) }) }
+                    else { sliver(mut c, p, t.wire) }
+                }
             }
             from = to
         }
-        for card in s.doc.cards {
-            let (x, y) = s.cam.to_screen(card.x, card.y)
-            if x + cw <= 0.0 || y + ch <= 0.0 || x >= w || y >= h { continue }
-            // `ui` no tiene posición absoluta: se alinea al final de una caja que termina en la esquina de la tarjeta.
-            v.row_ix(card.id, ui.Box { w: .Fixed(x + cw), h: .Fixed(y + ch), justify: .End, align: .End }) { mut v =>
-                v.stack("tarjeta", ui.Box { w: .Fixed(cw), h: .Fixed(ch) }) { mut v => draw_card(mut v, s, card, cw, ch, z) }
+        let picked = taller.modelo.marks(s.picked)
+        if !fit.text { draw_far(mut v, s, shown, picked, w, h, z, fit) } else { for i in shown {
+            let card = s.doc.cards[i]
+            let (x, y) = ((card.x - s.cam.x) * z, (card.y - s.cam.y) * z)
+            v.row_ix(card.id, ending(x + cw, y + ch)) { mut v =>
+                v.stack("tarjeta", ui.Box { w: .Fixed(cw), h: .Fixed(ch) }) { mut v => draw_card(mut v, s, card, cw, ch, z, taller.modelo.marked(picked, card.id), fit.sides) }
             }
-            if z >= TEXT_ZOOM {
-                let r = 5.5 * z
-                v.row_ix(card.id + 1000000000, ui.Box { w: .Fixed(x + cw + r), h: .Fixed(y + ch / 2.0 + r), justify: .End, align: .End }) { mut v =>
-                    v.rect("salida", ui.Box { w: .Fixed(r * 2.0), h: .Fixed(r * 2.0), style: port })
-                }
+            let r = 5.5 * z
+            v.row_ix(card.id + 1000000000, ending(x + cw + r, y + ch / 2.0 + r)) { mut v =>
+                v.rect("salida", ui.Box { w: .Fixed(r * 2.0), h: .Fixed(r * 2.0), style: port })
             }
-        }
+        } }
         if s.drag is .Wire { from: a, x, y } {
             if s.doc.find(a) is .Some(i) {
                 let (x0, y0) = s.cam.to_screen(s.doc.cards[i].x + taller.modelo.CARD_W, s.doc.cards[i].y + taller.modelo.CARD_H / 2.0)
-                v.canvas_static("cable-nuevo", ui.Size { w, h }) { mut c => wire(mut c, s.theme, x0, y0, x, y, z, t.accent) }
+                v.canvas_static("cable-nuevo", ui.Size { w, h }) { mut c => wire(mut c, s.theme, x0, y0, x, y, z, t.accent, z >= TEXT_ZOOM) }
             }
         }
         if s.drag is .Box { x0, y0, x, y } {
             let area = v.style(ui.Style { bg: fade(t.accent, 0.12), border: rgb(t.accent), border_w: 1.0 })
-            v.row("marco", ui.Box { w: .Fixed(high(x0, x)), h: .Fixed(high(y0, y)), justify: .End, align: .End }) { mut v =>
+            v.row("marco", ending(high(x0, x), high(y0, y))) { mut v =>
                 v.rect("area", ui.Box { w: .Fixed(high(x0, x) - low(x0, x)), h: .Fixed(high(y0, y) - low(y0, y)), style: area })
             }
         }

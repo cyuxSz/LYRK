@@ -27,5 +27,6 @@ jobs:
       - run: ./construir.sh revisar
       - run: ./construir.sh probar
       - run: ./construir.sh compilar
+      - run: ./construir.sh medir
       - if: runner.os == 'Windows'
         run: python app/cierre_prueba.py lyrk.exe
