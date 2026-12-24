@@ -4,22 +4,22 @@ namespace taller.vista
 /// Alto de la barra de título y ancho de cada botón de ventana; iguales que en c/ventana.c.
 pub const BAR: f32 = 40.0
 const WIN_BTN: f32 = 46.0
-/// Ancho de «Nuevo» y «Abrir»; los dos con su margen caben en MENU de c/ventana.c.
+/// Ancho de «Nuevo», «Abrir» y «Tema»; con su margen caben en MENU de c/ventana.c.
 const MENU_BTN: f32 = 62.0
 const NAMES: [str; 4] = ["Nota", "Personaje", "Diálogo", "Decisión"]
 pub const SHAPES: u64 = 4
 pub const COLORS: u64 = 7
-pub const FILLS: [u32; 7] = [0x23272eu32, 0x1d2b45u32, 0x1d3529u32, 0x3a331au32, 0x3d2a1cu32, 0x3e2226u32, 0x2e2545u32]
-const EDGES: [u32; 7] = [0x5a626eu32, 0x5b8defu32, 0x4fb286u32, 0xd9b44au32, 0xe08a4fu32, 0xe0636cu32, 0x9a7be0u32]
-pub const TEXT: u32 = 0xe8eaedu32
-const MUTED: u32 = 0xa3abb6u32
-const ACCENT: u32 = 0x8ab4ffu32
 /// Radio en pantalla para atinarle al punto de donde sale un cable.
 const PORT_R: f32 = 14.0
 /// Soltar un cable más cerca que esto cancela en vez de crear una tarjeta.
 const WIRE_MIN: f32 = 40.0
-/// Cada cable usa un trazo y un triángulo; un canvas de Blood admite 128 triángulos.
-const WIRES_PER_CANVAS: u64 = 120
+/// Un canvas de Blood dibuja hasta 256 trazos y 128 triángulos, y descarta el resto. De cerca un cable usa hasta
+/// 11 trazos y 13 triángulos; de lejos, 2 y 1.
+pub const WIRES_NEAR: u64 = 9
+pub const WIRES_FAR: u64 = 120
+/// Separación de los puntos del tema Esquema y lado de su mosaico.
+const DOT: f32 = 26.0
+const TILE: f32 = 208.0
 /// Por debajo de esta escala el texto no se lee y solo cuesta.
 const TEXT_ZOOM: f32 = 0.45
 /// Pulsos del reloj sin cambios antes de guardar.
@@ -48,6 +48,9 @@ pub enum Msg {
     /// Cambia de tipo lo seleccionado.
     Kind { n: u64 }
     Window { what: Ask }
+    /// Abre o cierra la lista de temas.
+    Themes
+    Theme { n: u64 }
     Tick
 }
 
@@ -87,6 +90,10 @@ pub struct App {
     /// Forma y color de la próxima tarjeta.
     pub shape: u64 = 0
     pub color: u64 = 0
+    pub theme: u64 = 0
+    pub choosing: bool = false
+    /// Fondo del tema ya subido a la GPU; vacío si no se pudo.
+    pub back: ui.ImageId = ui.ImageId.none()
     pub ask: Ask = .None
     pub maxed: bool = false
     /// Hay algo nuevo que dibujar y ningún evento lo va a pedir.
@@ -199,10 +206,11 @@ pub fn update(mut s: App, msg: Msg) {
             s.stale = false
             if s.doc.rev == s.seen_rev { s.calm += 1 } else { s.seen_rev = s.doc.rev; s.calm = 0 }
         }
-        .Window { what } => { s.editing = 0; s.ask = what }
+        .Window { what } => { s.editing = 0; s.choosing = false; s.ask = what }
         .Down { x, y, left, twice, shift } => {
             if !(s.drag is .None) { return }
             s.editing = 0
+            s.choosing = false
             if !left { s.drag = .Pan { x, y }; return }
             if s.port(x, y) is .Some(from) { s.drag = .Wire { from, x, y }; return }
             let (wx, wy) = s.cam.to_world(x, y)
@@ -300,6 +308,8 @@ priv fn App.command(mut s: App, msg: Msg) {
             s.cam.y -= 50.0 / s.cam.zoom()
         }
         .Shape { n } => { s.shape = n; s.doc.restyle(s.picked, .Some(n), .None) }
+        .Themes => { s.choosing = !s.choosing }
+        .Theme { n } => { s.theme = n; s.choosing = false }
         .Color { n } => { s.color = n; s.doc.restyle(s.picked, .None, .Some(n)) }
         _ => {}
     }
@@ -332,12 +342,105 @@ priv fn ink(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 priv fn rgb(hex: u32) -> Option<ui.Color> { .Some(ui.Color.from_rgb(hex, 1.0)) }
 priv fn fade(hex: u32, a: f32) -> Option<ui.Color> { .Some(ui.Color.from_rgb(hex, a)) }
 
-priv fn curve(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, hex: u32) {
-    let pull = 60.0 * z
-    let width: f32 = if z < 0.5 { 1.0 } else { 2.0 }
+/// Un cable es dos curvas simples que se juntan en `mx`, `my` con la misma dirección.
+@derive(Copy)
+struct Bend { x0: f32, y0: f32, ax: f32, mx: f32, my: f32, bx: f32, x1: f32, y1: f32 }
+
+priv fn Bend.new(x0: f32, y0: f32, x1: f32, y1: f32, z: f32) -> Bend {
+    let g = high(50.0 * z, (x1 - x0) / 3.0)
+    Bend { x0, y0, ax: x0 + g, mx: (x0 + x1) / 2.0, my: (y0 + y1) / 2.0, bx: x1 - g, x1, y1 }
+}
+
+/// Punto del cable; `t` va de 0 a 1.
+priv fn Bend.at(b: Bend, t: f32) -> (f32, f32) {
+    let first = t < 0.5
+    let k = if first { t * 2.0 } else { t * 2.0 - 1.0 }
+    let u = 1.0 - k
+    let (px, py, cx, cy, qx, qy) = if first { (b.x0, b.y0, b.ax, b.y0, b.mx, b.my) } else { (b.mx, b.my, b.bx, b.y1, b.x1, b.y1) }
+    (u * u * px + 2.0 * u * k * cx + k * k * qx, u * u * py + 2.0 * u * k * cy + k * k * qy)
+}
+
+priv fn Bend.draw(b: Bend, mut c: ui.canvas.Ctx, width: f32, hex: u32) {
+    let st = ui.canvas.StrokeStyle { width, ink: ink(hex) }
+    c.quad_bezier(.new(b.x0, b.y0), .new(b.ax, b.y0), .new(b.mx, b.my), st)
+    c.quad_bezier(.new(b.mx, b.my), .new(b.bx, b.y1), .new(b.x1, b.y1), st)
+}
+
+/// Esquinas de un cable recto. Si el destino queda atrás, rodea por la mitad de la altura.
+priv fn corners(x0: f32, y0: f32, x1: f32, y1: f32, z: f32) -> [[f32; 2]; 6] {
+    let g = 24.0 * z
+    if x1 - x0 < 2.0 * g {
+        let my = (y0 + y1) / 2.0
+        return [[x0, y0], [x0 + g, y0], [x0 + g, my], [x1 - g, my], [x1 - g, y1], [x1, y1]]
+    }
+    let mx = (x0 + x1) / 2.0
+    let cut = low(8.0 * z, std.f32.abs(y1 - y0) / 2.0)
+    let dy = if y1 < y0 { 0.0 - cut } else { cut }
+    [[x0, y0], [mx - cut, y0], [mx, y0 + dy], [mx, y1 - dy], [mx + cut, y1], [x1, y1]]
+}
+
+/// Estrella de cuatro puntas.
+priv fn star(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, hex: u32) {
+    let k = r * 0.27
+    c.tri_solid(.new(x, y - r), .new(x - k, y), .new(x + k, y), ink(hex), 0u32)
+    c.tri_solid(.new(x, y + r), .new(x - k, y), .new(x + k, y), ink(hex), 0u32)
+    c.tri_solid(.new(x - r, y), .new(x, y - k), .new(x, y + k), ink(hex), 0u32)
+    c.tri_solid(.new(x + r, y), .new(x, y - k), .new(x, y + k), ink(hex), 0u32)
+}
+
+/// Un cable con el dibujo de su tema: constelación, enredadera, circuito o línea.
+pub fn wire(mut c: ui.canvas.Ctx, theme: u64, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, hex: u32) {
+    let t = taller.tema.look(theme)
     let tip = 9.0 * z
-    c.cubic_bezier(.new(x0, y0), .new(x0 + pull, y0), .new(x1 - pull, y1), .new(x1 - tip, y1), ui.canvas.StrokeStyle { width, ink: ink(hex) })
-    c.tri_solid(.new(x1, y1), .new(x1 - tip, y1 - tip * 0.6), .new(x1 - tip, y1 + tip * 0.6), ink(hex), 0u32)
+    let end = x1 - tip
+    c.tri_solid(.new(x1, y1), .new(end, y1 - tip * 0.6), .new(end, y1 + tip * 0.6), ink(hex), 0u32)
+    let b = Bend.new(x0, y0, end, y1, z)
+    if z < TEXT_ZOOM { b.draw(mut c, 1.0, hex); return }
+    match theme {
+        1 => {
+            for n in 1..5u64 {
+                let (px, py) = b.at(n.to_f32() * 0.2)
+                let up: f32 = if n % 2 == 0 { 1.0 } else { -1.0 }
+                let tone = ink(if n % 2 == 0 { t.wire } else { 0x6fa552u32 })
+                let to = ui.canvas.Pt.new(px + 14.0 * z, py + 18.0 * z * up)
+                c.tri_solid(.new(px, py), .new(px + 1.0 * z, py + 12.0 * z * up), to, tone, 0u32)
+                c.tri_solid(.new(px, py), .new(px + 12.0 * z, py + 4.0 * z * up), to, tone, 0u32)
+            }
+            b.draw(mut c, 5.0 * z, if hex == t.wire { t.mark } else { hex })
+            b.draw(mut c, 2.6 * z, t.wire)
+        }
+        2 | 3 => {
+            let p = corners(x0, y0, end, y1, z)
+            for n in 0..5u64 { c.line(.new(p[n][0], p[n][1]), .new(p[n + 1][0], p[n + 1][1]), ui.canvas.StrokeStyle { width: if theme == 2 { 2.0 } else { 1.5 }, ink: ink(hex) }) }
+            if theme == 2 {
+                let rose = ui.canvas.StrokeStyle { width: 1.0, ink: ink(t.mark) }
+                let off = 5.0 * z
+                c.line(.new(p[0][0] + 8.0 * z, p[0][1] + off), .new(p[1][0] - off, p[1][1] + off), rose)
+                c.line(.new(p[4][0] + off, p[4][1] - off), .new(p[5][0], p[5][1] - off), rose)
+                square(mut c, p[2][0] - 3.5 * z, p[2][1] - 3.5 * z, 7.0 * z, ui.canvas.StrokeStyle { width: 1.5, ink: ink(t.mark) })
+            }
+        }
+        _ => {
+            let (px, py) = (x0, y0)
+            let st = ui.canvas.StrokeStyle { width: 1.5, ink: ink(hex) }
+            // En una unión corta no caben tres estrellas.
+            if std.f32.abs(end - x0) + std.f32.abs(y1 - y0) < 110.0 * z {
+                c.line(.new(x0, y0), .new(end, y1), st)
+                star(mut c, b.mx, b.my, 10.0 * z, t.mark)
+                return
+            }
+            for n in 1..5u64 {
+                let (x, y) = b.at(n.to_f32() * 0.25)
+                let side = (if n % 2 == 0 { 7.0 } else { -7.0 }) * z
+                if n < 4 { x += side; y += side }
+                c.line(.new(px, py), .new(x, y), st)
+                px = x
+                py = y
+                if n == 4 { break }
+                star(mut c, x, y, (if n == 2 { 10.0 } else { 7.0 }) * z, if n == 2 { t.mark } else { t.accent })
+            }
+        }
+    }
 }
 
 /// Extremos en pantalla de cada cable que toca la ventana.
@@ -455,45 +558,47 @@ priv fn square(mut c: ui.canvas.Ctx, x: f32, y: f32, n: f32, st: ui.canvas.Strok
 }
 
 /// Botón con icono. `on` lo deja marcado; `hot` es su color al pasar el ratón.
-priv fn tool(mut v: ui.View<Msg>, key: str, icon: Icon, w: f32, h: f32, on: bool, hot: u32, radius: f32, msg: Msg) {
-    let back = v.style(ui.Style { bg: if on { rgb(0x34435eu32) } else { fade(hot, 0.0) }, hover_bg: rgb(hot), pressed_bg: rgb(hot), radius })
+priv fn tool(mut v: ui.View<Msg>, t: taller.tema.Look, key: str, icon: Icon, w: f32, h: f32, on: bool, hot: u32, radius: f32, msg: Msg) {
+    let back = v.style(ui.Style { bg: if on { rgb(t.on) } else { fade(hot, 0.0) }, hover_bg: rgb(hot), pressed_bg: rgb(hot), radius })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
         v.button_box("b", "", .Fixed(w), .Fixed(h), back, msg)
         v.col("i", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .Center, align: .Center }) { mut v =>
             if icon is .Shape { n } && n < 2 {
-                let line = v.style(ui.Style { border: rgb(TEXT), border_w: 1.5, radius: if n == 0 { 3.0 } else { 5.0 } })
+                let line = v.style(ui.Style { border: rgb(t.text), border_w: 1.5, radius: if n == 0 { 3.0 } else { 5.0 } })
                 v.rect("r", ui.Box { w: .Fixed(16.0), h: .Fixed(if n == 0 { 13.0 } else { 10.0 }), style: line })
             } else {
-                v.canvas_static("g", ui.Size { w: 16.0, h: 16.0 }) { mut c => glyph(mut c, icon, TEXT) }
+                v.canvas_static("g", ui.Size { w: 16.0, h: 16.0 }) { mut c => glyph(mut c, icon, t.text) }
             }
         }
     }
 }
 
-priv fn split(mut v: ui.View<Msg>, key: str) {
-    let line = v.style(ui.Style { bg: rgb(0x3a414bu32) })
+priv fn split(mut v: ui.View<Msg>, t: taller.tema.Look, key: str) {
+    let line = v.style(ui.Style { bg: rgb(t.line) })
     v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fixed(22.0), style: line })
 }
 
 priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32, ch: f32, z: f32) {
+    let t = taller.tema.look(s.theme)
     let shape = if card.shape < SHAPES { card.shape } else { 0 }
     let tone = if card.color < COLORS { card.color } else { 0 }
     let lit = s.is_picked(card.id)
-    let edge = if lit { ACCENT } else { EDGES[tone] }
-    let width: f32 = if lit { 2.0 } else { 1.0 }
+    let edge = if lit { t.accent } else { t.edges[tone] }
+    // Una decisión es donde la historia se parte: su borde pesa más.
+    let width: f32 = if lit || card.kind == "decision" { 2.0 } else { 1.0 }
     let drawn = shape >= 2
     let back = if drawn { v.style(ui.Style { clip_children: true }) } else {
-        v.style(ui.Style { bg: rgb(FILLS[tone]), border: rgb(edge), border_w: width, radius: (if shape == 0 { 10.0f32 } else { 65.0f32 }) * z, clip_children: true })
+        v.style(ui.Style { bg: rgb(t.fills[tone]), border: rgb(edge), border_w: width, radius: (if shape == 0 { t.round } else { 65.0f32 }) * z, clip_children: true })
     }
-    if drawn { v.canvas_static("figura", ui.Size { w: cw, h: ch }) { mut c => figure(mut c, shape, cw, ch, FILLS[tone], edge, width) } }
+    if drawn { v.canvas_static("figura", ui.Size { w: cw, h: ch }) { mut c => figure(mut c, shape, cw, ch, t.fills[tone], edge, width) } }
     if z < TEXT_ZOOM && !drawn { v.rect("fondo", ui.Box { w: .Fixed(cw), h: .Fixed(ch), style: back }); return }
     if z < TEXT_ZOOM { return }
     let (px, py) = inset(shape)
     let mid = shape != 0
     let align: ui.TextAlign = if mid { .Center } else { .Left }
     let blank = card.title.len == 0
-    let title = v.style(ui.Style { font: ui.Font.aligned(15.0 * z, ui.FACE_MEDIUM, align), color: rgb(if blank { MUTED } else { TEXT }) })
-    let body = v.style(ui.Style { font: ui.Font.aligned(13.0 * z, ui.FACE_REGULAR, align), color: rgb(0xc3c9d1u32) })
+    let title = v.style(ui.Style { font: ui.Font.aligned(15.0 * z, ui.FACE_MEDIUM, align), color: rgb(if blank { t.muted } else { t.text }) })
+    let body = v.style(ui.Style { font: ui.Font.aligned(13.0 * z, ui.FACE_REGULAR, align), color: rgb(t.soft) })
     let name = if blank { "Sin título" } else { card.title.clone() }
     v.col("texto", ui.Box { w: .Fixed(cw), h: .Fixed(ch), pad: .xy(px * z, py * z), gap: if mid { 0.0 } else { 5.0 * z }, justify: if mid { .Center } else { .Start }, style: back }) { mut v =>
         if mid {
@@ -521,7 +626,7 @@ priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32
                 } }
                 v.col("renglones", ui.Box { w: .Fill, h: .Fill, gap: 5.0 * z }) { mut v =>
                     if card.kind != "nota" {
-                        let small = v.style(ui.Style { font: ui.Font.sized(11.5 * z, ui.FACE_MEDIUM), color: rgb(EDGES[tone]) })
+                        let small = v.style(ui.Style { font: ui.Font.sized(11.5 * z, ui.FACE_MEDIUM), color: rgb(t.edges[tone]) })
                         v.text_box("tipo", s.caption(card), .Fill, .Hug, small)
                     }
                     v.text_box("titulo", name, .Fill, .Hug, title)
@@ -564,8 +669,9 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
     let cw = taller.modelo.CARD_W * z
     let ch = taller.modelo.CARD_H * z
     let busy = !(s.drag is .None)
-    let root = v.style(ui.Style { bg: rgb(0x15171bu32), clip_children: true })
-    let port = v.style(ui.Style { bg: rgb(0x15171bu32), border: rgb(ACCENT), border_w: 2.0, corners: .Circle })
+    let t = taller.tema.look(s.theme)
+    let root = v.style(ui.Style { bg: rgb(t.ground), clip_children: true })
+    let port = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.accent), border_w: 2.0, corners: .Circle })
     v.key(.Escape, ui.Mods {}, .Cancel)
     // Mientras se escribe, las teclas son del texto.
     if s.editing == 0 {
@@ -585,12 +691,14 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 48u32 }, ui.Mods { cmd: true }, .Fit { w, h })
     }
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        draw_back(mut v, s, w, h, z)
         let ends = visible_wires(s, w, h)
+        let batch = if z < TEXT_ZOOM { WIRES_FAR } else { WIRES_NEAR }
         let from: u64 = 0
         while from < ends.len() {
-            let to = if from + WIRES_PER_CANVAS < ends.len() { from + WIRES_PER_CANVAS } else { ends.len() }
+            let to = if from + batch < ends.len() { from + batch } else { ends.len() }
             v.canvas_static("cables${from}", ui.Size { w, h }) { mut c =>
-                for i in from..to { let p = ends[i]; curve(mut c, p[0], p[1], p[2], p[3], z, 0x76828fu32) }
+                for i in from..to { let p = ends[i]; wire(mut c, s.theme, p[0], p[1], p[2], p[3], z, t.wire) }
             }
             from = to
         }
@@ -611,36 +719,87 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
         if s.drag is .Wire { from: a, x, y } {
             if s.doc.find(a) is .Some(i) {
                 let (x0, y0) = s.cam.to_screen(s.doc.cards[i].x + taller.modelo.CARD_W, s.doc.cards[i].y + taller.modelo.CARD_H / 2.0)
-                v.canvas_static("cable-nuevo", ui.Size { w, h }) { mut c => curve(mut c, x0, y0, x, y, z, ACCENT) }
+                v.canvas_static("cable-nuevo", ui.Size { w, h }) { mut c => wire(mut c, s.theme, x0, y0, x, y, z, t.accent) }
             }
         }
         if s.drag is .Box { x0, y0, x, y } {
-            let area = v.style(ui.Style { bg: fade(ACCENT, 0.12), border: rgb(ACCENT), border_w: 1.0 })
+            let area = v.style(ui.Style { bg: fade(t.accent, 0.12), border: rgb(t.accent), border_w: 1.0 })
             v.row("marco", ui.Box { w: .Fixed(high(x0, x)), h: .Fixed(high(y0, y)), justify: .End, align: .End }) { mut v =>
                 v.rect("area", ui.Box { w: .Fixed(high(x0, x) - low(x0, x)), h: .Fixed(high(y0, y) - low(y0, y)), style: area })
             }
         }
-        if s.doc.cards.len() == 0 { draw_empty(mut v) }
+        if s.doc.cards.len() == 0 { draw_empty(mut v, t) }
         draw_kinds(mut v, s, w, h)
         draw_tools(mut v, s, w, h, z)
         draw_bar(mut v, s)
+        if s.choosing { draw_themes(mut v, s) }
     }
     v.on_input { move e => listen(busy, move e) }
 }
 
-priv fn draw_empty(mut v: ui.View<Msg>) {
-    let big = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_MEDIUM), color: rgb(TEXT) })
-    let hint = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: rgb(MUTED) })
+/// Fondo del tema. El dibujo cubre la ventana sin deformarse; los puntos de Esquema siguen al lienzo.
+priv fn draw_back(mut v: ui.View<Msg>, s: App, w: f32, h: f32, z: f32) {
+    if s.back.is_none() { return }
+    if s.theme != 3 {
+        let k = high(w / 480.0, h / 300.0)
+        let (iw, ih) = (480.0 * k, 300.0 * k)
+        v.row("fondo", ui.Box { w: .Fixed((w + iw) / 2.0), h: .Fixed((h + ih) / 2.0), justify: .End, align: .End }) { mut v => v.image("i", ui.Size { w: iw, h: ih }, s.back) }
+        return
+    }
+    let ox = 0.0 - s.cam.x * z
+    let oy = 0.0 - s.cam.y * z
+    ox -= std.f32.ceil(ox / DOT) * DOT
+    oy -= std.f32.ceil(oy / DOT) * DOT
+    let y = oy
+    let n: u64 = 0
+    while y < h {
+        let x = ox
+        while x < w {
+            v.row_ix(2000000000 + n, ui.Box { w: .Fixed(x + TILE), h: .Fixed(y + TILE), justify: .End, align: .End }) { mut v => v.image("i", ui.Size { w: TILE, h: TILE }, s.back) }
+            n += 1
+            x += TILE
+        }
+        y += TILE
+    }
+}
+
+/// Lista de temas, debajo de su botón.
+priv fn draw_themes(mut v: ui.View<Msg>, s: App) {
+    let t = taller.tema.look(s.theme)
+    let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 12.0 })
+    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: rgb(t.text) })
+    v.col("temas", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: .xy(8.0, BAR + 6.0) }) { mut v =>
+        v.col("lista", ui.Box { w: .Hug, h: .Hug, gap: 4.0, pad: .xy(8.0, 8.0), style: panel }) { mut v =>
+            for n in 0..taller.tema.COUNT {
+                let its = taller.tema.look(n)
+                let back = v.style(ui.Style { bg: if n == s.theme { rgb(t.on) } else { fade(t.hot, 0.0) }, hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0 })
+                let dot = v.style(ui.Style { bg: rgb(its.ground), border: rgb(its.wire), border_w: 3.0, corners: .Circle })
+                v.stack("tema${n}", ui.Box { w: .Fixed(166.0), h: .Fixed(34.0) }) { mut v =>
+                    v.button_box("b", "", .Fixed(166.0), .Fixed(34.0), back, .Theme { n })
+                    v.row("i", ui.Box { w: .Fixed(166.0), h: .Fixed(34.0), align: .Center, gap: 10.0, pad: .xy(9.0, 0.0) }) { mut v =>
+                        v.rect("d", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: dot })
+                        v.text_box("t", taller.tema.NAMES[n], .Fill, .Fixed(20.0), name)
+                    }
+                }
+            }
+        }
+        v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
+    }
+}
+
+priv fn draw_empty(mut v: ui.View<Msg>, t: taller.tema.Look) {
+    let big = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_MEDIUM), color: rgb(t.text) })
+    let hint = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: rgb(t.muted) })
     v.col("vacio", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, gap: 8.0 }) { mut v =>
         v.text("ayuda", "Haz doble clic para crear una tarjeta", big)
-        v.text("ayuda2", "Arrastra desde su punto azul para crear la siguiente", hint)
+        v.text("ayuda2", "Arrastra desde el punto de su borde para crear la siguiente", hint)
     }
 }
 
 /// Botón con icono y nombre.
-priv fn entry(mut v: ui.View<Msg>, key: str, icon: Icon, hex: u32, label: str, msg: Msg) {
-    let back = v.style(ui.Style { bg: fade(0x323944u32, 0.0), hover_bg: rgb(0x323944u32), pressed_bg: rgb(0x323944u32), radius: 8.0 })
-    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: rgb(TEXT) })
+priv fn entry(mut v: ui.View<Msg>, t: taller.tema.Look, key: str, icon: Icon, hex: u32, label: str, msg: Msg) {
+    let back = v.style(ui.Style { bg: fade(t.hot, 0.0), hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0 })
+    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: rgb(t.text) })
     v.stack(key, ui.Box { w: .Fixed(118.0), h: .Fixed(34.0) }) { mut v =>
         v.button_box("b", "", .Fixed(118.0), .Fixed(34.0), back, msg)
         v.row("i", ui.Box { w: .Fixed(118.0), h: .Fixed(34.0), align: .Center, gap: 10.0, pad: .xy(9.0, 0.0) }) { mut v =>
@@ -652,54 +811,56 @@ priv fn entry(mut v: ui.View<Msg>, key: str, icon: Icon, hex: u32, label: str, m
 
 /// Tarjetas con significado para el juego, a la izquierda.
 priv fn draw_kinds(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
-    let panel = v.style(ui.Style { bg: rgb(0x20242au32), border: rgb(0x363c46u32), border_w: 1.0, radius: 12.0 })
+    let t = taller.tema.look(s.theme)
+    let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 12.0 })
     let hero = false
     if s.picked.len() == 1 { if s.doc.find(s.picked[0]) is .Some(i) { hero = s.doc.cards[i].kind == "personaje" } }
     v.col("lado", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Start, pad: .xy(16.0, 0.0) }) { mut v =>
         v.col("tipos", ui.Box { w: .Hug, h: .Hug, gap: 4.0, pad: .xy(8.0, 8.0), style: panel }) { mut v =>
-            entry(mut v, "personaje", .Person, EDGES[6], "Personaje", .Create { n: 1, w, h })
-            entry(mut v, "dialogo", .Bubble, EDGES[1], "Diálogo", .Create { n: 2, w, h })
-            entry(mut v, "decision", .Shape { n: 3 }, EDGES[3], "Decisión", .Create { n: 3, w, h })
+            entry(mut v, t, "personaje", .Person, t.edges[6], "Personaje", .Create { n: 1, w, h })
+            entry(mut v, t, "dialogo", .Bubble, t.edges[1], "Diálogo", .Create { n: 2, w, h })
+            entry(mut v, t, "decision", .Shape { n: 3 }, t.edges[3], "Decisión", .Create { n: 3, w, h })
             if hero {
-                entry(mut v, "hoja", .Plus, TEXT, "Hoja PNG…", .Window { what: .Sheet })
+                entry(mut v, t, "hoja", .Plus, t.text, "Hoja PNG…", .Window { what: .Sheet })
                 if s.maker && s.work.len == 0 {
-                    entry(mut v, "espera", .Person, TEXT, "Crear con IA", .Window { what: .Idle })
+                    entry(mut v, t, "espera", .Person, t.text, "Crear con IA", .Window { what: .Idle })
                     if s.doc.find(s.picked[0]) is .Some(i) { if s.doc.cards[i].sheet.len > 0 {
-                        entry(mut v, "caminar", .Person, TEXT, "Caminar", .Window { what: .Walk })
+                        entry(mut v, t, "caminar", .Person, t.text, "Caminar", .Window { what: .Walk })
                     } }
                 }
             }
-            if s.work.len > 0 { entry(mut v, "parar", .Close, EDGES[5], "Cancelar", .Window { what: .Stop }) }
+            if s.work.len > 0 { entry(mut v, t, "parar", .Close, t.edges[5], "Cancelar", .Window { what: .Stop }) }
         }
         v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
     }
 }
 
-priv fn menu(mut v: ui.View<Msg>, key: str, label: str, what: Ask) {
-    let back = v.style(ui.Style { bg: fade(0x323944u32, 0.0), hover_bg: rgb(0x323944u32), pressed_bg: rgb(0x323944u32), radius: 6.0 })
-    let name = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), color: rgb(TEXT) })
+priv fn menu(mut v: ui.View<Msg>, t: taller.tema.Look, key: str, label: str, msg: Msg) {
+    let back = v.style(ui.Style { bg: fade(t.hot, 0.0), hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 6.0 })
+    let name = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), color: rgb(t.text) })
     v.stack(key, ui.Box { w: .Fixed(MENU_BTN), h: .Fixed(28.0) }) { mut v =>
-        v.button_box("b", "", .Fixed(MENU_BTN), .Fixed(28.0), back, .Window { what })
+        v.button_box("b", "", .Fixed(MENU_BTN), .Fixed(28.0), back, msg)
         v.col("i", ui.Box { w: .Fixed(MENU_BTN), h: .Fixed(28.0), justify: .Center }) { mut v => v.text_box("t", label, .Fill, .Hug, name) }
     }
 }
 
 priv fn draw_tools(mut v: ui.View<Msg>, s: App, w: f32, h: f32, z: f32) {
-    let panel = v.style(ui.Style { bg: rgb(0x20242au32), border: rgb(0x363c46u32), border_w: 1.0, radius: 12.0 })
-    let label = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), color: rgb(MUTED) })
-    let hot: u32 = 0x323944u32
+    let t = taller.tema.look(s.theme)
+    let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 12.0 })
+    let label = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), color: rgb(t.muted) })
+    let hot: u32 = t.hot
     // Con algo seleccionado la barra muestra su estilo; si no, el de la próxima tarjeta.
     let shape = s.shape
     let color = s.color
     if s.picked.len() > 0 { if s.doc.find(s.picked[0]) is .Some(i) { shape = s.doc.cards[i].shape; color = s.doc.cards[i].color } }
     v.col("pie", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: .xy(0.0, 16.0) }) { mut v =>
         v.row("herramientas", ui.Box { w: .Hug, h: .Fixed(48.0), gap: 4.0, align: .Center, pad: .xy(8.0, 0.0), style: panel }) { mut v =>
-            tool(mut v, "nueva", .Plus, 34.0, 34.0, false, hot, 8.0, .Add { w, h })
-            split(mut v, "s1")
-            for n in 0..SHAPES { tool(mut v, "forma${n}", .Shape { n }, 34.0, 34.0, n == shape, hot, 8.0, .Shape { n }) }
-            split(mut v, "s2")
+            tool(mut v, t, "nueva", .Plus, 34.0, 34.0, false, hot, 8.0, .Add { w, h })
+            split(mut v, t, "s1")
+            for n in 0..SHAPES { tool(mut v, t, "forma${n}", .Shape { n }, 34.0, 34.0, n == shape, hot, 8.0, .Shape { n }) }
+            split(mut v, t, "s2")
             for n in 0..COLORS {
-                let dot = v.style(ui.Style { bg: rgb(EDGES[n]), border: if n == color { rgb(0xffffffu32) } else { rgb(EDGES[n]) }, border_w: 2.0, corners: .Circle })
+                let dot = v.style(ui.Style { bg: rgb(t.edges[n]), border: if n == color { rgb(t.text) } else { rgb(t.edges[n]) }, border_w: 2.0, corners: .Circle })
                 let clear = v.style(ui.Style { bg: fade(hot, 0.0), hover_bg: rgb(hot), pressed_bg: rgb(hot), radius: 8.0 })
                 v.stack("color${n}", ui.Box { w: .Fixed(28.0), h: .Fixed(34.0) }) { mut v =>
                     v.button_box("b", "", .Fixed(28.0), .Fixed(34.0), clear, .Color { n })
@@ -708,14 +869,14 @@ priv fn draw_tools(mut v: ui.View<Msg>, s: App, w: f32, h: f32, z: f32) {
                     }
                 }
             }
-            split(mut v, "s3")
-            tool(mut v, "deshacer", .Undo, 34.0, 34.0, false, hot, 8.0, .Undo)
-            tool(mut v, "rehacer", .Redo, 34.0, 34.0, false, hot, 8.0, .Redo)
-            split(mut v, "s4")
-            tool(mut v, "alejar", .Minus, 34.0, 34.0, false, hot, 8.0, .Zoom { x: w / 2.0, y: h / 2.0, by: -1 })
+            split(mut v, t, "s3")
+            tool(mut v, t, "deshacer", .Undo, 34.0, 34.0, false, hot, 8.0, .Undo)
+            tool(mut v, t, "rehacer", .Redo, 34.0, 34.0, false, hot, 8.0, .Redo)
+            split(mut v, t, "s4")
+            tool(mut v, t, "alejar", .Minus, 34.0, 34.0, false, hot, 8.0, .Zoom { x: w / 2.0, y: h / 2.0, by: -1 })
             v.text_box("escala", "${(z * 100.0 + 0.5).to_u64()}%", .Fixed(42.0), .Hug, label)
-            tool(mut v, "acercar", .Plus, 34.0, 34.0, false, hot, 8.0, .Zoom { x: w / 2.0, y: h / 2.0, by: 1 })
-            tool(mut v, "todo", .Frame, 34.0, 34.0, false, hot, 8.0, .Fit { w, h })
+            tool(mut v, t, "acercar", .Plus, 34.0, 34.0, false, hot, 8.0, .Zoom { x: w / 2.0, y: h / 2.0, by: 1 })
+            tool(mut v, t, "todo", .Frame, 34.0, 34.0, false, hot, 8.0, .Fit { w, h })
         }
         // Un clic entre dos botones no debe caer en el lienzo.
         v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
@@ -723,21 +884,23 @@ priv fn draw_tools(mut v: ui.View<Msg>, s: App, w: f32, h: f32, z: f32) {
 }
 
 priv fn draw_bar(mut v: ui.View<Msg>, s: App) {
-    let bar = v.style(ui.Style { bg: rgb(0x1b1e23u32) })
-    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: rgb(TEXT) })
-    let state = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: rgb(if s.failed { EDGES[5] } else { MUTED }) })
+    let t = taller.tema.look(s.theme)
+    let bar = v.style(ui.Style { bg: rgb(t.bar) })
+    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: rgb(t.text) })
+    let state = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: rgb(if s.failed { t.edges[5] } else { t.muted }) })
     v.row("barra", ui.Box { w: .Fill, h: .Fixed(BAR), align: .Center, style: bar }) { mut v =>
         v.row("marca", ui.Box { w: .Hug, h: .Fixed(BAR), align: .Center, gap: 4.0, pad: .xy(8.0, 0.0) }) { mut v =>
-            menu(mut v, "nuevo", "Nuevo", .New)
-            menu(mut v, "abrir", "Abrir", .Open)
+            menu(mut v, t, "nuevo", "Nuevo", .Window { what: .New })
+            menu(mut v, t, "abrir", "Abrir", .Window { what: .Open })
+            menu(mut v, t, "tema", "Tema", .Themes)
             v.spacer("aire", .Fixed(8.0), .Fixed(1.0))
             v.text("nombre", s.name, name)
             v.spacer("aire2", .Fixed(4.0), .Fixed(1.0))
             v.text("estado", if s.work.len > 0 { "Creando ${s.work}… tarda 1 o 2 minutos" } else { match s.status() { .Saved => "Guardado", .Pending => "Guardando…", .Failed => "No se pudo guardar" } }, state)
         }
         v.space()
-        tool(mut v, "minimizar", .Hide, WIN_BTN, BAR, false, 0x323944u32, 0.0, .Window { what: .Minimize })
-        tool(mut v, "maximizar", if s.maxed { .Restore } else { .Max }, WIN_BTN, BAR, false, 0x323944u32, 0.0, .Window { what: .Maximize })
-        tool(mut v, "cerrar", .Close, WIN_BTN, BAR, false, 0xc42b1cu32, 0.0, .Window { what: .Close })
+        tool(mut v, t, "minimizar", .Hide, WIN_BTN, BAR, false, t.hot, 0.0, .Window { what: .Minimize })
+        tool(mut v, t, "maximizar", if s.maxed { .Restore } else { .Max }, WIN_BTN, BAR, false, t.hot, 0.0, .Window { what: .Maximize })
+        tool(mut v, t, "cerrar", .Close, WIN_BTN, BAR, false, 0xc42b1cu32, 0.0, .Window { what: .Close })
     }
 }

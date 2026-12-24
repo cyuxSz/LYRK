@@ -28,7 +28,7 @@ pub const KINDS: [str; 4] = ["nota", "personaje", "dialogo", "decision"]
 pub fn look(kind: str) -> (u64, u64) {
     if kind == "personaje" { return (0, 6) }
     if kind == "dialogo" { return (0, 1) }
-    if kind == "decision" { return (3, 3) }
+    if kind == "decision" { return (0, 3) }
     (0, 0)
 }
 

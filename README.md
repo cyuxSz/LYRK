@@ -1,4 +1,4 @@
-# LYRK
+# Lyrk
 
 Lienzo para planear juegos: personajes, diálogos y decisiones en tarjetas unidas por cables, que Unity lee y actualiza
 solo. Es una app de escritorio ligera escrita en [Blood](https://github.com/anomalyco/blood) 0.0.21. Está en desarrollo
@@ -7,11 +7,13 @@ y por ahora solo funciona en Windows.
 ## Qué hace hoy
 
 - **Tarjetas** de nota, personaje, diálogo y decisión, con colores, copiar, deshacer y rehacer.
-- **Cables:** arrastra desde el punto azul de una tarjeta para crear la siguiente.
+- **Cuatro temas:** constelación, jardín solar, ciudad de neón y esquema. Cambian el fondo, los colores y el dibujo de los
+  cables, y no modifican el archivo del lienzo.
+- **Cables:** arrastra desde el punto del borde de una tarjeta para crear la siguiente.
 - **Guardado automático** en un JSON legible dentro de `Documentos/LYRK`, con copia por si el archivo se daña. Los lienzos
   de `Documentos/Taller`, el nombre anterior, se siguen abriendo desde ahí.
 - **Personajes en pixel art:** crea sus hojas de sprites con Antigravity, usando tu propia sesión y tu propia cuota.
-  LYRK no lee ni guarda esa sesión.
+  Lyrk no lee ni guarda esa sesión.
 - **Unity:** un paquete convierte cada lienzo en un recurso con diálogos, opciones y animaciones ya cortadas.
 
 ## Cómo funciona
@@ -24,6 +26,7 @@ app (lienzo) ──▶ lienzo.json + personajes/*.png ──▶ paquete de Unity
 | Carpeta | Contenido |
 |---|---|
 | `app/` | La ventana, el modelo de datos y el guardado. `app/c/` tiene lo que Blood aún no ofrece en Windows |
+| `app/fondos/` | `pintar.py` dibuja con código los fondos en pixel art de `app/c/` |
 | `personajes/` | Genera la hoja y la convierte en pixel art con transparencia |
 | `unity/com.taller.lienzo/` | Paquete para Unity 6000.3. Su [guía](unity/com.taller.lienzo/README.md) explica cómo usarlo |
 | `parches/` | Cambios que Blood 0.0.21 necesita para la ventana en Windows |

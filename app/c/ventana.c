@@ -7,7 +7,7 @@
 
 #define BARRA 40   // Alto de la barra de título en puntos; igual que BAR en vista.blood.
 #define BOTON 46   // Ancho de cada botón de ventana; igual que WIN_BTN.
-#define MENU 140   // «Nuevo» y «Abrir», a la izquierda de la barra.
+#define MENU 206   // «Nuevo», «Abrir» y «Tema», a la izquierda de la barra.
 #define BORDE 6
 #define MAX_TEXTO 65536
 
@@ -107,7 +107,7 @@ static LRESULT CALLBACK al_crear(int code, WPARAM wp, LPARAM lp) {
 int32_t taller_prepare(void) {
     CreateMutexW(NULL, FALSE, L"Local\\LyrkLienzo");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND otra = FindWindowW(L"BloodUiWindowClass", L"LYRK");
+        HWND otra = FindWindowW(L"BloodUiWindowClass", L"Lyrk");
         if (otra) { if (IsIconic(otra)) ShowWindow(otra, SW_RESTORE); SetForegroundWindow(otra); }
         return 0;
     }
@@ -136,7 +136,7 @@ void taller_alert(const uint8_t *texto, uint64_t largo) {
     wchar_t w[1024];
     int n = largo < 1000 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, w, 1000) : 0;
     w[n] = 0;
-    MessageBoxW(g_win, w, L"LYRK", MB_OK | MB_ICONWARNING);
+    MessageBoxW(g_win, w, L"Lyrk", MB_OK | MB_ICONWARNING);
 }
 
 int32_t taller_maximized(void) { return g_win && IsZoomed(g_win); }
@@ -370,4 +370,27 @@ int32_t taller_adopt(const uint8_t *png, uint64_t pn, const uint8_t *a, uint64_t
     } while (FindNextFileW(h, &w));
     FindClose(h);
     return 1;
+}
+
+static const uint8_t g_fondo0[] = {
+#embed "fondo0.png"
+};
+static const uint8_t g_fondo1[] = {
+#embed "fondo1.png"
+};
+static const uint8_t g_fondo2[] = {
+#embed "fondo2.png"
+};
+static const uint8_t g_fondo3[] = {
+#embed "fondo3.png"
+};
+
+/// Copia el PNG del fondo de un tema. Devuelve sus bytes, o 0 si no existe o no cabe.
+uint64_t taller_backdrop(uint32_t n, uint8_t *out, uint64_t cap) {
+    static const struct { const uint8_t *p; size_t n; } todos[] = {
+        {g_fondo0, sizeof g_fondo0}, {g_fondo1, sizeof g_fondo1}, {g_fondo2, sizeof g_fondo2}, {g_fondo3, sizeof g_fondo3},
+    };
+    if (n >= 4 || todos[n].n > cap) return 0;
+    memcpy(out, todos[n].p, todos[n].n);
+    return todos[n].n;
 }
