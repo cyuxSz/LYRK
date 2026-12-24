@@ -44,7 +44,7 @@ priv fn frames(name: str, mut s: taller.vista.App, w: f32, h: f32, x: f32, y: f3
         took.push(std.sys.Clock.now() - t)
     }
     took.sort()
-    std.sys.Stdio.println("$name: ${ms(took[FRAMES / 2])}, peor ${ms(took[FRAMES - 1])} · ${sc.slab.v.decl.len()} nodos, ${sh.core.fb.quads.len()} cajas, ${sh.core.fb.strokes.len()} trazos, ${sh.core.fb.tris.len()} triángulos")
+    std.sys.Stdio.eprintln("$name: ${ms(took[FRAMES / 2])}, peor ${ms(took[FRAMES - 1])} · ${sc.slab.v.decl.len()} nodos, ${sh.core.fb.quads.len()} cajas, ${sh.core.fb.strokes.len()} trazos, ${sh.core.fb.tris.len()} triángulos")
 }
 
 priv fn view(step: i64) -> taller.vista.App {
@@ -55,7 +55,7 @@ priv fn view(step: i64) -> taller.vista.App {
 
 pub fn main() -> u8 {
     provide { std.sys.SystemStdio, std.sys.Clock.Live } {
-        std.sys.Stdio.println("$MANY tarjetas")
+        std.sys.Stdio.eprintln("$MANY tarjetas")
         let s = view(0)
         frames("Mover la vista de cerca", mut s, 1280.0, 800.0, 235.0, 5.0)
         s = view(-6)
@@ -80,7 +80,7 @@ pub fn main() -> u8 {
         let t4 = std.sys.Clock.now()
         let ok = taller.inicio.readable(std.bytes.of_str(text).view_of())
         let t5 = std.sys.Clock.now()
-        std.sys.Stdio.println("Duplicar todas: ${ms(t1 - t0)}\nBorrarlas: ${ms(t2 - t1)}\nDeshacer: ${ms(t3 - t2)}\nConvertir a JSON: ${ms(t4 - t3)}\nLeer el JSON: ${ms(t5 - t4)}")
+        std.sys.Stdio.eprintln("Duplicar todas: ${ms(t1 - t0)}\nBorrarlas: ${ms(t2 - t1)}\nDeshacer: ${ms(t3 - t2)}\nConvertir a JSON: ${ms(t4 - t3)}\nLeer el JSON: ${ms(t5 - t4)}")
         if !ok { return 1u8 }
     }
     0u8
