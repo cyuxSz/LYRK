@@ -7,7 +7,7 @@
 
 #define BARRA 40   // Alto de la barra de título en puntos; igual que BAR en vista.blood.
 #define BOTON 46   // Ancho de cada botón de ventana; igual que WIN_BTN.
-#define MENU 272   // «Nuevo», «Abrir», «Tema» y «Letra», a la izquierda de la barra.
+#define MENU 338   // «Nuevo», «Abrir», «Tema», «Letra» y «Revisar», a la izquierda de la barra.
 #define BORDE 6
 #define MAX_TEXTO 65536
 

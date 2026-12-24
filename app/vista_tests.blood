@@ -278,3 +278,53 @@ test "un lienzo de 5,000 tarjetas cabe en el cuadro a cualquier distancia" {
         assert sh.core.fb.quads.len() <= 4096 && sh.core.fb.strokes.len() <= 4096 && sh.core.fb.tris.len() <= 4096
     }
 }
+
+test "la revisión lleva al problema y se actualiza al arreglarlo" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    taller.vista.update(mut s, .Create { n: 3, w: 1280.0, h: 800.0 })
+    s.finish_edit(1, "La puerta")
+    for y in [100.0f32, 300.0] {
+        drag(mut s, 750.0, 400.0, 1000.0, y)
+        s.finish_edit(s.doc.cards[s.doc.cards.len() - 1].id, "Opción")
+    }
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // «Revisar» es el quinto botón de la barra.
+    w.input_with(mut s, .Down { x: 303.0, y: 20.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 303.0, y: 20.0 }, taller.vista.draw, hear)
+    assert s.list is .Review && s.review.issues.len() == 0 && s.review.endings == 2
+    // Quitar una opción lo señala sin volver a abrir la lista.
+    s.picked = [3]
+    s.cam = taller.modelo.Camera { x: 9000.0, y: 9000.0, step: -12 }
+    w.input_with(mut s, .Key { key: .Delete }, taller.vista.draw, hear)
+    assert s.review.issues.len() == 1 && s.review.issues[0].id == 1 && s.review.issues[0].what is .OneChoice
+    let rev = s.doc.rev
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // El primer problema queda debajo del resumen.
+    w.input_with(mut s, .Down { x: 420.0, y: 120.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 420.0, y: 120.0 }, taller.vista.draw, hear)
+    let (x, y) = s.cam.to_world(640.0, 400.0)
+    assert s.picked.len() == 1 && s.picked[0] == 1 && s.doc.hit(x, y) is .Some(1) && s.cam.step == 0
+    assert s.list is .Review && s.doc.rev == rev
+    // Un clic en el lienzo no la cierra; Escape sí.
+    press(mut s, 1000.0, 700.0, false, false)
+    taller.vista.update(mut s, .Up)
+    assert s.list is .Review
+    taller.vista.update(mut s, .Cancel)
+    assert s.list is .None
+}
+
+test "la revisión de un lienzo enorme cabe en el cuadro" {
+    let s = taller.vista.App.new(taller.medir.big(5000))
+    taller.vista.update(mut s, .Show { list: .Review })
+    assert s.review.issues.len() > 8
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(4096u64, 3840.0, 2400.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    assert sh.core.fb.quads.len() <= 4096 && sh.core.fb.strokes.len() <= 4096 && sh.core.fb.tris.len() <= 4096
+}

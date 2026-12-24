@@ -1,0 +1,98 @@
+namespace taller.guion_tests
+
+priv fn card(mut d: taller.modelo.Doc, kind: str, title: str) -> u64 {
+    d.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: title.clone(), body: "", kind: kind.clone() }, 0)
+}
+
+/// 1 Amarie dice 2; 2 lleva a la decisión 3, y de ahí salen los finales 4, 5 y 6.
+priv fn scene() -> taller.modelo.Doc {
+    let d = taller.modelo.Doc.new()
+    let _ = card(mut d, "personaje", "Amarie")
+    let _ = card(mut d, "dialogo", "¿Nos abren?")
+    let _ = card(mut d, "decision", "La puerta")
+    for t in ["Tocar", "Esperar", "Irse"] { let _ = card(mut d, "dialogo", t) }
+    for w in [[1u64, 2], [2, 3], [3, 4], [3, 5], [3, 6]] { d.toggle_wire(w[0], w[1]) }
+    d
+}
+
+/// Los problemas son justo estos, en este orden.
+priv fn only(d: taller.modelo.Doc, want: Vec<taller.guion.Issue>) -> bool {
+    let got = taller.guion.review(d).issues
+    if got.len() != want.len() { return false }
+    for i in 0..got.len() { if got[i] != want[i] { return false } }
+    true
+}
+
+priv fn bad(id: u64, what: taller.guion.Fault) -> taller.guion.Issue { taller.guion.Issue { id, what } }
+
+test "una escena con tres finales se revisa sin caminos rotos" {
+    let r = taller.guion.review(scene())
+    assert r.issues.len() == 0 && r.cards == 5 && r.scenes == 1 && r.endings == 3
+}
+
+test "una decisión necesita al menos dos opciones con título" {
+    let d = scene()
+    d.toggle_wire(3, 5)
+    d.toggle_wire(3, 6)
+    assert only(d, [bad(3, .OneChoice), bad(5, .Loose), bad(6, .Loose)])
+    d.toggle_wire(3, 4)
+    d.remove([5, 6])
+    assert only(d, [bad(3, .NoChoice), bad(4, .Loose)]) && taller.guion.review(d).endings == 0
+    let e = scene()
+    e.edit(taller.modelo.Card { title: "", ..e.cards[4].clone() }, false)
+    assert only(e, [bad(5, .BlankChoice)])
+}
+
+test "un diálogo con dos salidas pierde una en el juego" {
+    let d = scene()
+    d.toggle_wire(2, 4)
+    assert only(d, [bad(2, .Split)])
+}
+
+test "un camino que sale del guion se señala y no cuenta como final" {
+    let d = scene()
+    let note = card(mut d, "nota", "Idea")
+    d.toggle_wire(4, note)
+    assert only(d, [bad(4, .Out)]) && taller.guion.review(d).endings == 2
+    // Una nota que apunta al guion es un comentario, no un camino.
+    d.toggle_wire(4, note)
+    d.toggle_wire(note, 2)
+    assert only(d, [])
+}
+
+test "una vuelta sin salida se señala una sola vez" {
+    let d = scene()
+    let back = card(mut d, "dialogo", "Otra vez")
+    d.toggle_wire(6, back)
+    d.toggle_wire(back, 6)
+    assert only(d, [bad(6, .NoEnd)]) && taller.guion.review(d).endings == 2
+    // Volver a la decisión sí deja llegar a los otros finales.
+    d.toggle_wire(back, 6)
+    d.toggle_wire(back, 3)
+    assert only(d, [])
+}
+
+test "una vuelta a la que no entra nada no tiene inicio" {
+    let d = scene()
+    let a = card(mut d, "dialogo", "Eco")
+    let b = card(mut d, "dialogo", "Eco del eco")
+    d.toggle_wire(a, b)
+    d.toggle_wire(b, a)
+    assert only(d, [bad(a, .NoStart)])
+}
+
+test "dos voces y un diálogo vacío" {
+    let d = scene()
+    let other = card(mut d, "personaje", "Guardia")
+    d.toggle_wire(other, 2)
+    d.edit(taller.modelo.Card { title: "", ..d.cards[1].clone() }, false)
+    assert only(d, [bad(2, .Blank), bad(2, .TwoVoices)])
+}
+
+test "un lienzo sin guion no tiene nada que revisar" {
+    let d = taller.modelo.Doc.new()
+    assert only(d, []) && taller.guion.review(d).cards == 0
+    let _ = card(mut d, "dialogo", "Solo uno")
+    let r = taller.guion.review(d)
+    assert r.issues.len() == 0 && r.scenes == 1 && r.endings == 1
+}

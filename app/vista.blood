@@ -4,7 +4,7 @@ namespace taller.vista
 /// Alto de la barra de título y ancho de cada botón de ventana; iguales que en c/ventana.c.
 pub const BAR: f32 = 40.0
 const WIN_BTN: f32 = 46.0
-/// Ancho de «Nuevo», «Abrir», «Tema» y «Letra»; con su margen caben en MENU de c/ventana.c.
+/// Ancho de «Nuevo», «Abrir», «Tema», «Letra» y «Revisar»; con su margen caben en MENU de c/ventana.c.
 const MENU_BTN: f32 = 62.0
 const NAMES: [str; 4] = ["Nota", "Personaje", "Diálogo", "Decisión"]
 pub const SHAPES: u64 = 4
@@ -28,6 +28,9 @@ pub const MAX_LETTERS: u64 = 30000
 const TEXT_ZOOM: f32 = 0.45
 /// Pulsos del reloj sin cambios antes de guardar.
 const CALM: u64 = 5
+/// Problemas del guion que se listan a la vez.
+const ROWS: u64 = 8
+const REVIEW_W: f32 = 310.0
 
 @derive(Copy, Eq, Show)
 pub enum Msg {
@@ -56,6 +59,8 @@ pub enum Msg {
     Show { list: List }
     Theme { n: u64 }
     Font { n: u64 }
+    /// Selecciona una tarjeta y la trae al centro.
+    Go { id: u64, w: f32, h: f32 }
     Tick
 }
 
@@ -65,7 +70,7 @@ pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Id
 
 /// Lista abierta debajo de su botón.
 @derive(Copy, Eq, Show)
-pub enum List { None, Themes, Fonts }
+pub enum List { None, Themes, Fonts, Review }
 
 @derive(Copy, Eq, Show)
 pub enum Status { Saved, Pending, Failed }
@@ -102,6 +107,9 @@ pub struct App {
     pub theme: u64 = 0
     pub font: u64 = 0
     pub list: List = .None
+    /// Revisión del guion mientras su lista está abierta, y el cambio con que se hizo.
+    pub review: taller.guion.Review = taller.guion.Review {}
+    review_rev: u64 = 0
     /// Fondo del tema ya subido a la GPU; vacío si no se pudo.
     pub back: ui.ImageId = ui.ImageId.none()
     pub ask: Ask = .None
@@ -168,6 +176,7 @@ pub fn App.finish_edit(mut s: App, id: u64, text: str) {
         } catch { _ => {} }
         s.doc.edit(taller.modelo.Card { title: move title, body: move body, ..old }, false)
     }
+    s.recheck()
     if s.editing == id { s.editing = 0 }
     s.stale = true
 }
@@ -212,7 +221,19 @@ priv fn App.drop_wire(mut s: App, from: u64, x: f32, y: f32) {
     s.place("dialogo", shape, color, wx, top, from)
 }
 
+/// Con la revisión abierta, la rehace si el lienzo cambió: así se ve cómo se van arreglando los caminos.
+priv fn App.recheck(mut s: App) {
+    if !(s.list is .Review) || s.review_rev == s.doc.rev { return }
+    s.review = taller.guion.review(s.doc)
+    s.review_rev = s.doc.rev
+}
+
 pub fn update(mut s: App, msg: Msg) {
+    react(mut s, msg)
+    s.recheck()
+}
+
+priv fn react(mut s: App, msg: Msg) {
     match msg {
         .Tick => {
             s.stale = false
@@ -222,7 +243,8 @@ pub fn update(mut s: App, msg: Msg) {
         .Down { x, y, left, twice, shift } => {
             if !(s.drag is .None) { return }
             s.editing = 0
-            s.list = .None
+            // La revisión se queda abierta para arreglar el guion sin perderla de vista.
+            if !(s.list is .Review) { s.list = .None }
             if !left { s.drag = .Pan { x, y }; return }
             if s.port(x, y) is .Some(from) { s.drag = .Wire { from, x, y }; return }
             let (wx, wy) = s.cam.to_world(x, y)
@@ -277,6 +299,7 @@ pub fn update(mut s: App, msg: Msg) {
         .Cancel => {
             // Escape o perder la ventana: el arrastre se regresa como si no hubiera pasado.
             if s.drag is .Cards { dx, dy, .. } { s.doc.nudge(s.picked, 0.0 - dx, 0.0 - dy) }
+            if s.drag is .None { s.list = .None }
             s.drag = .None
         }
         .Wheel { x, y, dy } => {
@@ -320,7 +343,19 @@ priv fn App.command(mut s: App, msg: Msg) {
             s.cam.y -= 50.0 / s.cam.zoom()
         }
         .Shape { n } => { s.shape = n; s.doc.restyle(s.picked, .Some(n), .None) }
-        .Show { list } => { s.list = if s.list == list { .None } else { list } }
+        .Show { list } => {
+            s.list = if s.list == list { .None } else { list }
+            if s.list is .Review { s.review = taller.guion.review(s.doc); s.review_rev = s.doc.rev }
+        }
+        .Go { id, w, h } => {
+            let .Some(i) = s.doc.find(id) else { return }
+            // Tan lejos que no se lee, se acerca a tamaño normal.
+            if s.cam.zoom() < TEXT_ZOOM { s.cam.step = 0 }
+            let z = s.cam.zoom()
+            s.cam.x = s.doc.cards[i].x + taller.modelo.CARD_W / 2.0 - w / z / 2.0
+            s.cam.y = s.doc.cards[i].y + taller.modelo.CARD_H / 2.0 - h / z / 2.0
+            s.picked = [id]
+        }
         .Theme { n } => { s.theme = n; s.list = .None }
         .Font { n } => { s.font = n; s.list = .None }
         .Color { n } => { s.color = n; s.doc.restyle(s.picked, .None, .Some(n)) }
@@ -858,7 +893,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
         draw_kinds(mut v, s, w, h)
         draw_tools(mut v, s, w, h, z)
         draw_bar(mut v, s)
-        if !(s.list is .None) { draw_list(mut v, s) }
+        match s.list { .None => {}, .Review => draw_review(mut v, s, w, h), _ => draw_list(mut v, s) }
     }
     v.on_input { move e => listen(busy, move e) }
 }
@@ -913,6 +948,45 @@ priv fn draw_list(mut v: ui.View<Msg>, s: App) {
                     }
                 }
             }
+        }
+        v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
+    }
+}
+
+priv fn count(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+
+/// Lo que encontró la revisión del guion. Tocar un problema lleva a su tarjeta.
+priv fn draw_review(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
+    let t = taller.tema.look(s.theme)
+    let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 12.0 })
+    let head = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.STRONG), color: rgb(t.text) })
+    let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.muted) })
+    let warn = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.edges[5]) })
+    let total = s.review.issues.len()
+    let shown = if total > ROWS { ROWS } else { total }
+    v.col("revision", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: .xy(8.0 + (MENU_BTN + 4.0) * 4.0, BAR + 6.0) }) { mut v =>
+        v.col("lista", ui.Box { w: .Hug, h: .Hug, gap: 4.0, pad: .xy(8.0, 10.0), style: panel }) { mut v =>
+            v.col("resumen", ui.Box { w: .Fixed(REVIEW_W), h: .Hug, gap: 3.0, pad: .xy(9.0, 0.0) }) { mut v =>
+                let title = if s.review.cards == 0 { "Aún no hay guion" } else if total == 0 { "Sin caminos rotos" } else { count(total, "cosa por arreglar", "cosas por arreglar") }
+                v.text_box("t", title, .Fill, .Hug, head)
+                let more = if s.review.cards == 0 { "Crea un diálogo o una decisión." } else { "${count(s.review.scenes, "inicio", "inicios")} · ${count(s.review.endings, "final", "finales")}" }
+                v.text_box("n", more, .Fill, .Hug, small)
+            }
+            for k in 0..shown {
+                let one = s.review.issues[k]
+                let .Some(i) = s.doc.find(one.id) else { continue }
+                let lit = s.picked.len() == 1 && s.picked[0] == one.id
+                let back = v.style(ui.Style { bg: if lit { rgb(t.on) } else { fade(t.hot, 0.0) }, hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0, clip_children: true })
+                v.stack("fila${k}", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0) }) { mut v =>
+                    v.button_box("b", "", .Fixed(REVIEW_W), .Fixed(44.0), back, .Go { id: one.id, w, h })
+                    v.col("i", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0), justify: .Center, gap: 2.0, pad: .xy(9.0, 0.0) }) { mut v =>
+                        let name = s.doc.cards[i].title
+                        v.text_box("t", if name.len == 0 { "Sin título" } else { name.clone() }, .Fill, .Fixed(18.0), head)
+                        v.text_box("q", one.what.text(), .Fill, .Fixed(17.0), warn)
+                    }
+                }
+            }
+            if total > shown { v.text_box("mas", "Y ${total - shown} más, que aparecen al arreglar estas", .Fixed(REVIEW_W), .Hug, small) }
         }
         v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
     }
@@ -1025,6 +1099,7 @@ priv fn draw_bar(mut v: ui.View<Msg>, s: App) {
             menu(mut v, t, "abrir", "Abrir", .Window { what: .Open })
             menu(mut v, t, "tema", "Tema", .Show { list: .Themes })
             menu(mut v, t, "letra", "Letra", .Show { list: .Fonts })
+            menu(mut v, t, "revisar", "Revisar", .Show { list: .Review })
             v.spacer("aire", .Fixed(8.0), .Fixed(1.0))
             v.text("nombre", s.name, name)
             v.spacer("aire2", .Fixed(4.0), .Fixed(1.0))
