@@ -298,9 +298,9 @@ test "la revisión lleva al problema y se actualiza al arreglarlo" {
     assert s.list is .Review && s.review.issues.len() == 0 && s.review.endings == 2
     // Quitar una opción lo señala sin volver a abrir la lista.
     s.picked = [3]
-    taller.vista.update(mut s, .Remove)
-    assert s.review.issues.len() == 1 && s.review.issues[0].id == 1 && s.review.issues[0].what is .OneChoice
     s.cam = taller.modelo.Camera { x: 9000.0, y: 9000.0, step: -12 }
+    w.input_with(mut s, .Key { key: .Delete }, taller.vista.draw, hear)
+    assert s.review.issues.len() == 1 && s.review.issues[0].id == 1 && s.review.issues[0].what is .OneChoice
     let rev = s.doc.rev
     let _ = w.step_with(s, mut sh, text, taller.vista.draw)
     // El primer problema queda debajo del resumen.
