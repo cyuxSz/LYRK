@@ -7,7 +7,7 @@
 
 #define BARRA 40   // Alto de la barra de título en puntos; igual que BAR en vista.blood.
 #define BOTON 46   // Ancho de cada botón de ventana; igual que WIN_BTN.
-#define MENU 206   // «Nuevo», «Abrir» y «Tema», a la izquierda de la barra.
+#define MENU 272   // «Nuevo», «Abrir», «Tema» y «Letra», a la izquierda de la barra.
 #define BORDE 6
 #define MAX_TEXTO 65536
 
@@ -16,6 +16,7 @@ static WNDPROC g_win_proc, g_edit_proc;
 static HBRUSH g_fondo;
 static COLORREF g_color_fondo, g_color_texto;
 static HFONT g_letra;
+static wchar_t g_familia[LF_FACESIZE] = L"Segoe UI", g_archivo[MAX_PATH];
 static wchar_t g_texto[MAX_TEXTO];
 static int g_estado;   // 0 cerrado, 1 escribiendo, 2 terminado y sin recoger.
 
@@ -194,7 +195,7 @@ int32_t taller_edit_open(double x, double y, double w, double h, double letra, u
     g_color_fondo = bgr(fondo);
     g_color_texto = bgr(tinta);
     g_fondo = CreateSolidBrush(g_color_fondo);
-    g_letra = CreateFontW(-(int)lround(letra * k), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    g_letra = CreateFontW(-(int)lround(letra * k), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, g_familia);
     g_caja = CreateWindowExW(WS_EX_TOOLWINDOW, L"TallerTexto", L"", WS_POPUP | WS_CLIPCHILDREN, p.x, p.y, pw, ph, g_win, NULL, GetModuleHandleW(NULL), NULL);
     if (!g_caja) return 0;
     SetClassLongPtrW(g_caja, GCLP_HBRBACKGROUND, 0);
@@ -244,8 +245,8 @@ static int ancho(const uint8_t *s, uint64_t n, wchar_t *w, int cap) {
     return k;
 }
 
-/// 1 si el generador está junto a la app o en la carpeta de arriba.
-int32_t taller_maker(void) {
+/// Busca `que` junto a la app o en la carpeta de arriba y deja su ruta en `ruta`.
+static int junto(const wchar_t *que, wchar_t *ruta) {
     wchar_t aqui[MAX_PATH];
     DWORD n = GetModuleFileNameW(NULL, aqui, MAX_PATH);
     if (!n || n >= MAX_PATH) return 0;
@@ -253,10 +254,30 @@ int32_t taller_maker(void) {
         wchar_t *barra = wcsrchr(aqui, L'\\');
         if (!barra) return 0;
         *barra = 0;
-        if (swprintf(g_generador, MAX_PATH, L"%ls\\personajes\\generar.py", aqui) > 0 && GetFileAttributesW(g_generador) != INVALID_FILE_ATTRIBUTES) return 1;
+        if (swprintf(ruta, MAX_PATH, L"%ls\\%ls", aqui, que) > 0 && GetFileAttributesW(ruta) != INVALID_FILE_ATTRIBUTES) return 1;
     }
-    g_generador[0] = 0;
+    ruta[0] = 0;
     return 0;
+}
+
+int32_t taller_maker(void) { return junto(L"personajes\\generar.py", g_generador); }
+
+/// Carpeta de las fuentes, con `/`. Devuelve sus bytes; 0 si no está.
+uint64_t taller_fonts(uint8_t *out, uint64_t cap) {
+    wchar_t ruta[MAX_PATH];
+    if (!junto(L"fuentes", ruta)) return 0;
+    for (wchar_t *p = ruta; *p; p++) if (*p == L'\\') *p = L'/';
+    int n = WideCharToMultiByte(CP_UTF8, 0, ruta, (int)wcslen(ruta), (char *)out, (int)cap, NULL, NULL);
+    return n > 0 ? (uint64_t)n : 0;
+}
+
+/// Fuente del campo de escritura. Solo la ve esta app; si no abre, el campo usa Segoe UI.
+void taller_edit_font(const uint8_t *archivo, uint64_t an, const uint8_t *familia, uint64_t fn) {
+    if (g_archivo[0]) RemoveFontResourceExW(g_archivo, FR_PRIVATE, NULL);
+    if (!ancho(archivo, an, g_archivo, MAX_PATH) || !ancho(familia, fn, g_familia, LF_FACESIZE) || !AddFontResourceExW(g_archivo, FR_PRIVATE, NULL)) {
+        g_archivo[0] = 0;
+        wcscpy(g_familia, L"Segoe UI");
+    }
 }
 
 // Comillas de Windows: una barra solo se duplica si queda antes de una comilla.

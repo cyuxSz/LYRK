@@ -15,6 +15,8 @@ extern service Desktop {
     priv fn make(desc: [u8], dir: [u8], action: [u8], reference: [u8]) -> i32 = "taller_make";
     priv fn make_state() -> i32 = "taller_make_state";
     priv fn make_end(mut out: [u8]) -> u64 = "taller_make_end";
+    priv fn fonts(mut out: [u8]) -> u64 = "taller_fonts";
+    priv fn edit_font(file: [u8], family: [u8]) = "taller_edit_font";
     priv fn edit_open(x: f64, y: f64, w: f64, h: f64, pt: f64, back: u32, ink: u32, centered: i32, text: [u8]) -> i32 = "taller_edit_open";
     priv fn edit_state() -> i32 = "taller_edit_state";
     priv fn edit_finish() = "taller_edit_finish";
@@ -200,6 +202,24 @@ priv fn load_back(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: ta
     }
 }
 
+/// Pone la letra elegida en la ventana y en el campo de escritura.
+priv fn load_font(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, dir: str, n: u64) needs { ui.WindowHost, Desktop } {
+    for face in [taller.letra.TITLE, taller.letra.TEXT, taller.letra.STRONG] { r.font(face, taller.letra.file(dir, n, face)) }
+    let file = std.bytes.of_str(taller.letra.file(dir, n, taller.letra.TEXT))
+    let family = std.bytes.of_str(taller.letra.family(n))
+    Desktop.edit_font(file.view_of(), family.view_of())
+}
+
+/// Lo elegido la última vez, guardado como una palabra en un archivo.
+priv fn choice(path: str) -> str needs { std.sys.Fs } {
+    try { let b = std.sys.Fs.read(path)?; std.text.from_utf8_lossy(b.view_of()) } catch { _ => "" }
+}
+
+priv fn keep(path: str, word: str) needs { std.sys.Fs } {
+    let bytes = std.bytes.of_str(word)
+    try { std.sys.Fs.write_atomic(path, bytes.view_of())? } catch { _ => {} }
+}
+
 /// Pasa el texto entre la tarjeta y el campo de Windows. Devuelve la tarjeta que tiene el campo abierto.
 priv fn sync_text(mut s: taller.vista.App, open: u64, mut room: Vec<u8>) -> u64 needs { Desktop } {
     if open != 0 {
@@ -242,7 +262,12 @@ pub fn main() -> u8 {
         let sheet_made = ""
         let maker = Desktop.maker() != 0
         app.maker = maker
-        app.theme = try { let b = std.sys.Fs.read("$dir/tema.txt")?; taller.tema.find(std.text.from_utf8_lossy(b.view_of())) } catch { _ => 0 }
+        app.theme = taller.tema.find(choice("$dir/tema.txt"))
+        app.font = taller.letra.find(choice("$dir/letra.txt"))
+        let fonts_len = Desktop.fonts(mut room)
+        let fonts = std.text.from_utf8_lossy(room.view_of()[0..fonts_len])
+        let font = app.font
+        load_font(mut r, fonts, font)
         // Tema cuyo fondo ya está en la GPU.
         let shown = taller.tema.COUNT
         while r.next(mut app,
@@ -274,10 +299,11 @@ pub fn main() -> u8 {
                             let next = if ask is .New { Option<taller.modelo.Doc>.Some(taller.modelo.Doc.new()) } else { taller.inicio.read_doc(to) }
                             if move next is .Some(d) {
                                 drop_pictures(mut r, mut app)
-                                let (theme, back) = (app.theme, app.back)
+                                let (theme, back, face) = (app.theme, app.back, app.font)
                                 app = taller.vista.App.new(move d)
                                 app.theme = theme
                                 app.back = back
+                                app.font = face
                                 app.name = stem(to)
                                 app.maker = maker
                                 path = move to
@@ -338,11 +364,14 @@ pub fn main() -> u8 {
             load_pictures(mut r, mut app, folder(path))
             if app.theme != shown {
                 load_back(mut r, mut app)
-                if shown < taller.tema.COUNT {
-                    let bytes = std.bytes.of_str(taller.tema.key(app.theme))
-                    try { std.sys.Fs.write_atomic("$dir/tema.txt", bytes.view_of())? } catch { _ => {} }
-                }
+                if shown < taller.tema.COUNT { keep("$dir/tema.txt", taller.tema.key(app.theme)) }
                 shown = app.theme
+            }
+            if app.font != font {
+                font = app.font
+                load_font(mut r, fonts, font)
+                keep("$dir/letra.txt", taller.letra.key(font))
+                app.stale = true
             }
             let maxed = Desktop.maximized() != 0
             if maxed != app.maxed { app.maxed = maxed; app.stale = true }

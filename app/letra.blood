@@ -1,0 +1,30 @@
+/// Fuentes de la app. Vienen en la carpeta `fuentes`, así que no dependen de las instaladas en el equipo.
+namespace taller.letra
+
+pub const COUNT: u64 = 6
+pub const NAMES: [str; 6] = ["Lyrk", "Inter", "Poppins", "Montserrat", "Literata", "JetBrains Mono"]
+/// Carpeta de cada una y cómo se escribe en `letra.txt`.
+const KEYS: [str; 6] = ["lyrk", "inter", "poppins", "montserrat", "literata", "jetbrains"]
+/// Nombre interno de `texto.ttf`: el campo de escritura de Windows la pide así.
+const FAMILIES: [str; 6] = ["Nunito Sans", "Inter", "Poppins", "Montserrat", "Literata", "JetBrains Mono"]
+
+pub const TITLE: u8 = ui.FACE_USER
+pub const TEXT: u8 = 17
+pub const STRONG: u8 = 18
+
+pub fn key(n: u64) -> str { KEYS[if n < COUNT { n } else { 0 }].clone() }
+pub fn family(n: u64) -> str { FAMILIES[if n < COUNT { n } else { 0 }].clone() }
+/// La fuente con ese nombre; una desconocida cae en la primera.
+pub fn find(name: str) -> u64 {
+    for n in 0..COUNT { if KEYS[n] == name { return n } }
+    0
+}
+
+/// Archivo de cada uso. Solo Lyrk mezcla dos familias; en las demás lo resaltado usa el peso del título.
+pub fn file(dir: str, n: u64, face: u8) -> str {
+    let part = if face == TEXT { "texto" } else if face == STRONG && n == 0 { "medio" } else { "titulo" }
+    "$dir/${key(n)}/$part.ttf"
+}
+
+/// Tamaño del título. Unbounded y JetBrains Mono son anchas y a 15 puntos no caben en la tarjeta.
+pub fn title(n: u64, size: f32) -> f32 { size * (if n == 0 { 0.87f32 } else if n == 5 { 0.93f32 } else { 1.0f32 }) }

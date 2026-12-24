@@ -4,7 +4,7 @@ namespace taller.vista
 /// Alto de la barra de título y ancho de cada botón de ventana; iguales que en c/ventana.c.
 pub const BAR: f32 = 40.0
 const WIN_BTN: f32 = 46.0
-/// Ancho de «Nuevo», «Abrir» y «Tema»; con su margen caben en MENU de c/ventana.c.
+/// Ancho de «Nuevo», «Abrir», «Tema» y «Letra»; con su margen caben en MENU de c/ventana.c.
 const MENU_BTN: f32 = 62.0
 const NAMES: [str; 4] = ["Nota", "Personaje", "Diálogo", "Decisión"]
 pub const SHAPES: u64 = 4
@@ -48,15 +48,20 @@ pub enum Msg {
     /// Cambia de tipo lo seleccionado.
     Kind { n: u64 }
     Window { what: Ask }
-    /// Abre o cierra la lista de temas.
-    Themes
+    /// Abre o cierra una lista de la barra.
+    Show { list: List }
     Theme { n: u64 }
+    Font { n: u64 }
     Tick
 }
 
 /// Lo que solo puede hacer Windows o el disco; `main` lo recoge después de cada vuelta.
 @derive(Copy, Eq, Show)
 pub enum Ask { None, Minimize, Maximize, Close, New, Open, Save, Sheet, Idle, Walk, Stop }
+
+/// Lista abierta debajo de su botón.
+@derive(Copy, Eq, Show)
+pub enum List { None, Themes, Fonts }
 
 @derive(Copy, Eq, Show)
 pub enum Status { Saved, Pending, Failed }
@@ -91,7 +96,8 @@ pub struct App {
     pub shape: u64 = 0
     pub color: u64 = 0
     pub theme: u64 = 0
-    pub choosing: bool = false
+    pub font: u64 = 0
+    pub list: List = .None
     /// Fondo del tema ya subido a la GPU; vacío si no se pudo.
     pub back: ui.ImageId = ui.ImageId.none()
     pub ask: Ask = .None
@@ -206,11 +212,11 @@ pub fn update(mut s: App, msg: Msg) {
             s.stale = false
             if s.doc.rev == s.seen_rev { s.calm += 1 } else { s.seen_rev = s.doc.rev; s.calm = 0 }
         }
-        .Window { what } => { s.editing = 0; s.choosing = false; s.ask = what }
+        .Window { what } => { s.editing = 0; s.list = .None; s.ask = what }
         .Down { x, y, left, twice, shift } => {
             if !(s.drag is .None) { return }
             s.editing = 0
-            s.choosing = false
+            s.list = .None
             if !left { s.drag = .Pan { x, y }; return }
             if s.port(x, y) is .Some(from) { s.drag = .Wire { from, x, y }; return }
             let (wx, wy) = s.cam.to_world(x, y)
@@ -308,8 +314,9 @@ priv fn App.command(mut s: App, msg: Msg) {
             s.cam.y -= 50.0 / s.cam.zoom()
         }
         .Shape { n } => { s.shape = n; s.doc.restyle(s.picked, .Some(n), .None) }
-        .Themes => { s.choosing = !s.choosing }
-        .Theme { n } => { s.theme = n; s.choosing = false }
+        .Show { list } => { s.list = if s.list == list { .None } else { list } }
+        .Theme { n } => { s.theme = n; s.list = .None }
+        .Font { n } => { s.font = n; s.list = .None }
         .Color { n } => { s.color = n; s.doc.restyle(s.picked, .None, .Some(n)) }
         _ => {}
     }
@@ -597,8 +604,8 @@ priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32
     let mid = shape != 0
     let align: ui.TextAlign = if mid { .Center } else { .Left }
     let blank = card.title.len == 0
-    let title = v.style(ui.Style { font: ui.Font.aligned(15.0 * z, ui.FACE_MEDIUM, align), color: rgb(if blank { t.muted } else { t.text }) })
-    let body = v.style(ui.Style { font: ui.Font.aligned(13.0 * z, ui.FACE_REGULAR, align), color: rgb(t.soft) })
+    let title = v.style(ui.Style { font: ui.Font.aligned(taller.letra.title(s.font, 15.0) * z, taller.letra.TITLE, align), color: rgb(if blank { t.muted } else { t.text }) })
+    let body = v.style(ui.Style { font: ui.Font.aligned(13.0 * z, taller.letra.TEXT, align), color: rgb(t.soft) })
     let name = if blank { "Sin título" } else { card.title.clone() }
     v.col("texto", ui.Box { w: .Fixed(cw), h: .Fixed(ch), pad: .xy(px * z, py * z), gap: if mid { 0.0 } else { 5.0 * z }, justify: if mid { .Center } else { .Start }, style: back }) { mut v =>
         if mid {
@@ -606,9 +613,9 @@ priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32
             let room = taller.modelo.CARD_H - 2.0 * py
             let wide = taller.modelo.CARD_W - 2.0 * px
             let rows: Vec<str> = []
-            wrap(mut v, mut rows, name, ui.Font.sized(15.0, ui.FACE_MEDIUM), wide)
+            wrap(mut v, mut rows, name, ui.Font.sized(taller.letra.title(s.font, 15.0), taller.letra.TITLE), wide)
             let heads = rows.len()
-            if card.body.len > 0 { wrap(mut v, mut rows, card.body, ui.Font.sized(13.0, ui.FACE_REGULAR), wide) }
+            if card.body.len > 0 { wrap(mut v, mut rows, card.body, ui.Font.sized(13.0, taller.letra.TEXT), wide) }
             let used: f32 = 0.0
             for i in 0..rows.len() {
                 let tall: f32 = if i < heads { 21.0 } else { 18.0 }
@@ -626,7 +633,7 @@ priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32
                 } }
                 v.col("renglones", ui.Box { w: .Fill, h: .Fill, gap: 5.0 * z }) { mut v =>
                     if card.kind != "nota" {
-                        let small = v.style(ui.Style { font: ui.Font.sized(11.5 * z, ui.FACE_MEDIUM), color: rgb(t.edges[tone]) })
+                        let small = v.style(ui.Style { font: ui.Font.sized(11.5 * z, taller.letra.STRONG), color: rgb(t.edges[tone]) })
                         v.text_box("tipo", s.caption(card), .Fill, .Hug, small)
                     }
                     v.text_box("titulo", name, .Fill, .Hug, title)
@@ -732,7 +739,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
         draw_kinds(mut v, s, w, h)
         draw_tools(mut v, s, w, h, z)
         draw_bar(mut v, s)
-        if s.choosing { draw_themes(mut v, s) }
+        if !(s.list is .None) { draw_list(mut v, s) }
     }
     v.on_input { move e => listen(busy, move e) }
 }
@@ -763,22 +770,27 @@ priv fn draw_back(mut v: ui.View<Msg>, s: App, w: f32, h: f32, z: f32) {
     }
 }
 
-/// Lista de temas, debajo de su botón.
-priv fn draw_themes(mut v: ui.View<Msg>, s: App) {
+/// Lista de temas o de letras, debajo de su botón.
+priv fn draw_list(mut v: ui.View<Msg>, s: App) {
     let t = taller.tema.look(s.theme)
+    let themes = s.list is .Themes
     let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 12.0 })
-    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: rgb(t.text) })
-    v.col("temas", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: .xy(8.0, BAR + 6.0) }) { mut v =>
+    let name = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.TEXT), color: rgb(t.text) })
+    let at = 8.0 + (MENU_BTN + 4.0) * (if themes { 2.0f32 } else { 3.0f32 })
+    v.col("listas", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: .xy(at, BAR + 6.0) }) { mut v =>
         v.col("lista", ui.Box { w: .Hug, h: .Hug, gap: 4.0, pad: .xy(8.0, 8.0), style: panel }) { mut v =>
-            for n in 0..taller.tema.COUNT {
-                let its = taller.tema.look(n)
-                let back = v.style(ui.Style { bg: if n == s.theme { rgb(t.on) } else { fade(t.hot, 0.0) }, hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0 })
-                let dot = v.style(ui.Style { bg: rgb(its.ground), border: rgb(its.wire), border_w: 3.0, corners: .Circle })
-                v.stack("tema${n}", ui.Box { w: .Fixed(166.0), h: .Fixed(34.0) }) { mut v =>
-                    v.button_box("b", "", .Fixed(166.0), .Fixed(34.0), back, .Theme { n })
+            let now = if themes { s.theme } else { s.font }
+            for n in 0..(if themes { taller.tema.COUNT } else { taller.letra.COUNT }) {
+                let back = v.style(ui.Style { bg: if n == now { rgb(t.on) } else { fade(t.hot, 0.0) }, hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0 })
+                v.stack("fila${n}", ui.Box { w: .Fixed(166.0), h: .Fixed(34.0) }) { mut v =>
+                    v.button_box("b", "", .Fixed(166.0), .Fixed(34.0), back, if themes { .Theme { n } } else { .Font { n } })
                     v.row("i", ui.Box { w: .Fixed(166.0), h: .Fixed(34.0), align: .Center, gap: 10.0, pad: .xy(9.0, 0.0) }) { mut v =>
-                        v.rect("d", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: dot })
-                        v.text_box("t", taller.tema.NAMES[n], .Fill, .Fixed(20.0), name)
+                        if themes {
+                            let its = taller.tema.look(n)
+                            let dot = v.style(ui.Style { bg: rgb(its.ground), border: rgb(its.wire), border_w: 3.0, corners: .Circle })
+                            v.rect("d", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: dot })
+                        }
+                        v.text_box("t", if themes { taller.tema.NAMES[n] } else { taller.letra.NAMES[n] }, .Fill, .Fixed(20.0), name)
                     }
                 }
             }
@@ -788,8 +800,8 @@ priv fn draw_themes(mut v: ui.View<Msg>, s: App) {
 }
 
 priv fn draw_empty(mut v: ui.View<Msg>, t: taller.tema.Look) {
-    let big = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_MEDIUM), color: rgb(t.text) })
-    let hint = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: rgb(t.muted) })
+    let big = v.style(ui.Style { font: ui.Font.sized(18.0, taller.letra.TITLE), color: rgb(t.text) })
+    let hint = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.TEXT), color: rgb(t.muted) })
     v.col("vacio", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, gap: 8.0 }) { mut v =>
         v.text("ayuda", "Haz doble clic para crear una tarjeta", big)
         v.text("ayuda2", "Arrastra desde el punto de su borde para crear la siguiente", hint)
@@ -799,7 +811,7 @@ priv fn draw_empty(mut v: ui.View<Msg>, t: taller.tema.Look) {
 /// Botón con icono y nombre.
 priv fn entry(mut v: ui.View<Msg>, t: taller.tema.Look, key: str, icon: Icon, hex: u32, label: str, msg: Msg) {
     let back = v.style(ui.Style { bg: fade(t.hot, 0.0), hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0 })
-    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: rgb(t.text) })
+    let name = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.TEXT), color: rgb(t.text) })
     v.stack(key, ui.Box { w: .Fixed(118.0), h: .Fixed(34.0) }) { mut v =>
         v.button_box("b", "", .Fixed(118.0), .Fixed(34.0), back, msg)
         v.row("i", ui.Box { w: .Fixed(118.0), h: .Fixed(34.0), align: .Center, gap: 10.0, pad: .xy(9.0, 0.0) }) { mut v =>
@@ -837,7 +849,7 @@ priv fn draw_kinds(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
 
 priv fn menu(mut v: ui.View<Msg>, t: taller.tema.Look, key: str, label: str, msg: Msg) {
     let back = v.style(ui.Style { bg: fade(t.hot, 0.0), hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 6.0 })
-    let name = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), color: rgb(t.text) })
+    let name = v.style(ui.Style { font: ui.Font.aligned(13.0, taller.letra.TEXT, .Center), color: rgb(t.text) })
     v.stack(key, ui.Box { w: .Fixed(MENU_BTN), h: .Fixed(28.0) }) { mut v =>
         v.button_box("b", "", .Fixed(MENU_BTN), .Fixed(28.0), back, msg)
         v.col("i", ui.Box { w: .Fixed(MENU_BTN), h: .Fixed(28.0), justify: .Center }) { mut v => v.text_box("t", label, .Fill, .Hug, name) }
@@ -847,7 +859,7 @@ priv fn menu(mut v: ui.View<Msg>, t: taller.tema.Look, key: str, label: str, msg
 priv fn draw_tools(mut v: ui.View<Msg>, s: App, w: f32, h: f32, z: f32) {
     let t = taller.tema.look(s.theme)
     let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 12.0 })
-    let label = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), color: rgb(t.muted) })
+    let label = v.style(ui.Style { font: ui.Font.aligned(12.0, taller.letra.TEXT, .Center), color: rgb(t.muted) })
     let hot: u32 = t.hot
     // Con algo seleccionado la barra muestra su estilo; si no, el de la próxima tarjeta.
     let shape = s.shape
@@ -886,13 +898,14 @@ priv fn draw_tools(mut v: ui.View<Msg>, s: App, w: f32, h: f32, z: f32) {
 priv fn draw_bar(mut v: ui.View<Msg>, s: App) {
     let t = taller.tema.look(s.theme)
     let bar = v.style(ui.Style { bg: rgb(t.bar) })
-    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: rgb(t.text) })
-    let state = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: rgb(if s.failed { t.edges[5] } else { t.muted }) })
+    let name = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.STRONG), color: rgb(t.text) })
+    let state = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(if s.failed { t.edges[5] } else { t.muted }) })
     v.row("barra", ui.Box { w: .Fill, h: .Fixed(BAR), align: .Center, style: bar }) { mut v =>
         v.row("marca", ui.Box { w: .Hug, h: .Fixed(BAR), align: .Center, gap: 4.0, pad: .xy(8.0, 0.0) }) { mut v =>
             menu(mut v, t, "nuevo", "Nuevo", .Window { what: .New })
             menu(mut v, t, "abrir", "Abrir", .Window { what: .Open })
-            menu(mut v, t, "tema", "Tema", .Themes)
+            menu(mut v, t, "tema", "Tema", .Show { list: .Themes })
+            menu(mut v, t, "letra", "Letra", .Show { list: .Fonts })
             v.spacer("aire", .Fixed(8.0), .Fixed(1.0))
             v.text("nombre", s.name, name)
             v.spacer("aire2", .Fixed(4.0), .Fixed(1.0))

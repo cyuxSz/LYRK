@@ -189,17 +189,32 @@ test "crear dos veces no las encima" {
 test "cambiar de tema no toca el lienzo" {
     let s = pair()
     let rev = s.doc.rev
-    taller.vista.update(mut s, .Themes)
-    assert s.choosing
+    taller.vista.update(mut s, .Show { list: .Themes })
+    assert s.list is .Themes
     taller.vista.update(mut s, .Theme { n: 2 })
-    assert s.theme == 2 && !s.choosing && s.doc.rev == rev
+    assert s.theme == 2 && s.list is .None && s.doc.rev == rev
 }
 
 test "la lista de temas se cierra al hacer clic en el lienzo" {
     let s = pair()
-    taller.vista.update(mut s, .Themes)
+    taller.vista.update(mut s, .Show { list: .Themes })
     press(mut s, 600.0, 600.0, false, false)
-    assert !s.choosing
+    assert s.list is .None
+}
+
+test "cambiar de letra no toca el lienzo y cierra la otra lista" {
+    let s = pair()
+    let rev = s.doc.rev
+    taller.vista.update(mut s, .Show { list: .Themes })
+    taller.vista.update(mut s, .Show { list: .Fonts })
+    assert s.list is .Fonts
+    taller.vista.update(mut s, .Font { n: 4 })
+    assert s.font == 4 && s.list is .None && s.doc.rev == rev
+}
+
+test "cada letra se guarda y se lee por su nombre" {
+    for n in 0..taller.letra.COUNT { assert taller.letra.find(taller.letra.key(n)) == n }
+    assert taller.letra.find("otra") == 0
 }
 
 test "cada tema se guarda y se lee por su nombre" {
