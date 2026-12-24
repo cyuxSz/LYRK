@@ -7,16 +7,24 @@ using UnityEngine;
 namespace Taller.Editor
 {
     /// <summary>
-    /// Trae a Assets/LYRK los lienzos y hojas de la carpeta de LYRK cada vez que cambian.
+    /// Trae a Assets/LYRK (o a Assets/Taller, si el proyecto ya la usaba) los lienzos y hojas de la carpeta de LYRK cada vez que cambian.
     /// Solo copia hacia Unity: nunca escribe en la carpeta de la app.
     /// </summary>
     [InitializeOnLoad]
     public static class Sincronizar
     {
-        public const string Destino = "Assets/LYRK";
+        /// <summary>Si el proyecto ya tenía lienzos en Assets/Taller se siguen actualizando ahí: las escenas apuntan a esos archivos.</summary>
+        public static string Destino => DestinoEn("Assets");
+
+        public static string DestinoEn(string assets) =>
+            HayLienzos(assets + "/Taller", "*.taller") && !HayLienzos(assets + "/LYRK", "*.taller") ? assets + "/Taller" : assets + "/LYRK";
+
+        public static bool EsNuestra(string ruta) => ruta.StartsWith("Assets/LYRK/") || ruta.StartsWith("Assets/Taller/");
+
         const string Clave = "Taller.Carpeta";
         const double Cada = 0.5;
         static double siguiente;
+        static string ultima;
         static readonly Dictionary<string, (DateTime, long)> vistos = new();
 
         public static string Carpeta
@@ -33,7 +41,7 @@ namespace Taller.Editor
             return (!HayLienzos(nueva) && HayLienzos(vieja) ? vieja : nueva).Replace('\\', '/');
         }
 
-        static bool HayLienzos(string c) => Directory.Exists(c) && Directory.GetFiles(c, "*.json").Length > 0;
+        static bool HayLienzos(string c, string cuales = "*.json") => Directory.Exists(c) && Directory.GetFiles(c, cuales).Length > 0;
 
         static Sincronizar() => EditorApplication.update += Revisar;
 
@@ -48,6 +56,9 @@ namespace Taller.Editor
         public static int Traer(string carpeta)
         {
             if (!Directory.Exists(carpeta)) return 0;
+            // Otra carpeta pudo escribir encima de estos mismos archivos: lo ya visto no cuenta.
+            string destino = Destino, par = carpeta + "|" + destino;
+            if (par != ultima) { vistos.Clear(); ultima = par; }
             var nuevos = new List<string>();
             // Las hojas van antes: el lienzo las busca al importarse.
             string hojas = Path.Combine(carpeta, "personajes");
@@ -56,7 +67,7 @@ namespace Taller.Editor
                 // Primero los JSON: un recorte nuevo obliga a importar otra vez su PNG.
                 foreach (var f in Directory.GetFiles(hojas, "*.json", SearchOption.AllDirectories))
                 {
-                    string a = ADestino(carpeta, f);
+                    string a = ADestino(destino, carpeta, f);
                     if (!Copiar(f, a)) continue;
                     nuevos.Add(a);
                     string png = Path.ChangeExtension(a, ".png");
@@ -64,14 +75,14 @@ namespace Taller.Editor
                 }
                 foreach (var f in Directory.GetFiles(hojas, "*.png", SearchOption.AllDirectories))
                 {
-                    string a = ADestino(carpeta, f);
+                    string a = ADestino(destino, carpeta, f);
                     if (Copiar(f, a) && !nuevos.Contains(a)) nuevos.Add(a);
                 }
             }
             bool cambiaronHojas = nuevos.Count > 0;
             foreach (var f in Directory.GetFiles(carpeta, "*.json"))
             {
-                string a = $"{Destino}/{Path.GetFileNameWithoutExtension(f)}.taller";
+                string a = $"{destino}/{Path.GetFileNameWithoutExtension(f)}.taller";
                 // Una acción nueva no toca el JSON del lienzo, pero sí a sus personajes.
                 if (Copiar(f, a) || (cambiaronHojas && File.Exists(a))) nuevos.Add(a);
             }
@@ -79,7 +90,7 @@ namespace Taller.Editor
             return nuevos.Count;
         }
 
-        static string ADestino(string carpeta, string f) => $"{Destino}/{Path.GetRelativePath(carpeta, f).Replace('\\', '/')}";
+        static string ADestino(string destino, string carpeta, string f) => $"{destino}/{Path.GetRelativePath(carpeta, f).Replace('\\', '/')}";
 
         static bool Copiar(string de, string a)
         {
@@ -123,7 +134,7 @@ namespace Taller.Editor
         static void Probar()
         {
             var l = Selection.activeObject as Lienzo;
-            if (!l) { Debug.LogWarning("LYRK: selecciona primero un lienzo en Assets/LYRK."); return; }
+            if (!l) { Debug.LogWarning($"LYRK: selecciona primero un lienzo en {Destino}."); return; }
             var g = new GameObject($"Diálogo de {l.name}");
             g.AddComponent<MostrarDialogo>().lienzo = l;
             Undo.RegisterCreatedObjectUndo(g, "Probar lienzo");
