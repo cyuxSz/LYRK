@@ -20,7 +20,8 @@ pub const WIRES_FAR: u64 = 120
 /// Separación de los puntos del tema Esquema y lado de su mosaico.
 const DOT: f32 = 26.0
 const TILE: f32 = 208.0
-/// Blood dibuja hasta 4,096 cajas, trazos y triángulos por cuadro y descarta el resto sin avisar. Aquí se deja lugar para la barra.
+/// Sin el parche de límites, en Windows Blood dibuja hasta 4,096 cajas, trazos y triángulos por cuadro y descarta el resto sin avisar.
+/// Aquí se deja lugar para la barra.
 pub const MAX_SHAPES: u64 = 3700
 /// Lo mismo con las letras: Blood acepta 32,768.
 pub const MAX_LETTERS: u64 = 30000
