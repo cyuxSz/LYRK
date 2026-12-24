@@ -105,9 +105,11 @@ static LRESULT CALLBACK al_crear(int code, WPARAM wp, LPARAM lp) {
 
 /// 1 si esta es la única copia abierta; si no, trae la otra al frente y devuelve 0.
 int32_t taller_prepare(void) {
-    CreateMutexW(NULL, FALSE, L"Local\\LyrkLienzo");
+    // El mismo nombre que usaba Taller: las dos versiones abren los mismos lienzos y no deben pisarse.
+    CreateMutexW(NULL, FALSE, L"Local\\TallerLienzo");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND otra = FindWindowW(L"BloodUiWindowClass", L"Lyrk");
+        if (!otra) otra = FindWindowW(L"BloodUiWindowClass", L"Taller");
         if (otra) { if (IsIconic(otra)) ShowWindow(otra, SW_RESTORE); SetForegroundWindow(otra); }
         return 0;
     }

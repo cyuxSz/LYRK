@@ -64,6 +64,46 @@ namespace Taller.Tests
         }
 
         [Test]
+        public void UnProyectoQueYaUsabaTallerConservaSuCarpeta()
+        {
+            string r = Path.Combine(Path.GetTempPath(), "lyrk-prueba-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(r + "/Taller");
+            Directory.CreateDirectory(r + "/LYRK");
+            try
+            {
+                Assert.AreEqual(r + "/LYRK", Sincronizar.DestinoEn(r));
+                File.WriteAllText(r + "/Taller/lienzo.taller", Json);
+                Assert.AreEqual(r + "/Taller", Sincronizar.DestinoEn(r));
+                File.WriteAllText(r + "/LYRK/lienzo.taller", Json);
+                Assert.AreEqual(r + "/LYRK", Sincronizar.DestinoEn(r));
+            }
+            finally { Directory.Delete(r, true); }
+        }
+
+        [Test]
+        public void VolverAUnaCarpetaAnteriorTraeSuLienzo()
+        {
+            string r = Path.Combine(Path.GetTempPath(), "lyrk-prueba-" + Guid.NewGuid().ToString("N")), nombre = "prueba-" + Guid.NewGuid().ToString("N");
+            string a = r + "/a", b = r + "/b", asset = $"{Sincronizar.Destino}/{nombre}.taller";
+            Directory.CreateDirectory(a);
+            Directory.CreateDirectory(b);
+            try
+            {
+                File.WriteAllText($"{a}/{nombre}.json", Json);
+                File.WriteAllText($"{b}/{nombre}.json", Json.Replace("Hola.", "Otra."));
+                Sincronizar.Traer(a);
+                Sincronizar.Traer(b);
+                Assert.AreEqual(1, Sincronizar.Traer(a));
+                Assert.AreEqual("Hola.", AssetDatabase.LoadAssetAtPath<Lienzo>(asset).Buscar(2).texto);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(asset);
+                Directory.Delete(r, true);
+            }
+        }
+
+        [Test]
         public void CambiarUnDialogoLlegaAlMismoAsset()
         {
             string carpeta = Path.Combine(Path.GetTempPath(), "taller-prueba-" + Guid.NewGuid().ToString("N"));
