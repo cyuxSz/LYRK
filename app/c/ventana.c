@@ -20,6 +20,7 @@ static wchar_t g_familia[LF_FACESIZE] = L"Segoe UI", g_archivo[MAX_PATH];
 static wchar_t g_texto[MAX_TEXTO];
 static int g_estado;   // 0 cerrado, 1 escribiendo, 2 terminado y sin recoger.
 static int g_falta;    // Hay cambios sin guardar.
+static int g_aviso;    // Está abierto el aviso de que no se pudo guardar.
 
 static double escala(HWND h) { UINT d = GetDpiForWindow(h); return d >= 48 ? d / 96.0 : 1.0; }
 
@@ -90,6 +91,7 @@ static LRESULT CALLBACK marco(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         // Windows quiere apagar o cerrar la sesión. Con algo sin guardar se le pide esperar y se cierra como con la X:
         // al guardar, la app termina y Windows sigue; si falla, el motivo queda a la vista.
         case WM_QUERYENDSESSION:
+            if (g_aviso) return FALSE;
             if (!g_falta && g_estado == 0) return TRUE;
             terminar();
             ShutdownBlockReasonCreate(h, L"Guardando el lienzo…");
@@ -163,7 +165,9 @@ int32_t taller_ask(const uint8_t *texto, uint64_t largo, int32_t volver) {
         ShutdownBlockReasonDestroy(g_win);
         ShutdownBlockReasonCreate(g_win, L"No se pudo guardar el lienzo. Vuelve a Lyrk para reintentar.");
     }
+    g_aviso = 1;
     int r = mensaje(texto, largo, volver ? MB_YESNOCANCEL : MB_YESNO);
+    g_aviso = 0;
     if (g_win) ShutdownBlockReasonDestroy(g_win);
     return r == IDYES ? 1 : r == IDNO ? 2 : 0;
 }

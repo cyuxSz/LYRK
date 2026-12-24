@@ -90,6 +90,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
         comprueba(apagar(h) == 0, "si no puede guardar pide esperar")
         aviso = espera("el aviso", lambda: ventana(p.pid, "#32770"))
         comprueba("No se pudo guardar" in motivo(h), "Windows muestra el motivo")
+        comprueba(apagar(h) == 0 and "No se pudo guardar" in motivo(h), "con el aviso abierto sigue pidiendo esperar")
         u.PostMessageW(aviso, COMMAND, 2, 0)
         espera("que se cierre el aviso", lambda: not ventana(p.pid, "#32770"))
         time.sleep(1)
