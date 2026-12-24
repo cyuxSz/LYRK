@@ -23,6 +23,8 @@ uint64_t taller_fonts(uint8_t *out, uint64_t cap) {
     return (uint64_t)n + 7;
 }
 
+void taller_pending(int32_t hay) { (void)hay; }
+
 /// Sin diálogos en Linux no hay a quién preguntar: lo dice en la terminal y cierra (2).
 int32_t taller_ask(const uint8_t *texto, uint64_t largo, int32_t volver) { (void)volver; taller_alert(texto, largo); return 2; }
 

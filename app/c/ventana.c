@@ -19,6 +19,8 @@ static HFONT g_letra;
 static wchar_t g_familia[LF_FACESIZE] = L"Segoe UI", g_archivo[MAX_PATH];
 static wchar_t g_texto[MAX_TEXTO];
 static int g_estado;   // 0 cerrado, 1 escribiendo, 2 terminado y sin recoger.
+static int g_falta;    // Hay cambios sin guardar.
+static int g_aviso;    // Está abierto el aviso de que no se pudo guardar.
 
 static double escala(HWND h) { UINT d = GetDpiForWindow(h); return d >= 48 ? d / 96.0 : 1.0; }
 
@@ -86,6 +88,15 @@ static LRESULT CALLBACK marco(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             i->ptMinTrackSize.y = (LONG)(480 * k);
             return r;
         }
+        // Windows quiere apagar o cerrar la sesión. Con algo sin guardar se le pide esperar y se cierra como con la X:
+        // al guardar, la app termina y Windows sigue; si falla, el motivo queda a la vista.
+        case WM_QUERYENDSESSION:
+            if (g_aviso) return FALSE;
+            if (!g_falta && g_estado == 0) return TRUE;
+            terminar();
+            ShutdownBlockReasonCreate(h, L"Guardando el lienzo…");
+            PostMessageW(h, WM_CLOSE, 0, 0);
+            return FALSE;
         case WM_NCDESTROY: g_win = NULL; break;
     }
     return CallWindowProcW(g_win_proc, h, m, wp, lp);
@@ -135,6 +146,9 @@ void taller_window(int32_t que) {
     if (que == 2) PostMessageW(g_win, WM_CLOSE, 0, 0);
 }
 
+/// Lo que hay sin guardar, para contestar a Windows cuando va a apagarse.
+void taller_pending(int32_t hay) { g_falta = hay; }
+
 static int mensaje(const uint8_t *texto, uint64_t largo, UINT tipo) {
     wchar_t w[4096];
     int n = largo < 4096 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, w, 4095) : 0;
@@ -146,7 +160,15 @@ void taller_alert(const uint8_t *texto, uint64_t largo) { mensaje(texto, largo, 
 
 /// Con «Sí» y «No», y «Cancelar» si se puede volver: 1 reintentar, 2 cerrar sin guardar, 0 volver.
 int32_t taller_ask(const uint8_t *texto, uint64_t largo, int32_t volver) {
+    // Solo se ve si Windows se está apagando; al salir de la app se quita solo.
+    if (g_win) {
+        ShutdownBlockReasonDestroy(g_win);
+        ShutdownBlockReasonCreate(g_win, L"No se pudo guardar el lienzo. Vuelve a Lyrk para reintentar.");
+    }
+    g_aviso = 1;
     int r = mensaje(texto, largo, volver ? MB_YESNOCANCEL : MB_YESNO);
+    g_aviso = 0;
+    if (g_win) ShutdownBlockReasonDestroy(g_win);
     return r == IDYES ? 1 : r == IDNO ? 2 : 0;
 }
 
