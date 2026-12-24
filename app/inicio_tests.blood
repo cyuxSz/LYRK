@@ -164,6 +164,24 @@ test "con muchos lienzos aparte todavía encuentra un nombre libre" {
     }
 }
 
+test "si el lienzo ya no está y se abre su copia, se avisa hasta que se vuelve a guardar" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("d")?
+        put("d/a.json.bak", "Copia")?
+        let s = taller.inicio.open("d/a.json", "d")
+        assert s.warning.len > 0 && !s.aside && s.path == "d/a.json" && s.doc.cards[0].title == "Copia"
+        // No había nada que apartar, y abrir no escribe.
+        assert raw("d/a.json.danado") == "" && raw("d/a.json") == ""
+        // Con «Abrir» se avisa igual.
+        let same = if taller.inicio.open_doc("d/a.json")? is .Some(o) { o.warning == s.warning } else { false }
+        assert same
+        let none = ""
+        assert taller.inicio.save("d/a.json", text_of("Nuevo"), mut none) == ""
+        let again = taller.inicio.open("d/a.json", "d")
+        assert again.warning == "" && again.doc.cards[0].title == "Nuevo" && title("d/a.json.bak") == "Copia"
+    }
+}
+
 test "si se abre la copia, el que no sirve se aparta y se avisa antes de guardar encima" {
     provide { std.sys.MemFs } {
         std.sys.Fs.create_dir("d")?
