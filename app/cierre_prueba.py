@@ -54,16 +54,14 @@ def motivo(h):
     return b.value if u.ShutdownBlockReasonQuery(h, b, ctypes.byref(n)) else ""
 
 
-def escribir(h, texto):
+def escribir(pid, h, texto):
     """Crea una tarjeta y deja abierto su campo de texto."""
     u.PostMessageW(h, KEYDOWN, ord("N"), 0x310001)
-    campo = espera("el campo de texto", lambda: next((c for p in [u.FindWindowExW(h, None, None, None)] if p
-                                                    for c in [u.FindWindowExW(p, None, "EDIT", None)] if c), None)
-                   or u.FindWindowExW(h, None, "EDIT", None))
+    caja = espera("el campo de texto", lambda: ventana(pid, "TallerTexto"))
+    campo = u.FindWindowExW(caja, None, "EDIT", None)
     for c in texto:
         u.PostMessageW(campo, CHAR, ord(c), 1)
-    n = len(texto)
-    espera("lo escrito", lambda: u.GetWindowTextLengthW(w.HWND(campo)) >= n)
+    time.sleep(1)
 
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
@@ -79,13 +77,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
     p, h = abrir()
     try:
         comprueba(apagar(h) == 1, "sin nada pendiente deja apagar")
-        escribir(h, "A medias")
+        escribir(p.pid, h, "A medias")
         comprueba(apagar(h) == 0, "a media frase pide esperar")
         comprueba(p.wait(20) == 0, "guarda y termina sola")
         comprueba("A medias" in lienzo.read_text("utf-8"), "lo que se estaba escribiendo quedó guardado")
 
         p, h = abrir()
-        escribir(h, "Segunda")
+        escribir(p.pid, h, "Segunda")
         # Nadie más puede abrir el lienzo mientras esto siga abierto.
         preso = k.CreateFileW(str(lienzo), 0x80000000, 0, None, 3, 0, None)
         comprueba(preso != w.HANDLE(-1).value, "lienzo bloqueado por otro programa")
