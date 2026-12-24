@@ -1,0 +1,45 @@
+// Versión mínima para Linux: permite revisar, probar y compilar. La ventana completa solo está en Windows (ventana.c).
+// Lo que falta aquí contesta «no disponible» y la app sigue sin ello.
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+int32_t taller_prepare(void) { return 1; }
+void taller_icon(void) {}
+void taller_window(int32_t que) { (void)que; }
+int32_t taller_maximized(void) { return 0; }
+void taller_alert(const uint8_t *texto, uint64_t largo) { fprintf(stderr, "%.*s\n", (int)largo, (const char *)texto); }
+
+/// Carpeta `fuentes` junto al ejecutable, en UTF-8. Devuelve 0 si no cabe.
+uint64_t taller_fonts(uint8_t *out, uint64_t cap) {
+    char ruta[4096];
+    ssize_t n = readlink("/proc/self/exe", ruta, sizeof ruta);
+    if (n <= 0 || n == (ssize_t)sizeof ruta) return 0;
+    while (n > 0 && ruta[n - 1] != '/') n--;
+    if ((uint64_t)n + 7 > cap) return 0;
+    memcpy(out, ruta, (size_t)n);
+    memcpy(out + n, "fuentes", 7);
+    return (uint64_t)n + 7;
+}
+
+// Editor de texto del sistema.
+void taller_edit_font(const uint8_t *archivo, uint64_t an, const uint8_t *familia, uint64_t fn) { (void)archivo; (void)an; (void)familia; (void)fn; }
+int32_t taller_edit_open(double x, double y, double w, double h, double letra, uint32_t fondo, uint32_t tinta, int32_t centrado, const uint8_t *texto, uint64_t largo) {
+    (void)x; (void)y; (void)w; (void)h; (void)letra; (void)fondo; (void)tinta; (void)centrado; (void)texto; (void)largo;
+    return 0;
+}
+int32_t taller_edit_state(void) { return 0; }
+void taller_edit_finish(void) {}
+uint64_t taller_edit_take(uint8_t *out, uint64_t cap) { (void)out; (void)cap; return 0; }
+
+// Generador de personajes.
+int32_t taller_maker(void) { return 0; }
+int32_t taller_make(const uint8_t *desc, uint64_t dn, const uint8_t *dir, uint64_t rn, const uint8_t *accion, uint64_t an, const uint8_t *ref, uint64_t fn) {
+    (void)desc; (void)dn; (void)dir; (void)rn; (void)accion; (void)an; (void)ref; (void)fn;
+    return 0;
+}
+int32_t taller_make_state(void) { return 0; }
+void taller_make_stop(void) {}
+uint64_t taller_make_end(uint8_t *out, uint64_t cap) { (void)out; (void)cap; return 0; }
+int32_t taller_adopt(const uint8_t *png, uint64_t pn, const uint8_t *a, uint64_t an) { (void)png; (void)pn; (void)a; (void)an; return 0; }

@@ -12,6 +12,10 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["taller_*"]
+        linux: Link {
+            c_sources: ["c/linux.c"]
+            c_flags: ["-std=gnu2x", "-Wall", "-Wextra"]
+        }
         windows: Link {
             c_sources: ["c/ventana.c"]
             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]

@@ -1,19 +1,24 @@
 #!/bin/sh
-# Copia la app al árbol de Blood y la revisa, prueba o compila.
-# Uso: BLOOD_DIR=/ruta/a/blood ./construir.sh [revisar|probar|compilar]
+# Copia la app al árbol de Blood y la revisa, prueba o compila. La primera vez prepara Blood.
+# Uso: ./construir.sh [revisar|probar|compilar]   (BLOOD_DIR es opcional: usa otro Blood 0.0.21)
 set -e
-: "${BLOOD_DIR:?Indica dónde está Blood 0.0.21 con BLOOD_DIR}"
 AQUI="$(cd "$(dirname "$0")" && pwd)"
-if [ -d "$BLOOD_DIR/std-store" ]; then BLOOD_STD_STORE="$(cygpath -m "$BLOOD_DIR/std-store")"; export BLOOD_STD_STORE; fi
+case "$1" in revisar | probar | compilar) ;; *) echo "Uso: ./construir.sh [revisar|probar|compilar]" >&2; exit 2 ;; esac
+if [ -z "$BLOOD_DIR" ]; then "$AQUI/preparar.sh"; BLOOD_DIR="$AQUI/blood"; rm -rf "$BLOOD_DIR/apps/taller"; fi
+BLOOD_DIR="$(cd "$BLOOD_DIR" && pwd)"
+ruta() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+BLOOD="$BLOOD_DIR/blood"; EXE=; if [ -x "$BLOOD.exe" ]; then BLOOD="$BLOOD.exe" EXE=.exe; fi
+# Usa este compilador y no otro que haya instalado en la cuenta.
+export BLOOD_TOOLCHAIN=local BLOOD_TOOLCHAIN_AUTO=0
+if [ -d "$BLOOD_DIR/std-store" ]; then BLOOD_STD_STORE="$(ruta "$BLOOD_DIR/std-store")"; export BLOOD_STD_STORE; fi
 mkdir -p "$BLOOD_DIR/apps/taller/c"
 cp "$AQUI"/app/*.blood "$BLOOD_DIR/apps/taller/"
 cp "$AQUI"/app/c/* "$BLOOD_DIR/apps/taller/c/"
 cd "$BLOOD_DIR"
 case "$1" in
-  revisar) ./blood.exe check --all-errors apps/taller/ ;;
-  probar) ./blood.exe test apps/taller/ ;;
+  revisar) "$BLOOD" check --all-errors apps/taller/ ;;
+  probar) "$BLOOD" test apps/taller/ ;;
   compilar)
-    ./blood.exe build --release taller.main -o "$(cygpath -m "$AQUI")/lyrk.exe"
-    python "$(cygpath -m "$AQUI")/app/icono/acabado.py" "$(cygpath -m "$AQUI")/lyrk.exe" ;;
-  *) echo "Uso: ./construir.sh [revisar|probar|compilar]" >&2; exit 2 ;;
+    "$BLOOD" build --release taller.main -o "$(ruta "$AQUI")/lyrk$EXE"
+    [ -z "$EXE" ] || python "$(ruta "$AQUI")/app/icono/acabado.py" "$(ruta "$AQUI")/lyrk.exe" ;;
 esac
