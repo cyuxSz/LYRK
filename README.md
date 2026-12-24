@@ -37,19 +37,23 @@ El lienzo solo pasa datos: nunca escribe en tu proyecto de Unity ni ejecuta el j
 
 ## Compilar
 
-Necesitas Blood 0.0.21 con su código fuente, LLVM y Python con Pillow y NumPy.
+Necesitas Git, `curl` y Clang (LLVM). En Windows usa Git Bash y ten también las herramientas de C++ de Visual Studio y
+Python con Pillow y NumPy.
 
 ```sh
-export BLOOD_DIR=/ruta/a/blood
-git -C "$BLOOD_DIR" apply "$PWD/parches/blood-0.0.21-windows.patch"   # una sola vez
 ./construir.sh revisar    # revisa el código
 ./construir.sh probar     # pruebas
 ./construir.sh compilar   # crea lyrk.exe
 ```
 
+La primera vez, `preparar.sh` descarga Blood 0.0.21 a `blood/`, comprueba que sea exactamente la versión esperada y le
+aplica los parches. Pesa unos 120 MB. Para usar otro Blood 0.0.21 ya preparado, indica su carpeta en `BLOOD_DIR`.
+
+En Linux se puede revisar, probar y compilar, pero faltan partes de la ventana y crear personajes.
+
 ## Falta
 
 - Probar el paquete dentro del editor de Unity.
-- Linux y macOS.
+- La ventana completa en Linux, y macOS.
 
 El código de terceros y sus licencias están en [AVISOS.md](AVISOS.md).
