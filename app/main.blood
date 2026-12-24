@@ -55,7 +55,11 @@ priv fn pick(title: str, dir: str, ext: str) -> str needs { ui.desktop.Host, Des
         let got = ui.desktop.open_files(ui.desktop.OpenFileOptions {
             title: .Some(title.clone()), directory: .Some(std.text.replace(dir, "/", "\\")), allowed_extensions: [ext.clone()]
         })?
-        if got is .Some(list) { if list.len() > 0 { return std.text.replace(list[0], "\\", "/") } }
+        if got is .Some(list) { if list.len() > 0 {
+            // El filtro no impide escribir a mano el nombre de otro tipo de archivo.
+            if std.text.ends_with(std.text.ascii_lower_str(list[0]), ".$ext") { return std.text.replace(list[0], "\\", "/") }
+            alert("Elige un archivo .$ext.")
+        } }
     } catch { _ => alert("No se pudo mostrar la ventana de archivos.") }
     ""
 }

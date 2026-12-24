@@ -1,6 +1,6 @@
 # Avisos
 
-`parches/blood-0.0.20-windows.patch` modifica código de **Blood** (https://github.com/anomalyco/blood), con licencia MIT:
+`parches/blood-0.0.21-windows.patch` modifica código de **Blood** (https://github.com/anomalyco/blood), con licencia MIT:
 
 MIT License
 
