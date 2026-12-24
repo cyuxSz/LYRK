@@ -1,0 +1,87 @@
+/// Mide sin ventana cuánto tarda la app con miles de tarjetas: `./construir.sh medir`.
+/// Cuenta lo que hace el procesador en cada cuadro; lo que tarda la tarjeta gráfica solo se ve en la ventana.
+namespace taller.medir
+
+const MANY: u64 = 5000
+const FRAMES: u64 = 40
+
+/// `n` tarjetas en cuadrícula, de todos los tipos y con texto, cada una unida a la siguiente.
+pub fn big(n: u64) -> taller.modelo.Doc {
+    let d = taller.modelo.Doc.new()
+    let side: u64 = 1
+    while side * side < n { side += 1 }
+    let c = taller.modelo.Change {}
+    for i in 0..n {
+        let kind = taller.modelo.KINDS[i % 4]
+        let (shape, color) = taller.modelo.look(kind)
+        c.cards_after.push(taller.modelo.Card { id: i + 1, shape: if i % 9 == 0 { i / 9 % 4 } else { shape }, color, x: (i % side).to_f32() * 260.0, y: (i / side).to_f32() * 170.0, title: "Tarjeta $i", body: "Llega de noche y encuentra la puerta abierta.", kind: kind.clone() })
+        if i > 0 { c.wires_after.push(taller.modelo.Wire { a: i, b: i + 1 }) }
+    }
+    d.apply(move c)
+    d
+}
+
+priv fn hear(mut s: taller.vista.App, move msg: taller.vista.Msg, move cmds: ui.Cmds<taller.vista.Msg>) -> ui.Cmds<taller.vista.Msg> {
+    taller.vista.update(mut s, msg)
+    cmds
+}
+
+priv fn ms(ns: u64) -> str { "${ns / 1000000}.${ns / 100000 % 10}${ns / 10000 % 10} ms" }
+
+/// Arrastra desde (x, y) y mide cada cuadro completo: evento, cambio y dibujo.
+priv fn frames(name: str, mut s: taller.vista.App, w: f32, h: f32, x: f32, y: f32) needs { std.sys.Clock, std.sys.Stdio } {
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let sc = ui.Scene.open<taller.vista.Msg>(4096u64, w, h)
+    sc.prefer(.Instant)
+    let _ = sc.step_with(s, mut sh, text, taller.vista.draw)
+    sc.input_with(mut s, .Down { x, y }, taller.vista.draw, hear)
+    let took: Vec<u64> = []
+    for n in 0..FRAMES {
+        let t = std.sys.Clock.now()
+        sc.input_with(mut s, .Move { x: x + (n % 20).to_f32() * 3.0, y: y + 2.0 }, taller.vista.draw, hear)
+        let _ = sc.step_with(s, mut sh, text, taller.vista.draw)
+        took.push(std.sys.Clock.now() - t)
+    }
+    took.sort()
+    std.sys.Stdio.println("$name: ${ms(took[FRAMES / 2])}, peor ${ms(took[FRAMES - 1])} · ${sc.slab.v.decl.len()} nodos, ${sh.core.fb.quads.len()} cajas, ${sh.core.fb.strokes.len()} trazos, ${sh.core.fb.tris.len()} triángulos")
+}
+
+priv fn view(step: i64) -> taller.vista.App {
+    let s = taller.vista.App.new(big(MANY))
+    s.cam = taller.modelo.Camera { x: if step < -10 { -20.0 } else { 6000.0 }, y: if step < -10 { -20.0 } else { 4000.0 }, step }
+    s
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio, std.sys.Clock.Live } {
+        std.sys.Stdio.println("$MANY tarjetas")
+        let s = view(0)
+        frames("Mover la vista de cerca", mut s, 1280.0, 800.0, 235.0, 5.0)
+        s = view(-6)
+        frames("Mover la vista con el texto más chico", mut s, 1920.0, 1080.0, 115.0, 3.0)
+        s = view(taller.modelo.MIN_STEP)
+        frames("Mover la vista de lejos", mut s, 1920.0, 1080.0, 1.0, 1.0)
+        s = view(taller.modelo.MIN_STEP)
+        frames("Mover la vista con todo a la vista", mut s, 3840.0, 2400.0, 1.0, 1.0)
+        s = view(taller.modelo.MIN_STEP)
+        taller.vista.update(mut s, .All)
+        frames("Arrastrar todas", mut s, 1920.0, 1080.0, 12.0, 12.0)
+        s = view(0)
+        let t0 = std.sys.Clock.now()
+        taller.vista.update(mut s, .All)
+        taller.vista.update(mut s, .Duplicate)
+        let t1 = std.sys.Clock.now()
+        taller.vista.update(mut s, .Remove)
+        let t2 = std.sys.Clock.now()
+        taller.vista.update(mut s, .Undo)
+        let t3 = std.sys.Clock.now()
+        let text = s.doc.to_json()
+        let t4 = std.sys.Clock.now()
+        let ok = taller.inicio.readable(std.bytes.of_str(text).view_of())
+        let t5 = std.sys.Clock.now()
+        std.sys.Stdio.println("Duplicar todas: ${ms(t1 - t0)}\nBorrarlas: ${ms(t2 - t1)}\nDeshacer: ${ms(t3 - t2)}\nConvertir a JSON: ${ms(t4 - t3)}\nLeer el JSON: ${ms(t5 - t4)}")
+        if !ok { return 1u8 }
+    }
+    0u8
+}
