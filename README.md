@@ -9,6 +9,8 @@ y por ahora solo funciona en Windows.
 - **Tarjetas** de nota, personaje, diálogo y decisión, con colores, copiar, deshacer y rehacer.
 - **Tres temas:** constelación, jardín solar y esquema. Cambian el fondo, los colores y el dibujo de los
   cables, y no modifican el archivo del lienzo.
+- **Letra propia:** Unbounded en los títulos y Nunito Sans en el resto. También trae Inter, Poppins, Montserrat, Literata y
+  JetBrains Mono, sin instalar nada.
 - **Cables:** arrastra desde el punto del borde de una tarjeta para crear la siguiente.
 - **Guardado automático** en un JSON legible dentro de `Documentos/LYRK`, con copia por si el archivo se daña. Los lienzos
   de `Documentos/Taller`, el nombre anterior, se siguen abriendo desde ahí.
@@ -26,6 +28,7 @@ app (lienzo) ──▶ lienzo.json + personajes/*.png ──▶ paquete de Unity
 | Carpeta | Contenido |
 |---|---|
 | `app/` | La ventana, el modelo de datos y el guardado. `app/c/` tiene lo que Blood aún no ofrece en Windows |
+| `fuentes/` | Las letras de la app. Debe ir junto a `lyrk.exe` |
 | `personajes/` | Genera la hoja y la convierte en pixel art con transparencia |
 | `unity/com.taller.lienzo/` | Paquete para Unity 6000.3. Su [guía](unity/com.taller.lienzo/README.md) explica cómo usarlo |
 | `parches/` | Cambios que Blood 0.0.21 necesita para la ventana en Windows |
