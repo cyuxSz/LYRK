@@ -96,3 +96,16 @@ test "un lienzo sin guion no tiene nada que revisar" {
     let r = taller.guion.review(d)
     assert r.issues.len() == 0 && r.scenes == 1 && r.endings == 1
 }
+
+test "las salidas van de arriba abajo y el inicio es el de Unity" {
+    let d = scene()
+    d.nudge([4], 0.0, 50.0)
+    d.commit_move([4], 0.0, 50.0)
+    let w = taller.guion.ways(d, 3)
+    assert w.len() == 3 && w[0] == 5 && w[1] == 6 && w[2] == 4
+    assert taller.guion.start(d) is .Some(2) && taller.guion.ways(d, 4).len() == 0
+    // Si todo da vueltas, empieza en el primero.
+    d.toggle_wire(4, 2)
+    assert taller.guion.start(d) is .Some(2)
+    assert taller.guion.start(taller.modelo.Doc.new()) is .None
+}

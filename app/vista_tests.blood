@@ -328,3 +328,80 @@ test "la revisión de un lienzo enorme cabe en el cuadro" {
     let _ = w.step_with(s, mut sh, text, taller.vista.draw)
     assert sh.core.fb.quads.len() <= 4096 && sh.core.fb.strokes.len() <= 4096 && sh.core.fb.tris.len() <= 4096
 }
+
+priv fn say(mut s: taller.vista.App, kind: str, y: f32, title: str) -> u64 {
+    s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y, title: title.clone(), body: "", kind: kind.clone() }, 0)
+}
+
+test "el guion se recorre eligiendo, se regresa y llega al final" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let hero = say(mut s, "personaje", 0.0, "Amarie")
+    let ask = say(mut s, "dialogo", 200.0, "¿Nos abren?")
+    let door = say(mut s, "decision", 400.0, "La puerta")
+    let knock = say(mut s, "dialogo", 600.0, "Tocar")
+    let leave = say(mut s, "dialogo", 800.0, "Irse")
+    for w in [[hero, ask], [ask, door], [door, knock], [door, leave]] { s.doc.toggle_wire(w[0], w[1]) }
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    let rev = s.doc.rev
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // «Recorrer» es el sexto botón de la barra.
+    w.input_with(mut s, .Down { x: 369.0, y: 20.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 369.0, y: 20.0 }, taller.vista.draw, hear)
+    assert s.path.len() == 1 && s.path[0] == ask && s.picked.len() == 1 && s.picked[0] == ask
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    w.input_with(mut s, .Key { key: .Enter }, taller.vista.draw, hear)
+    assert s.path.len() == 2 && s.path[1] == door
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // En una decisión Enter no elige por ti, y el 2 toma la segunda sin cambiar el tipo de la tarjeta.
+    w.input_with(mut s, .Key { key: .Enter }, taller.vista.draw, hear)
+    assert s.path.len() == 2
+    taller.vista.update(mut s, .Step { n: 7, w: 1280.0, h: 800.0 })
+    assert s.path.len() == 2
+    w.input_with(mut s, .Key { key: .Char { ch: 50u32 } }, taller.vista.draw, hear)
+    assert s.path.len() == 3 && s.path[2] == leave
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    w.input_with(mut s, .Key { key: .Enter }, taller.vista.draw, hear)
+    assert s.path.len() == 4 && s.path[3] == 0
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    w.input_with(mut s, .Key { key: .Backspace }, taller.vista.draw, hear)
+    assert s.path.len() == 3 && s.doc.cards.len() == 5 && s.doc.rev == rev
+    // Borrar la tarjeta actual regresa a la anterior, y Escape cierra.
+    taller.vista.update(mut s, .Remove)
+    assert s.path.len() == 2 && s.path[1] == door
+    taller.vista.update(mut s, .Cancel)
+    assert s.path.len() == 0
+}
+
+test "recorrer empieza en la tarjeta seleccionada y sin guion abre la revisión" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    taller.vista.update(mut s, .Play { w: 1280.0, h: 800.0 })
+    assert s.path.len() == 0 && s.list is .Review
+    let a = say(mut s, "dialogo", 0.0, "Uno")
+    let b = say(mut s, "dialogo", 200.0, "Dos")
+    s.doc.toggle_wire(a, b)
+    s.picked = [b]
+    taller.vista.update(mut s, .Play { w: 1280.0, h: 800.0 })
+    assert s.path.len() == 1 && s.path[0] == b
+    // La tarjeta queda a la vista, arriba del cuadro de diálogo.
+    let (x, y) = s.cam.to_world(640.0, 240.0)
+    assert s.doc.hit(x, y) is .Some(2)
+}
+
+test "el recorrido cabe en la ventana más chica con nueve opciones y texto largo" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let fork = say(mut s, "decision", 0.0, "¿A dónde vamos ahora que se hizo de noche y nadie contesta? ¿A dónde vamos ahora que se hizo de noche y nadie contesta? ¿A dónde vamos ahora que se hizo de noche y nadie contesta? ¿A dónde vamos ahora que se hizo de noche y nadie contesta?")
+    for n in 0..11u64 { let to = say(mut s, "dialogo", 200.0 + n.to_f32() * 200.0, "Camino"); s.doc.toggle_wire(fork, to) }
+    taller.vista.update(mut s, .Play { w: 760.0, h: 480.0 })
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 760.0, 480.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // Ni el cuadro ni sus botones tapan la barra: «Recorrer» todavía se puede tocar para cerrar.
+    w.input_with(mut s, .Down { x: 369.0, y: 20.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 369.0, y: 20.0 }, taller.vista.draw, hear)
+    assert s.path.len() == 0
+}

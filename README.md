@@ -14,6 +14,8 @@ y por ahora solo funciona en Windows.
 - **Cables:** arrastra desde el punto del borde de una tarjeta para crear la siguiente.
 - **Revisar el guion:** cuenta inicios y finales, y lista los caminos rotos: decisiones sin opciones, diálogos sueltos,
   vueltas sin salida o salidas que Unity no usaría. Al tocar uno, el lienzo va a su tarjeta.
+- **Recorrer el guion:** muestra la historia como la verá quien juegue, con quién habla y qué se puede elegir. Empieza en la
+  tarjeta seleccionada o en el inicio, y el lienzo sigue el camino. Tecla R; Enter o los números para avanzar.
 - **Guardado automático** en un JSON legible dentro de `Documentos/LYRK`, con copia por si el archivo se daña. Los lienzos
   de `Documentos/Taller`, el nombre anterior, se siguen abriendo desde ahí.
 - **Personajes en pixel art:** crea sus hojas de sprites con Antigravity, usando tu propia sesión y tu propia cuota.

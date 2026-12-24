@@ -53,7 +53,42 @@ pub struct Review {
     pub issues: Vec<Issue> = []
 }
 
-priv fn is_script(kind: str) -> bool { kind == "dialogo" || kind == "decision" }
+pub fn is_script(kind: str) -> bool { kind == "dialogo" || kind == "decision" }
+
+/// A dónde lleva una tarjeta, de arriba abajo como en Unity. En una decisión cada salida es una opción.
+pub fn ways(d: taller.modelo.Doc, id: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for w in d.wires {
+        if w.a != id { continue }
+        let .Some(i) = d.find(w.b) else { continue }
+        let at = out.len()
+        while at > 0 {
+            let .Some(j) = d.find(out[at - 1]) else { break }
+            if d.cards[j].y < d.cards[i].y || (d.cards[j].y == d.cards[i].y && out[at - 1] < w.b) { break }
+            at -= 1
+        }
+        out.push(w.b)
+        let k = out.len() - 1
+        while k > at { out[k] = out[k - 1]; k -= 1 }
+        out[at] = w.b
+    }
+    out
+}
+
+/// Donde empieza la historia: el primer diálogo o decisión al que no llega otro. Si todos dan vueltas, el primero.
+pub fn start(d: taller.modelo.Doc) -> Option<u64> {
+    let reached: Vec<bool> = std.Vec.filled<bool>(d.cards.len(), false)
+    for w in d.wires {
+        if d.find(w.a) is .Some(a) { if d.find(w.b) is .Some(b) { if is_script(d.cards[a].kind) { reached[b] = true } } }
+    }
+    let first: Option<u64> = .None
+    for i in 0..d.cards.len() {
+        if !is_script(d.cards[i].kind) { continue }
+        if !reached[i] { return .Some(d.cards[i].id) }
+        if first is .None { first = .Some(d.cards[i].id) }
+    }
+    first
+}
 
 /// Marca en `seen` todo lo que se alcanza desde `from` siguiendo `next`.
 priv fn flood(next: Vec<Vec<u64>>, from: Vec<u64>, mut seen: Vec<bool>) {
