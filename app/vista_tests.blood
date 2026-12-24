@@ -228,7 +228,7 @@ test "una capa llena de cables no descarta ninguno" {
         let c = ui.canvas.Ctx.new(ui.Rect.zero(), 0u64)
         let many = if near { taller.vista.WIRES_NEAR } else { taller.vista.WIRES_FAR }
         for i in 0..many { taller.vista.wire(mut c, theme, 100.0, 100.0, 500.0 - 5.0 * i.to_f32(), 300.0, if near { 1.0 } else { 0.3 }, 0xffffffu32, near) }
-        assert c.dropped == 0
+        assert c.len() < ui.canvas.CTX_STROKES && c.tri_len() < ui.canvas.CTX_TRIS
     } }
 }
 
