@@ -57,7 +57,7 @@ pub enum Msg {
 
 /// Lo que solo puede hacer Windows o el disco; `main` lo recoge después de cada vuelta.
 @derive(Copy, Eq, Show)
-pub enum Ask { None, Minimize, Maximize, Close, New, Open, Save, Sheet, Idle, Walk, Stop }
+pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop }
 
 /// Lista abierta debajo de su botón.
 @derive(Copy, Eq, Show)

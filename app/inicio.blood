@@ -5,9 +5,44 @@ pub fn readable(b: [u8]) -> bool {
     try { let _ = taller.modelo.from_json(std.text.from_utf8_lossy(b))?; true } catch { _ => false }
 }
 
-pub fn read_doc(path: str) -> Option<taller.modelo.Doc> needs { std.sys.Fs } {
-    let .Some(c) = taller.guardado.cargar(path, readable) else { return .None }
+/// `None` si no existe o está dañado sin copia. Falla si existe y no se pudo leer.
+pub fn read_doc(path: str) -> Option<taller.modelo.Doc> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(c) = taller.guardado.cargar(path, readable)? else { return .None }
     try { .Some(taller.modelo.from_json(std.text.from_utf8_lossy(c.datos.view_of()))?) } catch { _ => .None }
+}
+
+/// Ahí hay un lienzo, aunque ahora mismo no se pueda leer.
+priv fn canvas(path: str) -> bool needs { std.sys.Fs } { try { read_doc(path)? is .Some(_) } catch { _ => true } }
+
+pub struct Start { pub path: str, pub doc: taller.modelo.Doc, pub warning: str = "" }
+
+/// Si está dañado y su copia tampoco sirve, lo aparta antes de empezar uno vacío.
+priv fn load(path: str) -> taller.modelo.Doc needs { std.sys.Fs } fails { std.sys.IoError } {
+    if read_doc(path)? is .Some(d) { return d }
+    if taller.guardado.leer(path)? is .Some(b) { std.sys.Fs.write_atomic("$path.danado", b.view_of())? }
+    taller.modelo.Doc.new()
+}
+
+/// Un nombre libre en esa carpeta; vacío si no se encontró.
+priv fn spare(dir: str) -> str needs { std.sys.Fs } {
+    for n in 2..100u64 {
+        let path = "$dir/lienzo $n.json"
+        let free = try { taller.guardado.leer(path)? is .None && taller.guardado.leer("$path.bak")? is .None } catch { _ => false }
+        if free { return path }
+    }
+    ""
+}
+
+/// Abre `path`. Si existe pero no se deja leer, no se toca: se empieza uno vacío con otro nombre en `dir` y se avisa.
+/// `path` queda vacío si tampoco hay dónde empezar otro.
+pub fn open(path: str, dir: str) -> Start needs { std.sys.Fs } {
+    try { Start { path: path.clone(), doc: load(path)? } } catch {
+        e => {
+            let other = spare(dir)
+            let next = if other.len > 0 { "Se abre uno vacío aparte, en $other. Para volver al tuyo, ábrelo de nuevo cuando esté disponible." } else { "La app se va a cerrar." }
+            Start { path: other, doc: taller.modelo.Doc.new(), warning: "No se pudo leer tu lienzo: ${taller.guardado.motivo(e)}.\n\n$path\n\nSigue ahí y no se cambió nada. $next" }
+        }
+    }
 }
 
 /// El último lienzo que se abrió desde esa carpeta, si sigue ahí; si no, vacío.
@@ -15,22 +50,24 @@ priv fn last(dir: str) -> str needs { std.sys.Fs } {
     try {
         let b = std.sys.Fs.read("$dir/ultimo.txt")?
         let path = std.text.from_utf8_lossy(b.view_of())
-        if read_doc(path) is .Some(_) { return path }
+        if canvas(path) { return path }
     } catch { _ => {} }
     ""
 }
 
-priv fn present(path: str) -> bool needs { std.sys.Fs } { try { let _ = std.sys.Fs.read(path)?; true } catch { _ => false } }
+priv fn present(path: str) -> bool needs { std.sys.Fs } { try { taller.guardado.leer(path)? is .Some(_) } catch { _ => true } }
 
-/// El primer lienzo de esa carpeta que se pueda leer, por orden de nombre; si no hay, vacío.
+/// El primer lienzo de esa carpeta que se pueda leer, por orden de nombre; si no hay, uno que ahora no se deja leer; si tampoco, vacío.
 priv fn any(dir: str) -> str needs { std.sys.Fs } {
     let found = ""
+    let locked = ""
     try {
         for e in std.sys.Fs.list(dir)? {
             if !std.text.ends_with(e.name, ".json") || (found.len > 0 && !(e.name < found)) { continue }
-            if read_doc("$dir/${e.name}") is .Some(_) { found = e.name.clone() }
+            try { if read_doc("$dir/${e.name}")? is .Some(_) { found = e.name.clone() } } catch { _ => { locked = e.name.clone() } }
         }
     } catch { _ => {} }
+    if found.len == 0 { found = move locked }
     if found.len > 0 { "$dir/$found" } else { "" }
 }
 
@@ -46,6 +83,6 @@ pub fn first(documents: str) -> str needs { std.sys.Fs } {
     let before = last("$documents/Taller")
     if before.len > 0 { return before }
     let old = "$documents/Taller/lienzo.json"
-    if read_doc(old) is .Some(_) { return old }
+    if canvas(old) { return old }
     main
 }

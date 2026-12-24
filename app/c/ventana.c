@@ -135,11 +135,19 @@ void taller_window(int32_t que) {
     if (que == 2) PostMessageW(g_win, WM_CLOSE, 0, 0);
 }
 
-void taller_alert(const uint8_t *texto, uint64_t largo) {
-    wchar_t w[1024];
-    int n = largo < 1000 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, w, 1000) : 0;
+static int mensaje(const uint8_t *texto, uint64_t largo, UINT tipo) {
+    wchar_t w[4096];
+    int n = largo < 4096 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, w, 4095) : 0;
     w[n] = 0;
-    MessageBoxW(g_win, w, L"Lyrk", MB_OK | MB_ICONWARNING);
+    return MessageBoxW(g_win, w, L"Lyrk", tipo | MB_ICONWARNING);
+}
+
+void taller_alert(const uint8_t *texto, uint64_t largo) { mensaje(texto, largo, MB_OK); }
+
+/// Con «Sí», «No» y «Cancelar»: 1 reintentar, 2 cerrar sin guardar, 0 volver.
+int32_t taller_ask(const uint8_t *texto, uint64_t largo) {
+    int r = mensaje(texto, largo, MB_YESNOCANCEL);
+    return r == IDYES ? 1 : r == IDNO ? 2 : 0;
 }
 
 int32_t taller_maximized(void) { return g_win && IsZoomed(g_win); }

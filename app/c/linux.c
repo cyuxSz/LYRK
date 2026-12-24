@@ -23,6 +23,9 @@ uint64_t taller_fonts(uint8_t *out, uint64_t cap) {
     return (uint64_t)n + 7;
 }
 
+/// Sin diálogos en Linux no hay a quién preguntar: lo dice en la terminal y cierra (2).
+int32_t taller_ask(const uint8_t *texto, uint64_t largo) { taller_alert(texto, largo); return 2; }
+
 // Editor de texto del sistema.
 void taller_edit_font(const uint8_t *archivo, uint64_t an, const uint8_t *familia, uint64_t fn) { (void)archivo; (void)an; (void)familia; (void)fn; }
 int32_t taller_edit_open(double x, double y, double w, double h, double letra, uint32_t fondo, uint32_t tinta, int32_t centrado, const uint8_t *texto, uint64_t largo) {

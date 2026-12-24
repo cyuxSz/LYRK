@@ -8,7 +8,7 @@ priv fn put(path: str, title: str) needs { std.sys.Fs } fails { std.sys.IoError 
 }
 
 priv fn title(path: str) -> str needs { std.sys.Fs } {
-    let .Some(d) = taller.inicio.read_doc(path) else { return "" }
+    let .Some(d) = (try { taller.inicio.read_doc(path)? } catch { _ => .None }) else { return "" }
     d.cards[0].title.clone()
 }
 
@@ -52,5 +52,78 @@ test "lo que hay en Documentos/LYRK va primero" {
         std.sys.Fs.write("d/LYRK/ultimo.txt", std.bytes.of_str("d/borrado.json"))?
         std.sys.Fs.write("d/LYRK/lienzo.json", std.bytes.of_str("roto"))?
         assert taller.inicio.first("d") == "d/LYRK/lienzo.json"
+    }
+}
+
+/// Un disco donde los archivos que terminan en `fin` existen pero no se dejan leer.
+priv layer Bloqueado(fin: str): std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        if std.text.ends_with(path, fin) { fail std.sys.io_of(std.os.EACCES, path) }
+        std.sys.Fs.read(path)?
+    }
+    ..
+}
+
+priv fn raw(path: str) -> str needs { std.sys.Fs } { try { let b = std.sys.Fs.read(path)?; std.text.from_utf8_lossy(b.view_of()) } catch { _ => "" } }
+
+test "un lienzo que existe pero no se deja leer no se cambia por uno vacío ni se pisa" {
+    provide { std.sys.MemFs } {
+        for d in ["d", "d/LYRK"] { std.sys.Fs.create_dir(d)? }
+        let path = "d/LYRK/bloqueado.json"
+        put("d/LYRK/lienzo.json", "Otro")?
+        put(path, "Mío")?
+        put("$path.bak", "Mi copia")?
+        std.sys.Fs.write("d/LYRK/ultimo.txt", std.bytes.of_str(path))?
+        let (mine, copy) = (raw(path), raw("$path.bak"))
+        provide { Bloqueado("bloqueado.json") } {
+            // Sigue siendo el último: no se abre otro en silencio.
+            assert taller.inicio.first("d") == path
+            let s = taller.inicio.open(path, "d/LYRK")
+            assert s.warning.len > 0 && s.path == "d/LYRK/lienzo 2.json" && s.doc.cards.len() == 0
+            // Aunque se intente guardar encima, falla sin tocar nada.
+            for _ in 0..3u64 {
+                let ok = try { taller.guardado.guardar(path, b"{}", taller.inicio.readable)?; true } catch { _ => false }
+                assert !ok
+            }
+        }
+        assert mine.len > 0 && raw(path) == mine && raw("$path.bak") == copy
+        // Cuando vuelve a estar disponible se abre como siempre.
+        let s = taller.inicio.open(taller.inicio.first("d"), "d/LYRK")
+        assert s.warning == "" && s.path == path && s.doc.cards[0].title == "Mío"
+    }
+}
+
+test "si la copia es lo único que queda y no se deja leer, tampoco se empieza encima" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("d")?
+        put("d/a.json.bak", "Copia")?
+        provide { Bloqueado(".bak") } {
+            let s = taller.inicio.open("d/a.json", "d")
+            assert s.warning.len > 0 && s.path != "d/a.json"
+        }
+        assert title("d/a.json") == "Copia"
+        // Si no hay nada, se empieza ahí mismo y sin avisos.
+        let s = taller.inicio.open("d/nuevo.json", "d")
+        assert s.path == "d/nuevo.json" && s.warning == ""
+    }
+}
+
+priv fn attempt(mut tries: u64) -> str needs { std.sys.Fs } {
+    tries += 1
+    try { taller.guardado.guardar("d/a.json", b"{}", taller.inicio.readable)?; "" } catch { e => taller.guardado.motivo(e) }
+}
+
+test "si falla el guardado al cerrar se pregunta, y reintentar guarda" {
+    provide { std.sys.MemFs } {
+        // La carpeta no existe, así que guardar falla de verdad.
+        let tries: u64 = 0
+        let asked = ""
+        assert !taller.guardado.al_cerrar(|| attempt(mut tries), |why: str| { asked = why.clone(); .Volver })
+        assert tries == 1 && asked.len > 0
+        assert taller.guardado.al_cerrar(|| attempt(mut tries), |_why: str| .Cerrar)
+        assert tries == 2 && raw("d/a.json") == ""
+        assert taller.guardado.al_cerrar(|| attempt(mut tries), |_why: str| { let _ = try { std.sys.Fs.create_dir("d")?; true } catch { _ => false }; .Reintentar })
+        assert tries == 4 && raw("d/a.json") == "{}"
     }
 }
