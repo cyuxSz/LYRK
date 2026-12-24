@@ -7,7 +7,7 @@
 
 #define BARRA 40   // Alto de la barra de título en puntos; igual que BAR en vista.blood.
 #define BOTON 46   // Ancho de cada botón de ventana; igual que WIN_BTN.
-#define MENU 140   // «Nuevo» y «Abrir», a la izquierda de la barra.
+#define MENU 206   // «Nuevo», «Abrir» y «Tema», a la izquierda de la barra.
 #define BORDE 6
 #define MAX_TEXTO 65536
 
@@ -108,7 +108,7 @@ int32_t taller_prepare(void) {
     // El mismo nombre que usaba Taller: las dos versiones abren los mismos lienzos y no deben pisarse.
     CreateMutexW(NULL, FALSE, L"Local\\TallerLienzo");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND otra = FindWindowW(L"BloodUiWindowClass", L"LYRK");
+        HWND otra = FindWindowW(L"BloodUiWindowClass", L"Lyrk");
         if (!otra) otra = FindWindowW(L"BloodUiWindowClass", L"Taller");
         if (otra) { if (IsIconic(otra)) ShowWindow(otra, SW_RESTORE); SetForegroundWindow(otra); }
         return 0;
@@ -138,7 +138,7 @@ void taller_alert(const uint8_t *texto, uint64_t largo) {
     wchar_t w[1024];
     int n = largo < 1000 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, w, 1000) : 0;
     w[n] = 0;
-    MessageBoxW(g_win, w, L"LYRK", MB_OK | MB_ICONWARNING);
+    MessageBoxW(g_win, w, L"Lyrk", MB_OK | MB_ICONWARNING);
 }
 
 int32_t taller_maximized(void) { return g_win && IsZoomed(g_win); }

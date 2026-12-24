@@ -176,7 +176,7 @@ test "lo que sigue a un personaje es su diálogo" {
     assert s.doc.cards.len() == 2 && s.doc.cards[1].kind == "dialogo" && s.caption(s.doc.cards[1]) == "Amarie dice"
     s.picked = [s.doc.cards[1].id]
     taller.vista.update(mut s, .Kind { n: 3 })
-    assert s.doc.cards[1].kind == "decision" && s.doc.cards[1].shape == 3
+    assert s.doc.cards[1].kind == "decision" && s.doc.cards[1].color == 3
 }
 
 test "crear dos veces no las encima" {
@@ -184,4 +184,50 @@ test "crear dos veces no las encima" {
     taller.vista.update(mut s, .Create { n: 2, w: 1280.0, h: 800.0 })
     taller.vista.update(mut s, .Create { n: 2, w: 1280.0, h: 800.0 })
     assert s.doc.cards[1].x > s.doc.cards[0].x && s.doc.cards[1].y > s.doc.cards[0].y
+}
+
+test "cambiar de tema no toca el lienzo" {
+    let s = pair()
+    let rev = s.doc.rev
+    taller.vista.update(mut s, .Themes)
+    assert s.choosing
+    taller.vista.update(mut s, .Theme { n: 2 })
+    assert s.theme == 2 && !s.choosing && s.doc.rev == rev
+}
+
+test "la lista de temas se cierra al hacer clic en el lienzo" {
+    let s = pair()
+    taller.vista.update(mut s, .Themes)
+    press(mut s, 600.0, 600.0, false, false)
+    assert !s.choosing
+}
+
+test "cada tema se guarda y se lee por su nombre" {
+    for n in 0..taller.tema.COUNT { assert taller.tema.find(taller.tema.key(n)) == n }
+    // «neon» era un tema: quien lo tenía elegido pasa al primero.
+    assert taller.tema.find("neon") == 0 && taller.tema.find("esquema") == taller.tema.PLAIN
+}
+
+test "una capa llena de cables no descarta ninguno" {
+    for theme in 0..taller.tema.COUNT { for near in [true, false] {
+        let c = ui.canvas.Ctx.new(ui.Rect.zero(), 0u64)
+        let many = if near { taller.vista.WIRES_NEAR } else { taller.vista.WIRES_FAR }
+        for i in 0..many { taller.vista.wire(mut c, theme, 100.0, 100.0, 500.0 - 5.0 * i.to_f32(), 300.0, if near { 1.0 } else { 0.3 }, 0xffffffu32) }
+        assert c.dropped == 0
+    } }
+}
+
+test "cada tema dibuja su fondo completo y siempre igual" {
+    for n in 0..taller.tema.COUNT {
+        let a = taller.fondo.paint(n)
+        let b = taller.fondo.paint(n)
+        assert a.px.len() == (a.w * a.h * 4).to_u64()
+        let (same, solid, first) = (true, true, 0u64)
+        for i in 0..a.px.len() {
+            if a.px[i] != b.px[i] { same = false }
+            if i % 4 == 3 && a.px[i] != 255u8 { solid = false }
+            if i % 4 == 0 && a.px[i] != a.px[0] { first += 1 }
+        }
+        assert same && solid && first > 100
+    }
 }

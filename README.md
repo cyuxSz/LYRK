@@ -1,4 +1,4 @@
-# LYRK
+# Lyrk
 
 Lienzo para planear juegos: personajes, diálogos y decisiones en tarjetas unidas por cables, que Unity lee y actualiza
 solo. Es una app de escritorio ligera escrita en [Blood](https://github.com/anomalyco/blood) 0.0.21. Está en desarrollo
@@ -7,11 +7,13 @@ y por ahora solo funciona en Windows.
 ## Qué hace hoy
 
 - **Tarjetas** de nota, personaje, diálogo y decisión, con colores, copiar, deshacer y rehacer.
-- **Cables:** arrastra desde el punto azul de una tarjeta para crear la siguiente.
+- **Tres temas:** constelación, jardín solar y esquema. Cambian el fondo, los colores y el dibujo de los
+  cables, y no modifican el archivo del lienzo.
+- **Cables:** arrastra desde el punto del borde de una tarjeta para crear la siguiente.
 - **Guardado automático** en un JSON legible dentro de `Documentos/LYRK`, con copia por si el archivo se daña. Los lienzos
   de `Documentos/Taller`, el nombre anterior, se siguen abriendo desde ahí.
 - **Personajes en pixel art:** crea sus hojas de sprites con Antigravity, usando tu propia sesión y tu propia cuota.
-  LYRK no lee ni guarda esa sesión.
+  Lyrk no lee ni guarda esa sesión.
 - **Unity:** un paquete convierte cada lienzo en un recurso con diálogos, opciones y animaciones ya cortadas.
 
 ## Cómo funciona

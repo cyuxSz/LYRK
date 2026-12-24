@@ -179,6 +179,27 @@ priv fn drop_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s
     s.pictures.clear()
 }
 
+/// Sube el fondo del tema elegido y suelta el anterior.
+priv fn load_back(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App) needs { ui.WindowHost } {
+    let old = s.back
+    s.back = ui.ImageId.none()
+    s.stale = true
+    let one = taller.fondo.paint(s.theme)
+    // El dibujo se sube al doble y sin suavizar para que sus píxeles se vean cuadrados.
+    let k: u64 = if s.theme == taller.tema.PLAIN { 1 } else { 2 }
+    let w = one.w.to_u64()
+    let h = one.h.to_u64()
+    let out = std.Vec.with_capacity<u8>(w * h * k * k * 4)
+    for y in 0..h * k { for x in 0..w * k {
+        let at = ((y / k) * w + x / k) * 4
+        for c in 0..4u64 { out.push(one.px[at + c]) }
+    } }
+    let _ = r.with_window(ui.app.MAIN) { mut win =>
+        if !old.is_none() { win.release_image(old) }
+        s.back = win.upload_image(out.view_of(), w * k, h * k)
+    }
+}
+
 /// Pasa el texto entre la tarjeta y el campo de Windows. Devuelve la tarjeta que tiene el campo abierto.
 priv fn sync_text(mut s: taller.vista.App, open: u64, mut room: Vec<u8>) -> u64 needs { Desktop } {
     if open != 0 {
@@ -195,7 +216,7 @@ priv fn sync_text(mut s: taller.vista.App, open: u64, mut room: Vec<u8>) -> u64 
         let tone = if s.doc.cards[i].color < taller.vista.COLORS { s.doc.cards[i].color } else { 0 }
         let bytes = std.bytes.of_str(text)
         let shown = Desktop.edit_open(r[0].to_f64(), r[1].to_f64(), r[2].to_f64(), r[3].to_f64(), (14.0 * k).to_f64(),
-            taller.vista.FILLS[tone], taller.vista.TEXT, if s.doc.cards[i].shape == 0 { 0i32 } else { 1i32 }, bytes.view_of())
+            taller.tema.look(s.theme).fills[tone], taller.tema.look(s.theme).text, if s.doc.cards[i].shape == 0 { 0i32 } else { 1i32 }, bytes.view_of())
         if shown != 0 { return id }
     }
     s.editing = 0
@@ -221,9 +242,12 @@ pub fn main() -> u8 {
         let sheet_made = ""
         let maker = Desktop.maker() != 0
         app.maker = maker
+        app.theme = try { let b = std.sys.Fs.read("$dir/tema.txt")?; taller.tema.find(std.text.from_utf8_lossy(b.view_of())) } catch { _ => 0 }
+        // Tema cuyo fondo ya está en la GPU.
+        let shown = taller.tema.COUNT
         while r.next(mut app,
             { s, mut sh =>
-                sh.window_with(ui.app.MAIN, "LYRK", ui.app.WindowSpec { capacity: NODES, ..ui.app.WindowSpec.standard(1280.0, 800.0) })
+                sh.window_with(ui.app.MAIN, "Lyrk", ui.app.WindowSpec { capacity: NODES, ..ui.app.WindowSpec.standard(1280.0, 800.0) })
                 if s.needs_clock() { sh.every("reloj", std.time.millis(120), .Tick) }
             },
             { _, s, mut v => taller.vista.draw(s, mut v) },
@@ -250,7 +274,10 @@ pub fn main() -> u8 {
                             let next = if ask is .New { Option<taller.modelo.Doc>.Some(taller.modelo.Doc.new()) } else { taller.inicio.read_doc(to) }
                             if move next is .Some(d) {
                                 drop_pictures(mut r, mut app)
+                                let (theme, back) = (app.theme, app.back)
                                 app = taller.vista.App.new(move d)
+                                app.theme = theme
+                                app.back = back
                                 app.name = stem(to)
                                 app.maker = maker
                                 path = move to
@@ -259,7 +286,7 @@ pub fn main() -> u8 {
                                 let bytes = std.bytes.of_str(path)
                                 try { std.sys.Fs.write_atomic("$dir/ultimo.txt", bytes.view_of())? } catch { _ => {} }
                             } else {
-                                alert("Ese archivo no es un lienzo de LYRK o está dañado.")
+                                alert("Ese archivo no es un lienzo de Lyrk o está dañado.")
                             }
                         }
                     }
@@ -309,6 +336,14 @@ pub fn main() -> u8 {
                 }
             }
             load_pictures(mut r, mut app, folder(path))
+            if app.theme != shown {
+                load_back(mut r, mut app)
+                if shown < taller.tema.COUNT {
+                    let bytes = std.bytes.of_str(taller.tema.key(app.theme))
+                    try { std.sys.Fs.write_atomic("$dir/tema.txt", bytes.view_of())? } catch { _ => {} }
+                }
+                shown = app.theme
+            }
             let maxed = Desktop.maximized() != 0
             if maxed != app.maxed { app.maxed = maxed; app.stale = true }
             if app.should_save() { let _ = save(path, mut app) }
