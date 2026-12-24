@@ -235,7 +235,7 @@ pub fn main() -> u8 {
                 .Close => Desktop.window(2i32)
                 .Save => { let _ = save(path, mut app) }
                 .New | .Open => {
-                    let to = if ask is .New { pick_new(folder(path)) } else { pick("Abrir lienzo", folder(path), "json") }
+                    let to = if ask is .New { pick_new(if folder(path) == "$home/Documents/Taller" { dir.clone() } else { folder(path) }) } else { pick("Abrir lienzo", folder(path), "json") }
                     if to.len > 0 && app.work.len > 0 {
                         alert("Se está creando un personaje. Espera a que termine o cancélalo antes de cambiar de lienzo.")
                     } else if to.len > 0 {

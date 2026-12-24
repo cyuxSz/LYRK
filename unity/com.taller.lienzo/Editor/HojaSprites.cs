@@ -49,7 +49,7 @@ namespace Taller.Editor
     {
         void OnPreprocessTexture()
         {
-            if (!assetPath.StartsWith(Sincronizar.Destino + "/")) return;
+            if (!Sincronizar.EsNuestra(assetPath)) return;
             var ti = (TextureImporter)assetImporter;
             // Solo la primera vez: después se respeta lo que se ajuste a mano.
             if (ti.importSettingsMissing)

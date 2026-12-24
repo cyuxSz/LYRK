@@ -22,6 +22,18 @@ priv fn last(dir: str) -> str needs { std.sys.Fs } {
 
 priv fn present(path: str) -> bool needs { std.sys.Fs } { try { let _ = std.sys.Fs.read(path)?; true } catch { _ => false } }
 
+/// El primer lienzo de esa carpeta que se pueda leer, por orden de nombre; si no hay, vacío.
+priv fn any(dir: str) -> str needs { std.sys.Fs } {
+    let found = ""
+    try {
+        for e in std.sys.Fs.list(dir)? {
+            if !std.text.ends_with(e.name, ".json") || (found.len > 0 && !(e.name < found)) { continue }
+            if read_doc("$dir/${e.name}") is .Some(_) { found = e.name.clone() }
+        }
+    } catch { _ => {} }
+    if found.len > 0 { "$dir/$found" } else { "" }
+}
+
 /// Primero `LYRK`. Si ahí aún no hay nada, el lienzo de `Taller`, el nombre anterior de la app: se abre donde está, sin moverlo.
 pub fn first(documents: str) -> str needs { std.sys.Fs } {
     let main = "$documents/LYRK/lienzo.json"
@@ -29,6 +41,8 @@ pub fn first(documents: str) -> str needs { std.sys.Fs } {
     if recent.len > 0 { return recent }
     // Aunque esté dañado, es el suyo: al abrirlo se aparta, no se cambia por otro.
     if present(main) || present("$main.bak") { return main }
+    let other = any("$documents/LYRK")
+    if other.len > 0 { return other }
     let before = last("$documents/Taller")
     if before.len > 0 { return before }
     let old = "$documents/Taller/lienzo.json"
