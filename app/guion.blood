@@ -1,0 +1,144 @@
+/// Revisa el guion de un lienzo: qué escenas y finales tiene, y qué caminos están rotos.
+/// Lee los cables igual que el paquete de Unity, para avisar aquí de lo que fallaría en el juego.
+namespace taller.guion
+
+@derive(Copy, Eq, Show)
+pub enum Fault {
+    /// Diálogo sin título ni texto.
+    Blank
+    /// Diálogo o decisión sin ningún cable de guion.
+    Loose
+    /// Decisión sin opciones, o con una sola.
+    NoChoice
+    OneChoice
+    /// Opción sin título: su botón saldría vacío.
+    BlankChoice
+    /// Diálogo con varias salidas: el juego solo sigue la de arriba.
+    Split
+    /// Lleva a una nota o a un personaje.
+    Out
+    /// Lo dicen dos personajes: solo se toma uno.
+    TwoVoices
+    /// Vuelta cerrada a la que no entra nada.
+    NoStart
+    /// Desde aquí ya no se llega a ningún final.
+    NoEnd
+}
+
+pub fn Fault.text(f: Fault) -> str {
+    match f {
+        .Blank => "No dice nada todavía"
+        .Loose => "Está suelta: nada llega ni sale"
+        .NoChoice => "Decisión sin opciones"
+        .OneChoice => "Decisión con una sola opción"
+        .BlankChoice => "Es una opción y le falta título"
+        .Split => "Tiene varias salidas y solo se usa la de arriba"
+        .Out => "Lleva a una tarjeta que no es del guion"
+        .TwoVoices => "Dos personajes la dicen a la vez"
+        .NoStart => "Da vueltas y nada lleva hasta aquí"
+        .NoEnd => "Desde aquí nunca se llega a un final"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Issue { pub id: u64, pub what: Fault }
+
+pub struct Review {
+    /// Diálogos y decisiones del lienzo.
+    pub cards: u64 = 0
+    /// Lugares donde empieza una historia.
+    pub scenes: u64 = 0
+    pub endings: u64 = 0
+    /// En el orden de las tarjetas.
+    pub issues: Vec<Issue> = []
+}
+
+priv fn is_script(kind: str) -> bool { kind == "dialogo" || kind == "decision" }
+
+/// Marca en `seen` todo lo que se alcanza desde `from` siguiendo `next`.
+priv fn flood(next: Vec<Vec<u64>>, from: Vec<u64>, mut seen: Vec<bool>) {
+    let todo: Vec<u64> = []
+    for i in from { if !seen[i] { seen[i] = true; todo.push(i) } }
+    let at: u64 = 0
+    while at < todo.len() {
+        let i = todo[at]
+        at += 1
+        for k in 0..next[i].len() { let j = next[i][k]; if !seen[j] { seen[j] = true; todo.push(j) } }
+    }
+}
+
+pub fn review(d: taller.modelo.Doc) -> Review {
+    let n = d.cards.len()
+    let out = Review {}
+    let script: Vec<bool> = []
+    let next: Vec<Vec<u64>> = []
+    let back: Vec<Vec<u64>> = []
+    for c in d.cards {
+        let yes = is_script(c.kind)
+        if yes { out.cards += 1 }
+        script.push(yes)
+        next.push([])
+        back.push([])
+    }
+    let voices: Vec<u64> = std.Vec.filled<u64>(n, 0)
+    // Salidas hacia tarjetas que no son del guion, y si a la tarjeta se llega eligiéndola en una decisión.
+    let astray: Vec<bool> = std.Vec.filled<bool>(n, false)
+    let option: Vec<bool> = std.Vec.filled<bool>(n, false)
+    for w in d.wires {
+        if d.find(w.a) is .Some(a) { if d.find(w.b) is .Some(b) {
+            if d.cards[a].kind == "personaje" { voices[b] += 1 }
+            else if script[a] && script[b] {
+                next[a].push(b)
+                back[b].push(a)
+                if d.cards[a].kind == "decision" { option[b] = true }
+            } else if script[a] { astray[a] = true }
+        } }
+    }
+    let loose: Vec<bool> = []
+    let starts: Vec<u64> = []
+    let stops: Vec<u64> = []
+    for i in 0..n {
+        let alone = script[i] && next[i].len() == 0 && back[i].len() == 0 && out.cards > 1
+        loose.push(alone)
+        if !script[i] || alone { continue }
+        if back[i].len() == 0 { starts.push(i) }
+        if next[i].len() == 0 {
+            stops.push(i)
+            // Un camino que se sale del guion o una decisión vacía detienen la historia, pero no son un final.
+            if !astray[i] && d.cards[i].kind == "dialogo" { out.endings += 1 }
+        }
+    }
+    out.scenes = starts.len()
+    let reached: Vec<bool> = std.Vec.filled<bool>(n, false)
+    flood(next, starts, mut reached)
+    let ends: Vec<bool> = std.Vec.filled<bool>(n, false)
+    flood(back, stops, mut ends)
+    // Una vuelta sin salida es un solo problema, no uno por tarjeta.
+    let told: Vec<bool> = std.Vec.filled<bool>(n, false)
+    for i in 0..n {
+        if !script[i] { continue }
+        let id = d.cards[i].id
+        let choice = d.cards[i].kind == "decision"
+        if loose[i] { out.issues.push(Issue { id, what: .Loose }) }
+        else if !reached[i] {
+            out.issues.push(Issue { id, what: .NoStart })
+            flood(next, [i], mut reached)
+            flood(next, [i], mut told)
+        } else if !ends[i] && !told[i] {
+            out.issues.push(Issue { id, what: .NoEnd })
+            flood(next, [i], mut told)
+        }
+        if choice {
+            let ways = next[i].len()
+            if ways == 0 && !loose[i] && !astray[i] { out.issues.push(Issue { id, what: .NoChoice }) }
+            if ways == 1 { out.issues.push(Issue { id, what: .OneChoice }) }
+        } else {
+            if next[i].len() > 1 { out.issues.push(Issue { id, what: .Split }) }
+            if d.cards[i].title.len == 0 && d.cards[i].body.len == 0 && !option[i] { out.issues.push(Issue { id, what: .Blank }) }
+        }
+        if option[i] && d.cards[i].title.len == 0 { out.issues.push(Issue { id, what: .BlankChoice }) }
+        if astray[i] { out.issues.push(Issue { id, what: .Out }) }
+        if voices[i] > 1 { out.issues.push(Issue { id, what: .TwoVoices }) }
+    }
+    out
+}
