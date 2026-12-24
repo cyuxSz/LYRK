@@ -57,7 +57,7 @@ pub enum Msg {
 
 /// Lo que solo puede hacer Windows o el disco; `main` lo recoge después de cada vuelta.
 @derive(Copy, Eq, Show)
-pub enum Ask { None, Minimize, Maximize, Close, New, Open, Save, Sheet, Idle, Walk, Stop }
+pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop }
 
 /// Lista abierta debajo de su botón.
 @derive(Copy, Eq, Show)
@@ -106,6 +106,8 @@ pub struct App {
     pub stale: bool = false
     pub saved_rev: u64 = 0
     pub failed: bool = false
+    /// `ultimo.txt` que el próximo guardado bueno debe apuntar a este lienzo; vacío si ya lo hace.
+    pub recent: str = ""
     seen_rev: u64 = 0
     calm: u64 = 0
     /// La rueda fina de un panel táctil manda pedazos; se juntan hasta completar un paso.
