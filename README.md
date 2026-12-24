@@ -4,13 +4,12 @@ Lienzo para planear juegos: personajes, diálogos y decisiones en tarjetas unida
 solo. Es una app de escritorio ligera escrita en [Blood](https://github.com/anomalyco/blood) 0.0.20. Está en desarrollo
 y por ahora solo funciona en Windows.
 
-> La ventana, las carpetas y el menú de Unity todavía dicen «Taller», su nombre anterior.
-
 ## Qué hace hoy
 
 - **Tarjetas** de nota, personaje, diálogo y decisión, con colores, copiar, deshacer y rehacer.
 - **Cables:** arrastra desde el punto azul de una tarjeta para crear la siguiente.
-- **Guardado automático** en un JSON legible, con copia por si el archivo se daña.
+- **Guardado automático** en un JSON legible dentro de `Documentos/LYRK`, con copia por si el archivo se daña. Los lienzos
+  de `Documentos/Taller`, el nombre anterior, se siguen abriendo desde ahí.
 - **Personajes en pixel art:** crea sus hojas de sprites con Antigravity, usando tu propia sesión y tu propia cuota.
   LYRK no lee ni guarda esa sesión.
 - **Unity:** un paquete convierte cada lienzo en un recurso con diálogos, opciones y animaciones ya cortadas.

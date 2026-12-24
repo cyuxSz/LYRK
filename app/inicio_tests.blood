@@ -1,0 +1,56 @@
+namespace taller.inicio_tests
+
+priv fn put(path: str, title: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let d = taller.modelo.Doc.new()
+    let _ = d.add(0, 0, 0.0, 0.0, title)
+    let text = d.to_json()
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn title(path: str) -> str needs { std.sys.Fs } {
+    let .Some(d) = taller.inicio.read_doc(path) else { return "" }
+    d.cards[0].title.clone()
+}
+
+test "los lienzos de Documentos/Taller se siguen abriendo donde están" {
+    provide { std.sys.MemFs } {
+        for d in ["d", "d/LYRK", "d/Taller"] { std.sys.Fs.create_dir(d)? }
+        assert taller.inicio.first("d") == "d/LYRK/lienzo.json"
+        put("d/Taller/lienzo.json", "Viejo")?
+        assert taller.inicio.first("d") == "d/Taller/lienzo.json"
+        assert title("d/Taller/lienzo.json") == "Viejo"
+        // El último que se abrió con el nombre anterior, no solo el inicial.
+        put("d/Taller/otro.json", "Otro")?
+        std.sys.Fs.write("d/Taller/ultimo.txt", std.bytes.of_str("d/Taller/otro.json"))?
+        assert taller.inicio.first("d") == "d/Taller/otro.json"
+        // Buscarlo no crea ni cambia nada.
+        assert title("d/Taller/lienzo.json") == "Viejo" && title("d/LYRK/lienzo.json") == ""
+    }
+}
+
+test "cualquier lienzo de LYRK va antes que los de Taller" {
+    provide { std.sys.MemFs } {
+        for d in ["d", "d/LYRK", "d/Taller"] { std.sys.Fs.create_dir(d)? }
+        put("d/Taller/lienzo.json", "Viejo")?
+        std.sys.Fs.write("d/LYRK/a.json", std.bytes.of_str("roto"))?
+        assert taller.inicio.first("d") == "d/Taller/lienzo.json"
+        put("d/LYRK/otro.json", "Otro")?
+        put("d/LYRK/beta.json", "Beta")?
+        assert taller.inicio.first("d") == "d/LYRK/beta.json"
+    }
+}
+
+test "lo que hay en Documentos/LYRK va primero" {
+    provide { std.sys.MemFs } {
+        for d in ["d", "d/LYRK", "d/Taller"] { std.sys.Fs.create_dir(d)? }
+        put("d/Taller/lienzo.json", "Viejo")?
+        put("d/LYRK/lienzo.json", "Nuevo")?
+        assert taller.inicio.first("d") == "d/LYRK/lienzo.json"
+        std.sys.Fs.write("d/LYRK/ultimo.txt", std.bytes.of_str("d/Taller/lienzo.json"))?
+        assert taller.inicio.first("d") == "d/Taller/lienzo.json"
+        // El último ya no existe: vuelve al propio, aunque esté dañado.
+        std.sys.Fs.write("d/LYRK/ultimo.txt", std.bytes.of_str("d/borrado.json"))?
+        std.sys.Fs.write("d/LYRK/lienzo.json", std.bytes.of_str("roto"))?
+        assert taller.inicio.first("d") == "d/LYRK/lienzo.json"
+    }
+}
