@@ -219,7 +219,8 @@ test "cada letra se guarda y se lee por su nombre" {
 
 test "cada tema se guarda y se lee por su nombre" {
     for n in 0..taller.tema.COUNT { assert taller.tema.find(taller.tema.key(n)) == n }
-    assert taller.tema.find("otro") == 0
+    // «neon» era un tema: quien lo tenía elegido pasa al primero.
+    assert taller.tema.find("neon") == 0 && taller.tema.find("esquema") == taller.tema.PLAIN
 }
 
 test "una capa llena de cables no descarta ninguno" {

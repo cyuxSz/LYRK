@@ -27,11 +27,6 @@ priv fn Art.block(mut a: Art, x0: i64, y0: i64, x1: i64, y1: i64, hex: u32) {
     for y in y0..y1 + 1 { for x in x0..x1 + 1 { a.dot(x, y, hex) } }
 }
 
-priv fn Art.frame(mut a: Art, x0: i64, y0: i64, x1: i64, y1: i64, edge: u32, fill: u32) {
-    a.block(x0, y0, x1, y1, edge)
-    a.block(x0 + 1, y0 + 1, x1 - 1, y1 - 1, fill)
-}
-
 priv fn Art.disc(mut a: Art, x: f32, y: f32, r: f32, hex: u32) {
     let reach = whole(r) + 1
     let (cx, cy) = (whole(x), whole(y))
@@ -193,36 +188,6 @@ priv fn garden() -> Art {
     a
 }
 
-/// Pista de circuito por cuatro puntos, con su contacto al final.
-priv fn Art.trace(mut a: Art, x: [f32; 4], y: [f32; 4], hex: u32, pad: bool) {
-    for i in 0..3u64 { a.line(x[i], y[i], x[i + 1], y[i + 1], hex) }
-    if pad { a.frame(whole(x[3]) - 2, whole(y[3]) - 2, whole(x[3]) + 2, whole(y[3]) + 2, hex, 0x12122bu32) }
-}
-
-priv fn circuit() -> Art {
-    let a = Art.blank(W, H, 0x12122bu32)
-    let colors: [u32; 3] = [0x12122bu32, 0x141231u32, 0x1b1238u32]
-    for y in 0..H { for x in 0..W { a.shade(x, y, edge(x, y) * 0.8, colors) } }
-    let (teal, rose) = (0x1f5c74u32, 0x7a2c66u32)
-    a.frame(44, 30, 68, 54, 0x2f7f96u32, 0x1b3350u32)
-    a.frame(48, 34, 64, 50, teal, 0x1b3350u32)
-    for n in 0..4i64 {
-        let k = n.to_f32()
-        let y = 34.0 + k * 5.0
-        a.trace([44.0, 30.0 - k * 4.0, 18.0 - k * 4.0, -2.0], [y, y, y + 12.0, y + 12.0], teal, false)
-        a.trace([68.0, 82.0 + k * 6.0, 92.0 + k * 6.0, 118.0 + k * 12.0], [y, y, y + 10.0, y + 10.0], teal, true)
-        a.trace([48.0 + k * 5.0, 48.0 + k * 5.0, 40.0 + k * 5.0, 40.0 + k * 5.0], [54.0, 66.0 + k * 7.0, 74.0 + k * 7.0, 92.0 + k * 9.0], if n == 2 { rose } else { teal }, true)
-        let d = k * 7.0
-        a.trace([482.0, 440.0 - k * 6.0, 424.0 - k * 6.0, 392.0 - k * 14.0], [262.0 - d, 262.0 - d, 278.0 - d, 278.0 - d], if n == 1 { rose } else { teal }, true)
-        a.trace([-2.0, 40.0 + k * 6.0, 54.0 + k * 6.0, 78.0 + k * 14.0], [292.0 - d, 292.0 - d, 278.0 - d, 278.0 - d], if n == 3 { rose } else { teal }, true)
-        if n < 3 {
-            let c = 410.0 + k * 8.0
-            a.trace([c, c, c + 12.0, 450.0 + k * 7.0], [-2.0, 18.0 + k * 5.0, 30.0 + k * 5.0, 30.0 + k * 5.0], if n == 0 { rose } else { teal }, true)
-        }
-    }
-    a
-}
-
 /// Mosaico que se repite: 8 × 8 puntos.
 priv fn dots() -> Art {
     let a = Art.blank(416, 416, 0xf3f4f6u32)
@@ -231,5 +196,5 @@ priv fn dots() -> Art {
 }
 
 pub fn paint(theme: u64) -> Art {
-    match theme { 1 => garden(), 2 => circuit(), 3 => dots(), _ => sky() }
+    match theme { 1 => garden(), 2 => dots(), _ => sky() }
 }

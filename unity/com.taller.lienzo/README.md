@@ -4,7 +4,7 @@ Lee los lienzos que guardas en LYRK y los actualiza solos. Nunca escribe en la c
 
 ## Usarlo en tu juego
 1. En Unity: **Window → Package Manager → + → Install package from disk** y elige el `package.json` de esta carpeta.
-2. Los lienzos de `Documentos/LYRK` aparecen en `Assets/LYRK`. Para usar otra carpeta: **LYRK → Elegir carpeta…** Si solo tienes lienzos en `Documentos/Taller`, los toma de ahí.
+2. Los lienzos de `Documentos/LYRK` aparecen en `Assets/LYRK` (o en `Assets/Taller`, si tu proyecto ya los tenía ahí). Para usar otra carpeta: **LYRK → Elegir carpeta…** Si solo tienes lienzos en `Documentos/Taller`, los toma de ahí.
 3. Selecciona un lienzo, elige **LYRK → Probar lienzo en la escena** y dale Play.
 
 ## Cómo se lee el lienzo

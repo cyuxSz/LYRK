@@ -1,10 +1,12 @@
 /// Temas del lienzo: colores de cada uno. Solo cambian cómo se ve; el archivo del lienzo no los guarda.
 namespace taller.tema
 
-pub const COUNT: u64 = 4
-pub const NAMES: [str; 4] = ["Constelación", "Jardín solar", "Ciudad de neón", "Esquema"]
+/// Esquema: sin dibujo, solo puntos que siguen al lienzo.
+pub const PLAIN: u64 = 2
+pub const COUNT: u64 = 3
+pub const NAMES: [str; 3] = ["Constelación", "Jardín solar", "Esquema"]
 /// Cómo se escribe cada uno en `tema.txt`.
-const KEYS: [str; 4] = ["constelacion", "jardin", "neon", "esquema"]
+const KEYS: [str; 3] = ["constelacion", "jardin", "esquema"]
 
 @derive(Copy)
 pub struct Look {
@@ -29,12 +31,6 @@ pub fn look(n: u64) -> Look {
             edges: [0x4f7350u32, 0x2b6f88u32, 0x2f7a3du32, 0x96690au32, 0xb0540fu32, 0xb03a58u32, 0x7450a8u32]
         }
         2 => Look {
-            ground: 0x12122bu32, bar: 0x0e0e22u32, panel: 0x191935u32, line: 0x3a3768u32, hot: 0x2a2956u32, on: 0x1d4a5cu32
-            text: 0xf1f0ffu32, soft: 0xc6c3e6u32, muted: 0xa5a1cfu32, accent: 0x19e3e0u32, wire: 0x19c4c8u32, mark: 0xff3d9au32, round: 3.0
-            fills: [0x191935u32, 0x11304au32, 0x113a38u32, 0x3a3616u32, 0x3d2618u32, 0x42153au32, 0x2b1d58u32]
-            edges: [0x5d5a9cu32, 0x4aa8ffu32, 0x3df0b0u32, 0xf7e733u32, 0xff9a4du32, 0xff4fa5u32, 0xa98bffu32]
-        }
-        3 => Look {
             ground: 0xf3f4f6u32, bar: 0xffffffu32, panel: 0xffffffu32, line: 0xc9ccd5u32, hot: 0xe8eaefu32, on: 0xdbe4ffu32
             text: 0x15171cu32, soft: 0x3c414cu32, muted: 0x5f6572u32, accent: 0x2657ffu32, wire: 0x5f6572u32, mark: 0x2657ffu32, round: 8.0
             fills: [0xffffffu32, 0xeaf0ffu32, 0xe8f6eeu32, 0xfdf5dcu32, 0xfdeee2u32, 0xfdebecu32, 0xf1ecfbu32]

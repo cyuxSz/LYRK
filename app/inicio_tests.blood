@@ -28,6 +28,18 @@ test "los lienzos de Documentos/Taller se siguen abriendo donde están" {
     }
 }
 
+test "cualquier lienzo de LYRK va antes que los de Taller" {
+    provide { std.sys.MemFs } {
+        for d in ["d", "d/LYRK", "d/Taller"] { std.sys.Fs.create_dir(d)? }
+        put("d/Taller/lienzo.json", "Viejo")?
+        std.sys.Fs.write("d/LYRK/a.json", std.bytes.of_str("roto"))?
+        assert taller.inicio.first("d") == "d/Taller/lienzo.json"
+        put("d/LYRK/otro.json", "Otro")?
+        put("d/LYRK/beta.json", "Beta")?
+        assert taller.inicio.first("d") == "d/LYRK/beta.json"
+    }
+}
+
 test "lo que hay en Documentos/LYRK va primero" {
     provide { std.sys.MemFs } {
         for d in ["d", "d/LYRK", "d/Taller"] { std.sys.Fs.create_dir(d)? }
