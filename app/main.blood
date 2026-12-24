@@ -186,7 +186,7 @@ priv fn load_back(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: ta
     s.stale = true
     let one = taller.fondo.paint(s.theme)
     // El dibujo se sube al doble y sin suavizar para que sus píxeles se vean cuadrados.
-    let k: u64 = if s.theme == 3 { 1 } else { 2 }
+    let k: u64 = if s.theme == taller.tema.PLAIN { 1 } else { 2 }
     let w = one.w.to_u64()
     let h = one.h.to_u64()
     let out = std.Vec.with_capacity<u8>(w * h * k * k * 4)

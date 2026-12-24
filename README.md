@@ -7,7 +7,7 @@ y por ahora solo funciona en Windows.
 ## Qué hace hoy
 
 - **Tarjetas** de nota, personaje, diálogo y decisión, con colores, copiar, deshacer y rehacer.
-- **Cuatro temas:** constelación, jardín solar, ciudad de neón y esquema. Cambian el fondo, los colores y el dibujo de los
+- **Tres temas:** constelación, jardín solar y esquema. Cambian el fondo, los colores y el dibujo de los
   cables, y no modifican el archivo del lienzo.
 - **Cables:** arrastra desde el punto del borde de una tarjeta para crear la siguiente.
 - **Guardado automático** en un JSON legible dentro de `Documentos/LYRK`, con copia por si el archivo se daña. Los lienzos
