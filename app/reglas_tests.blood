@@ -1,0 +1,204 @@
+namespace taller.reglas_tests
+
+/// Escribe una tarjeta del guion como lo haría una persona.
+priv fn write(mut s: taller.vista.App, kind: str, y: f32, text: str) -> u64 {
+    let id = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y, title: "", body: "", kind: kind.clone() }, 0)
+    s.finish_edit(id, text)
+    id
+}
+
+/// 1 da 7 de oro; en la tienda 2 se compra la llave en 3, 4 la pide y 5 siempre se puede.
+priv fn shop() -> taller.vista.App {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let _ = write(mut s, "dialogo", 0.0, "Llegan\n[oro = 7]")
+    let _ = write(mut s, "decision", 0.0, "Tienda")
+    let _ = write(mut s, "dialogo", 0.0, "Comprar\n[si oro >= 5]\n[oro - 5]\n[llave = sí]")
+    let _ = write(mut s, "dialogo", 200.0, "Abrir\n[si llave]")
+    let _ = write(mut s, "dialogo", 400.0, "Irse")
+    for w in [[1u64, 2], [2, 3], [2, 4], [2, 5], [3, 2]] { s.doc.toggle_wire(w[0], w[1]) }
+    s
+}
+
+priv fn has(s: taller.vista.App, id: u64, what: taller.guion.Fault) -> bool {
+    for x in taller.guion.review(s.doc).issues { if x.id == id && x.what == what { return true } }
+    false
+}
+
+priv fn text_of(line: str) -> str {
+    match taller.reglas.read(line) { .Text => "texto", .Broken => "mal", .Need { rule } => rule.need_text(), .Set { rule } => rule.set_text() }
+}
+
+test "las reglas se leen con o sin espacios y lo demás sigue siendo texto" {
+    assert text_of("[oro = 10]") == "oro = 10" && text_of("  [oro-5]  ") == "oro - 5" && text_of("[oro+5]") == "oro + 5"
+    assert text_of("[deuda = -3]") == "deuda = -3" && text_of("[llave = no]") == "llave = 0"
+    assert text_of("[si oro>=5]") == "si oro >= 5" && text_of("[si oro != 5]") == "si oro != 5" && text_of("[si oro < 5]") == "si oro < 5"
+    assert text_of("[si canción]") == "si canción" && text_of("[si no canción]") == "si no canción"
+    assert text_of("[suspira]") == "texto" && text_of("oro = 5") == "texto" && text_of("[]") == "texto" && text_of("[mira - triste]") == "texto"
+    assert text_of("[oro == 5]") == "mal" && text_of("[mi oro = 5]") == "mal" && text_of("[oro = 5000000000]") == "mal" && text_of("[si oro >]") == "mal" && text_of("[5oro = 1]") == "mal" && text_of("[oro - 5000000000]") == "mal"
+    assert text_of("[o[r]o = 5]") == "texto"
+}
+
+test "escribir reglas las separa del texto, volver a abrir las muestra y deshacer las quita" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let id = write(mut s, "dialogo", 0.0, "Pagar\nToma.\n[oro - 5]\nGracias.\n[si oro >= 5]")
+    let c = s.doc.cards[0].clone()
+    assert c.title == "Pagar" && c.body == "Toma.\nGracias." && c.needs.len() == 1 && c.sets.len() == 1
+    assert s.edit_text(0) == "Pagar\nToma.\nGracias.\n[si oro >= 5]\n[oro - 5]"
+    assert taller.vista.rules_text(c) == "si oro >= 5 · oro - 5"
+    // Cerrar sin cambiar nada no cuenta como un paso.
+    let rev = s.doc.rev
+    s.finish_edit(id, s.edit_text(0))
+    assert s.doc.rev == rev
+    s.finish_edit(id, "Pagar")
+    assert s.doc.cards[0].needs.len() == 0 && s.doc.cards[0].sets.len() == 0
+    assert s.doc.undo_step() && s.doc.cards[0] == c
+}
+
+test "las variables abren y cierran opciones, y regresar las devuelve" {
+    let s = shop()
+    let d = (1280.0f32, 800.0f32)
+    taller.vista.update(mut s, .Play { w: d.0, h: d.1 })
+    taller.vista.update(mut s, .Step { n: 0, w: d.0, h: d.1 })
+    let vals = taller.guion.values(s.doc, s.path)
+    assert taller.reglas.get(vals, "oro") == 7 && taller.reglas.get(vals, "llave") == 0
+    let open = taller.guion.open_ways(s.doc, 2, vals)
+    assert open.len() == 2 && open[0] == 3 && open[1] == 5
+    // Compra y vuelve a la tienda: ya no alcanza el oro, pero tiene la llave.
+    taller.vista.update(mut s, .Step { n: 0, w: d.0, h: d.1 })
+    taller.vista.update(mut s, .Step { n: 0, w: d.0, h: d.1 })
+    let vals = taller.guion.values(s.doc, s.path)
+    let open = taller.guion.open_ways(s.doc, 2, vals)
+    assert s.path.len() == 4 && taller.reglas.get(vals, "oro") == 2 && open.len() == 2 && open[0] == 4
+    taller.vista.update(mut s, .Step { n: 0, w: d.0, h: d.1 })
+    assert s.path[4] == 4
+    for _ in 0..3u64 { taller.vista.update(mut s, .Back { w: d.0, h: d.1 }) }
+    assert s.path.len() == 2 && taller.reglas.get(taller.guion.values(s.doc, s.path), "oro") == 7
+}
+
+test "un diálogo sigue por la primera salida que se cumple y termina si no hay ninguna" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let a = write(mut s, "dialogo", 0.0, "Guardia\n[oro = 3]")
+    let rich = write(mut s, "dialogo", 100.0, "Pasen\n[si oro >= 5]")
+    let poor = write(mut s, "dialogo", 200.0, "Fuera\n[si oro < 5]")
+    s.doc.toggle_wire(a, rich)
+    s.doc.toggle_wire(a, poor)
+    assert taller.guion.review(s.doc).issues.len() == 0
+    taller.vista.update(mut s, .Play { w: 1280.0, h: 800.0 })
+    taller.vista.update(mut s, .Step { n: 0, w: 1280.0, h: 800.0 })
+    assert s.path.len() == 2 && s.path[1] == poor
+    s.doc.toggle_wire(a, poor)
+    taller.vista.update(mut s, .Back { w: 1280.0, h: 800.0 })
+    taller.vista.update(mut s, .Step { n: 0, w: 1280.0, h: 800.0 })
+    assert s.path.len() == 2 && s.path[1] == 0 && has(s, a, .MayStop)
+}
+
+test "la revisión señala reglas rotas, variables que nadie cambia y salidas que nunca se usan" {
+    let s = shop()
+    let r = taller.guion.review(s.doc)
+    assert r.issues.len() == 0 && r.vars == 2
+    s.finish_edit(5, "Irse\n[si amigos > 2]")
+    assert has(s, 5, .NeverSet) && has(s, 2, .MayStop)
+    s.finish_edit(5, "Irse\n[oro == 2]")
+    assert has(s, 5, .BadRule) && s.doc.cards[4].body == "[oro == 2]"
+    // Desde un diálogo, lo que está debajo de una salida sin condición nunca se usa; con condición, sí.
+    let next = write(mut s, "dialogo", 600.0, "Después")
+    s.doc.toggle_wire(4, 5)
+    s.doc.toggle_wire(4, next)
+    assert has(s, 4, .Split)
+    s.finish_edit(5, "Irse\n[si oro]")
+    assert !has(s, 4, .Split) && !has(s, 4, .MayStop)
+}
+
+test "sin reglas el lienzo se guarda en el formato anterior, y con reglas vuelve igual" {
+    let s = shop()
+    let text = s.doc.to_json()
+    assert std.text.contains(text, "\"formato\":3")
+    let d = try { taller.modelo.from_json(text)? } catch { _ => { assert false; return } }
+    assert d.cards.len() == 5
+    for i in 0..5u64 { assert d.cards[i] == s.doc.cards[i] }
+    let plain = taller.modelo.Doc.new()
+    let _ = plain.add(0, 0, 0.0, 0.0, "Uno")
+    assert std.text.contains(plain.to_json(), "\"formato\":2")
+    // Un archivo guardado antes de que hubiera reglas.
+    let old = try { taller.modelo.from_json("{\"formato\":2,\"tarjetas\":[{\"id\":1,\"shape\":0,\"color\":0,\"x\":0,\"y\":0,\"title\":\"A\",\"body\":\"[oro = 5]\",\"kind\":\"dialogo\",\"sheet\":\"\"}],\"cables\":[],\"siguiente\":2}")? } catch { _ => { assert false; return } }
+    assert old.cards[0].body == "[oro = 5]" && old.cards[0].sets.len() == 0
+}
+
+test "dos condiciones que cubren todos los enteros no dejan la historia parada" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let a = write(mut s, "dialogo", 0.0, "Guardia\n[oro = 3]")
+    let one = write(mut s, "dialogo", 100.0, "Uno")
+    let two = write(mut s, "dialogo", 200.0, "Dos")
+    s.doc.toggle_wire(a, two)
+    s.doc.toggle_wire(a, one)
+    for p in [["oro < 5", "oro > 4"], ["oro >= 2", "oro < 8"], ["oro = 1", "oro != 1"], ["oro != 1", "oro < 3"], ["oro <= 4", "oro >= 5"]] {
+        s.finish_edit(one, "Uno\n[si ${p[0]}]")
+        s.finish_edit(two, "Dos\n[si ${p[1]}]")
+        assert !has(s, a, .MayStop) && !has(s, a, .Split)
+    }
+    for p in [["oro < 5", "oro > 5"], ["oro != 1", "oro > 3"], ["oro > 1", "oro > 2"], ["oro = 1", "oro = 2"], ["oro < 5", "llave >= 5"]] {
+        s.finish_edit(one, "Uno\n[si ${p[0]}]")
+        s.finish_edit(two, "Dos\n[si ${p[1]}]")
+        assert has(s, a, .MayStop)
+    }
+    // Debajo de dos que lo cubren todo ya no se llega.
+    s.finish_edit(one, "Uno\n[si oro]")
+    s.finish_edit(two, "Dos\n[si no oro]")
+    let three = write(mut s, "dialogo", 300.0, "Tres")
+    s.doc.toggle_wire(a, three)
+    assert has(s, a, .Split) && !has(s, a, .MayStop)
+}
+
+test "en una nota los corchetes son texto, y al pasarla al guion se avisa" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let id = write(mut s, "nota", 0.0, "Presupuesto\n[oro = 10]")
+    assert s.doc.cards[0].body == "[oro = 10]" && s.doc.cards[0].sets.len() == 0
+    s.doc.set_kind([id], "dialogo")
+    assert has(s, id, .BadRule)
+    s.finish_edit(id, s.edit_text(0))
+    assert s.doc.cards[0].body == "" && s.doc.cards[0].sets.len() == 1 && !has(s, id, .BadRule)
+}
+
+test "una decisión con todo cerrado detiene el recorrido, como en Unity" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let a = write(mut s, "decision", 0.0, "Puerta")
+    let b = write(mut s, "dialogo", 100.0, "Abrir\n[si llave]")
+    s.doc.toggle_wire(a, b)
+    taller.vista.update(mut s, .Play { w: 1280.0, h: 800.0 })
+    taller.vista.update(mut s, .Step { n: 0, w: 1280.0, h: 800.0 })
+    assert s.path.len() == 1
+}
+
+test "una variable no pasa de su tope" {
+    let vals: Vec<taller.reglas.Value> = []
+    let add = taller.reglas.Rule { v: "n", op: "+", n: 900000000 }
+    taller.reglas.apply([add.clone(), add.clone()], mut vals)
+    assert taller.reglas.get(vals, "n") == taller.reglas.TOP
+    taller.reglas.apply([taller.reglas.Rule { v: "n", op: "?", n: 1 }], mut vals)
+    assert taller.reglas.get(vals, "n") == taller.reglas.TOP && !taller.reglas.holds([taller.reglas.Rule { v: "n", op: "?", n: 1 }], vals)
+}
+
+priv fn hear(mut s: taller.vista.App, move msg: taller.vista.Msg, move cmds: ui.Cmds<taller.vista.Msg>) -> ui.Cmds<taller.vista.Msg> {
+    taller.vista.update(mut s, msg)
+    cmds
+}
+
+test "con variables y opciones ocultas el recorrido cabe en la ventana más chica" {
+    for many in [4u64, 5, 12] { assert fits(many) }
+}
+
+/// El cuadro del recorrido, con `many` opciones y una oculta, deja libre «Recorrer» en la barra.
+priv fn fits(many: u64) -> bool {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let fork = write(mut s, "decision", 0.0, "¿A dónde vamos ahora que se hizo de noche y nadie contesta? ¿A dónde vamos ahora que se hizo de noche y nadie contesta? ¿A dónde vamos ahora que se hizo de noche y nadie contesta?\n[oro = 5]")
+    for n in 0..many { let to = write(mut s, "dialogo", 200.0 + n.to_f32() * 200.0, if n == 0 { "Camino\n[si oro > 9]" } else { "Camino" }); s.doc.toggle_wire(fork, to) }
+    taller.vista.update(mut s, .Play { w: 760.0, h: 480.0 })
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 760.0, 480.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    w.input_with(mut s, .Down { x: 369.0, y: 20.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 369.0, y: 20.0 }, taller.vista.draw, hear)
+    s.path.len() == 0
+}

@@ -14,6 +14,10 @@ y por ahora solo funciona en Windows.
 - **Cables:** arrastra desde el punto del borde de una tarjeta para crear la siguiente.
 - **Revisar el guion:** cuenta inicios y finales, y lista los caminos rotos: decisiones sin opciones, diálogos sueltos,
   vueltas sin salida o salidas que Unity no usaría. Al tocar uno, el lienzo va a su tarjeta.
+- **Variables:** en un diálogo o una decisión escribe reglas entre corchetes, una por renglón. `[oro = 10]`, `[oro + 5]` y
+  `[oro - 5]` cambian una variable al llegar a la tarjeta. `[si oro >= 5]`, `[si llave]` y `[si no llave]` ponen una
+  condición para pasar por ella: en una decisión esconden la opción, y en un diálogo eligen la salida. Son números enteros
+  y empiezan en 0. La revisión avisa si una condición puede dejar la historia sin salida. En una nota o un personaje, los corchetes son texto normal.
 - **Recorrer el guion:** muestra la historia como la verá quien juegue, con quién habla y qué se puede elegir. Empieza en la
   tarjeta seleccionada o en el inicio, y el lienzo sigue el camino. Tecla R; Enter o los números para avanzar.
 - **Guardado automático** en un JSON legible dentro de `Documentos/LYRK`, con copia por si el archivo se daña. Los lienzos

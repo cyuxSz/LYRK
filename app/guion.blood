@@ -13,7 +13,7 @@ pub enum Fault {
     OneChoice
     /// Opción sin título: su botón saldría vacío.
     BlankChoice
-    /// Diálogo con varias salidas: el juego solo sigue la de arriba.
+    /// Diálogo con salidas debajo de una sin condición: el juego nunca llega a ellas.
     Split
     /// Lleva a una nota o a un personaje.
     Out
@@ -23,6 +23,12 @@ pub enum Fault {
     NoStart
     /// Desde aquí ya no se llega a ningún final.
     NoEnd
+    /// Todas sus salidas tienen condición y podría no cumplirse ninguna.
+    MayStop
+    /// Pide una variable que ninguna tarjeta cambia.
+    NeverSet
+    /// Un renglón entre corchetes que no se tomó como regla.
+    BadRule
 }
 
 pub fn Fault.text(f: Fault) -> str {
@@ -32,11 +38,14 @@ pub fn Fault.text(f: Fault) -> str {
         .NoChoice => "Decisión sin opciones"
         .OneChoice => "Decisión con una sola opción"
         .BlankChoice => "Es una opción y le falta título"
-        .Split => "Tiene varias salidas y solo se usa la de arriba"
+        .Split => "Tiene salidas abajo que nunca se usan"
         .Out => "Lleva a una tarjeta que no es del guion"
         .TwoVoices => "Dos personajes la dicen a la vez"
         .NoStart => "Da vueltas y nada lleva hasta aquí"
         .NoEnd => "Desde aquí nunca se llega a un final"
+        .MayStop => "Si nada se cumple, se queda sin salida"
+        .NeverSet => "Pide una variable que nada cambia"
+        .BadRule => "Tiene una regla que el juego no lee"
     }
 }
 
@@ -49,6 +58,8 @@ pub struct Review {
     /// Lugares donde empieza una historia.
     pub scenes: u64 = 0
     pub endings: u64 = 0
+    /// Variables distintas que cambian las tarjetas del guion.
+    pub vars: u64 = 0
     /// En el orden de las tarjetas.
     pub issues: Vec<Issue> = []
 }
@@ -72,6 +83,20 @@ pub fn ways(d: taller.modelo.Doc, id: u64) -> Vec<u64> {
         while k > at { out[k] = out[k - 1]; k -= 1 }
         out[at] = w.b
     }
+    out
+}
+
+/// Las salidas cuya condición se cumple con estos valores.
+pub fn open_ways(d: taller.modelo.Doc, id: u64, vals: Vec<taller.reglas.Value>) -> Vec<u64> {
+    let out = ways(d, id)
+    out.retain { b => match d.find(b) { .Some(i) => taller.reglas.holds(d.cards[i].needs, vals), .None => false } }
+    out
+}
+
+/// Lo que valen las variables después de pasar por estas tarjetas.
+pub fn values(d: taller.modelo.Doc, path: Vec<u64>) -> Vec<taller.reglas.Value> {
+    let out: Vec<taller.reglas.Value> = []
+    for id in path { if d.find(id) is .Some(i) { taller.reglas.apply(d.cards[i].sets, mut out) } }
     out
 }
 
@@ -102,15 +127,48 @@ priv fn flood(next: Vec<Vec<u64>>, from: Vec<u64>, mut seen: Vec<bool>) {
     }
 }
 
+/// Las salidas de un diálogo o decisión que dependen de condiciones: (hay alguna que nunca se usa, podría no abrirse ninguna).
+priv fn gates(d: taller.modelo.Doc, next: Vec<u64>) -> (bool, bool) {
+    // La tarjeta donde ya se cubrió todo, de arriba abajo: la primera sin condición, o la de abajo de dos que se complementan.
+    let last: Option<u64> = .None
+    for a in 0..next.len() {
+        let one = next[a]
+        if d.cards[one].needs.len() == 0 { last = sooner(d, last, one) }
+        if d.cards[one].needs.len() != 1 { continue }
+        for b in 0..a {
+            let two = next[b]
+            if d.cards[two].needs.len() == 1 && taller.reglas.cover(d.cards[one].needs[0], d.cards[two].needs[0]) { last = sooner(d, last, if above(d.cards[one], d.cards[two]) { two } else { one }) }
+        }
+    }
+    let .Some(end) = last else { return (false, next.len() > 0) }
+    for i in next { if above(d.cards[end], d.cards[i]) { return (true, false) } }
+    (false, false)
+}
+
+priv fn sooner(d: taller.modelo.Doc, now: Option<u64>, i: u64) -> Option<u64> {
+    if now is .Some(n) { if above(d.cards[n], d.cards[i]) { return now } }
+    .Some(i)
+}
+
+priv fn above(a: taller.modelo.Card, b: taller.modelo.Card) -> bool { a.y < b.y || (a.y == b.y && a.id < b.id) }
+
+/// Algún renglón del texto parece una regla: está mal escrita, o se escribió cuando la tarjeta aún no era del guion.
+priv fn unread(body: str) -> bool {
+    if !std.text.contains(body, "[") { return false }
+    for line in std.text.split(body, "\n") { if !(taller.reglas.read(line) is .Text) { return true } }
+    false
+}
+
 pub fn review(d: taller.modelo.Doc) -> Review {
     let n = d.cards.len()
     let out = Review {}
     let script: Vec<bool> = []
     let next: Vec<Vec<u64>> = []
     let back: Vec<Vec<u64>> = []
+    let known: std.Set<str> = std.Set.new<str>()
     for c in d.cards {
         let yes = is_script(c.kind)
-        if yes { out.cards += 1 }
+        if yes { out.cards += 1; for r in c.sets { if known.insert(r.v.clone()) { out.vars += 1 } } }
         script.push(yes)
         next.push([])
         back.push([])
@@ -163,14 +221,18 @@ pub fn review(d: taller.modelo.Doc) -> Review {
             out.issues.push(Issue { id, what: .NoEnd })
             flood(next, [i], mut told)
         }
+        let (extra, stuck) = gates(d, next[i])
         if choice {
             let ways = next[i].len()
             if ways == 0 && !loose[i] && !astray[i] { out.issues.push(Issue { id, what: .NoChoice }) }
             if ways == 1 { out.issues.push(Issue { id, what: .OneChoice }) }
         } else {
-            if next[i].len() > 1 { out.issues.push(Issue { id, what: .Split }) }
+            if extra { out.issues.push(Issue { id, what: .Split }) }
             if d.cards[i].title.len == 0 && d.cards[i].body.len == 0 && !option[i] { out.issues.push(Issue { id, what: .Blank }) }
         }
+        if stuck { out.issues.push(Issue { id, what: .MayStop }) }
+        for r in d.cards[i].needs { if !known.contains(r.v) { out.issues.push(Issue { id, what: .NeverSet }); break } }
+        if unread(d.cards[i].title) || unread(d.cards[i].body) { out.issues.push(Issue { id, what: .BadRule }) }
         if option[i] && d.cards[i].title.len == 0 { out.issues.push(Issue { id, what: .BlankChoice }) }
         if astray[i] { out.issues.push(Issue { id, what: .Out }) }
         if voices[i] > 1 { out.issues.push(Issue { id, what: .TwoVoices }) }

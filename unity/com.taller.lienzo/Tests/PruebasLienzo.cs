@@ -37,6 +37,41 @@ namespace Taller.Tests
         }
 
         [Test]
+        public void LasVariablesAbrenYCierranOpciones()
+        {
+            // El mismo guion y los mismos resultados que en app/reglas_tests.blood.
+            var l = Abrir(@"{""formato"":3,""tarjetas"":[
+                {""id"":1,""x"":0,""y"":0,""title"":""Llegan"",""body"":"""",""kind"":""dialogo"",""sets"":[{""v"":""oro"",""op"":""="",""n"":7}]},
+                {""id"":2,""x"":0,""y"":0,""title"":""Tienda"",""body"":"""",""kind"":""decision""},
+                {""id"":3,""x"":0,""y"":0,""title"":""Comprar"",""body"":"""",""kind"":""dialogo"",""needs"":[{""v"":""oro"",""op"":"">="",""n"":5}],""sets"":[{""v"":""oro"",""op"":""-"",""n"":5},{""v"":""llave"",""op"":""="",""n"":1}]},
+                {""id"":4,""x"":0,""y"":100,""title"":""Abrir"",""body"":"""",""kind"":""dialogo"",""needs"":[{""v"":""llave"",""op"":""!="",""n"":0}]},
+                {""id"":5,""x"":0,""y"":200,""title"":""Irse"",""body"":"""",""kind"":""dialogo""}],
+                ""cables"":[{""a"":1,""b"":2},{""a"":2,""b"":3},{""a"":2,""b"":4},{""a"":2,""b"":5},{""a"":3,""b"":2}],""siguiente"":6}");
+            var v = new Variables();
+            v.Entrar(l.Buscar(1));
+            Assert.AreEqual(7, v["oro"]);
+            var a = l.Abiertas(l.Buscar(2), v);
+            Assert.AreEqual(2, a.Count);
+            Assert.AreEqual(3, a[0].id);
+            Assert.AreEqual(5, a[1].id);
+            v.Entrar(l.Buscar(3));
+            Assert.AreEqual(2, v["oro"]);
+            a = l.Abiertas(l.Buscar(2), v);
+            Assert.AreEqual(2, a.Count);
+            Assert.AreEqual(4, a[0].id);
+            v["oro"] = int.MaxValue;
+            Assert.AreEqual(1000000000, v["oro"]);
+        }
+
+        [Test]
+        public void UnLienzoAnteriorNoTieneReglas()
+        {
+            var l = Abrir(Json);
+            Assert.AreEqual(0, l.Buscar(3).condiciones.Count);
+            Assert.AreEqual(2, l.Abiertas(l.Buscar(3), new Variables()).Count);
+        }
+
+        [Test]
         public void RechazaArchivosDanados()
         {
             Assert.Throws<FormatException>(() => Abrir("{no"));
