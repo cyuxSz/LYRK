@@ -109,16 +109,17 @@ priv fn file_name(path: str) -> str { try { let p = std.text.rsplit_once(path, "
 /// Sin la extensión.
 priv fn stem(path: str) -> str { let f = file_name(path); try { let p = std.text.rsplit_once(f, ".")?; p.before.clone() } catch { _ => f.clone() } }
 
-/// Pide un archivo existente con esa extensión. Devuelve la ruta con «/», o vacío si se cancela.
-priv fn pick(title: str, dir: str, ext: str) -> str needs { ui.desktop.Host, Desktop } {
+/// Pide un archivo existente con esa extensión, o con la otra si la hay. Devuelve la ruta con «/», o vacío si se cancela.
+priv fn pick(title: str, dir: str, ext: str, other: str) -> str needs { ui.desktop.Host, Desktop } {
     try {
         let got = ui.desktop.open_files(ui.desktop.OpenFileOptions {
-            title: .Some(title.clone()), directory: .Some(std.text.replace(dir, "/", "\\")), allowed_extensions: [ext.clone()]
+            title: .Some(title.clone()), directory: .Some(std.text.replace(dir, "/", "\\")), allowed_extensions: if other.len > 0 { [ext.clone(), other.clone()] } else { [ext.clone()] }
         })?
         if got is .Some(list) { if list.len() > 0 {
             // El filtro no impide escribir a mano el nombre de otro tipo de archivo.
-            if std.text.ends_with(std.text.ascii_lower_str(list[0]), ".$ext") { return std.text.replace(list[0], "\\", "/") }
-            alert("Elige un archivo .$ext.")
+            let low = std.text.ascii_lower_str(list[0])
+            if std.text.ends_with(low, ".$ext") || (other.len > 0 && std.text.ends_with(low, ".$other")) { return std.text.replace(list[0], "\\", "/") }
+            alert("Elige un archivo .$ext${if other.len > 0 { " o .$other" } else { "" }}.")
         } }
     } catch { _ => alert("No se pudo mostrar la ventana de archivos.") }
     ""
@@ -200,6 +201,12 @@ priv fn start(s: taller.vista.App, i: u64, dir: str, walk: bool) -> str needs { 
 priv fn show_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p: taller.vista.Picture, dir: str) -> bool needs { std.sys.Fs, ui.WindowHost } {
     // Antes de leer: si cambia mientras tanto, se vuelve a leer.
     p.stamp = taller.hojas.stamp("$dir/${p.path}")
+    if taller.hojas.is_paper(p.path) {
+        let .Some(d) = taller.hojas.paper("$dir/${p.path}") else { return false }
+        p.peek = taller.hojas.peek(d.text)
+        p.paper = .Some(move d)
+        return true
+    }
     let .Some(strip) = taller.hojas.load("$dir/${p.path}") else { return false }
     let ids: Vec<ui.ImageId> = []
     let _ = r.with_window(ui.app.MAIN) { mut win =>
@@ -225,6 +232,7 @@ priv fn load_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s
         let _ = show_picture(mut r, mut p, dir)
         s.pictures.push(move p)
         s.stale = true
+        if s.list is .Find && taller.hojas.is_paper(path) { s.seek() }
     }
 }
 
@@ -232,7 +240,7 @@ priv fn load_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s
 priv fn refresh_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App, dir: str) needs { std.sys.Fs, ui.WindowHost } {
     for i in 0..s.pictures.len() {
         if taller.hojas.stamp("$dir/${s.pictures[i].path}") == s.pictures[i].stamp { continue }
-        if show_picture(mut r, mut s.pictures[i], dir) { s.stale = true }
+        if show_picture(mut r, mut s.pictures[i], dir) { s.stale = true; if s.list is .Find { s.seek() } }
     }
 }
 
@@ -375,7 +383,7 @@ pub fn main() -> u8 {
                 .Save => { let _ = save(mut past, mut app) }
                 .List | .Compare | .Restore | .Unname => past_ask(ask, mut past, mut app)
                 .New | .Open | .Switch => {
-                    let to = if ask is .Switch { taller.variantes.file(path, app.target) } else if ask is .New { pick_new(if home_of(path) == "$home/Documents/Taller" { dir.clone() } else { home_of(path) }) } else { pick("Abrir lienzo", home_of(path), "json") }
+                    let to = if ask is .Switch { taller.variantes.file(path, app.target) } else if ask is .New { pick_new(if home_of(path) == "$home/Documents/Taller" { dir.clone() } else { home_of(path) }) } else { pick("Abrir lienzo", home_of(path), "json", "") }
                     if to.len > 0 && app.work.len > 0 {
                         alert("Se está creando un personaje. Espera a que termine o cancélalo antes de cambiar de lienzo.")
                     } else if to.len > 0 {
@@ -431,8 +439,8 @@ pub fn main() -> u8 {
                         Desktop.reveal(b.view_of())
                     } }
                 }
-                .Sheet => {
-                    let from = pick("Elegir imagen", home_of(path), "png")
+                .Sheet | .Paper => {
+                    let from = if ask is .Paper { pick("Elegir documento", home_of(path), "md", "txt") } else { pick("Elegir imagen", home_of(path), "png", "") }
                     if from.len > 0 && app.picked.len() == 1 {
                         if app.doc.find(app.picked[0]) is .Some(i) {
                             // Las de un personaje van con sus demás acciones, donde Unity las busca.
@@ -443,7 +451,7 @@ pub fn main() -> u8 {
                                 app.doc.edit(taller.modelo.Card { sheet: sheet.clone(), ..old }, false)
                                 app.stale = true
                             } else {
-                                alert("No se pudo copiar la imagen a la carpeta del lienzo.")
+                                alert("No se pudo copiar el archivo a la carpeta del lienzo.")
                             }
                         }
                     }

@@ -40,6 +40,8 @@ const PAST_ITEMS: u64 = 5
 pub const NAMING: u64 = 4000000000
 /// En `App.named`, el nombre es de una variante nueva.
 pub const VARIANT: u64 = 4000000001
+/// En `App.named`, lo que se escribe es lo que se busca.
+const SEEK: u64 = 4000000002
 /// Alto de las pestañas del historial, con su separación.
 const TABS: f32 = 34.0
 /// Cómo se escriben las reglas; se ve mientras se escribe en un diálogo o una decisión.
@@ -96,6 +98,8 @@ pub enum Msg {
     Look
     /// Le quita la imagen a la tarjeta seleccionada; el archivo se queda.
     Bare
+    /// Abre el buscador para escribir.
+    Seek
     /// Pasa de las versiones a las variantes, o al revés.
     Tab { variants: bool }
     /// Abre una variante por su lugar en la lista, desde 1; 0 es el principal.
@@ -107,11 +111,11 @@ pub enum Msg {
 
 /// Lo que solo puede hacer Windows o el disco; `main` lo recoge después de cada vuelta.
 @derive(Copy, Eq, Show)
-pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, Reveal, List, Compare, Restore, Unname, Switch }
+pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, Reveal, List, Compare, Restore, Unname, Switch, Paper }
 
 /// Lista abierta debajo de su botón.
 @derive(Copy, Eq, Show)
-pub enum List { None, Themes, Fonts, Review, Past }
+pub enum List { None, Themes, Fonts, Review, Past, Find }
 
 @derive(Copy, Eq, Show)
 pub enum Status { Saved, Pending, Failed }
@@ -126,7 +130,7 @@ pub enum Drag {
     Box { x0: f32, y0: f32, x: f32, y: f32 }
 }
 
-/// Una imagen ya subida a la GPU. `image` es el cuadro que se ve; vacía si no se pudo leer.
+/// El archivo de una tarjeta, ya leído. De una imagen, `image` es el cuadro que se ve; vacía si no se pudo leer o si es un documento.
 pub struct Picture {
     pub path: str
     pub image: ui.ImageId
@@ -134,6 +138,9 @@ pub struct Picture {
     pub h: f32
     pub frames: Vec<ui.ImageId> = []
     pub ms: u64 = 0
+    pub paper: Option<taller.buscar.Paper> = .None
+    /// Lo que se ve de un documento en su tarjeta.
+    pub peek: str = ""
     pub at: u64 = 0
     wait: u64 = 0
     /// Cómo estaba el archivo al leerlo la última vez, se haya podido o no.
@@ -182,6 +189,10 @@ pub struct App {
     pub label: str = ""
     /// Las variantes del lienzo mientras se ven, cuál está abierta (vacío si es el principal) y a cuál se quiere pasar.
     pub by_variant: bool = false
+    /// Lo que se buscó y dónde está.
+    pub query: str = ""
+    pub hits: Vec<taller.buscar.Hit> = []
+    hits_rev: u64 = 0
     pub variants: Vec<str> = []
     pub variant: str = ""
     pub target: str = ""
@@ -295,17 +306,32 @@ pub fn App.finish_edit(mut s: App, id: u64, text: str) {
 }
 
 /// Dónde se escribe el nombre de una versión: sobre el primer renglón de su lista.
-pub fn App.name_box(_s: App) -> [f32; 4] { [past_x() + 18.0, BAR + 24.0 + TABS, REVIEW_W - 20.0, 20.0] }
+pub fn App.name_box(s: App) -> [f32; 4] { [past_x() + 18.0, BAR + 24.0 + (if s.list is .Find { 0.0f32 } else { TABS }), REVIEW_W - 20.0, 20.0] }
 
 /// Con un nombre escrito queda en `label`; vacío cancela.
 pub fn App.finish_name(mut s: App, text: str) {
-    s.label = std.text.trim(std.text.replace(text, "\n", " ")).clone()
+    let word = std.text.trim(std.text.replace(text, "\n", " ")).clone()
+    if s.named == SEEK { s.query = move word; s.first = 0; s.seek() } else { s.label = move word }
     if s.editing == NAMING { s.editing = 0 }
     s.stale = true
 }
 
+/// Busca otra vez lo mismo; hace falta cuando cambian el lienzo o los documentos.
+pub fn App.seek(mut s: App) {
+    let papers: Vec<taller.buscar.Paper> = []
+    for p in s.pictures { if p.paper is .Some(d) { papers.push(taller.buscar.Paper { path: p.path.clone(), text: d.text.clone(), flat: d.flat.clone() }) } }
+    s.hits = taller.buscar.search(s.doc, papers, s.query)
+    s.hits_rev = s.doc.rev
+    if s.first >= s.hits.len() { s.first = 0 }
+    s.stale = true
+}
+
+/// Renglones de la lista abierta, para pasar de hoja.
+priv fn App.lines(s: App) -> u64 { if s.list is .Find { s.hits.len() } else if s.by_variant { s.variants.len() + 1 } else { s.versions.len() } }
+
 /// Lo que se escribe en el campo al abrirlo: el nombre que ya tenía.
 pub fn App.name_text(s: App) -> str {
+    if s.named == SEEK { return s.query.clone() }
     for v in s.versions { if v.id == s.named { return v.name.clone() } }
     ""
 }
@@ -384,6 +410,7 @@ priv fn App.recheck(mut s: App) {
     // Si se borró una tarjeta por la que pasó el recorrido, se regresa a la anterior.
     for i in 0..s.path.len() { if s.path[i] != 0 && s.doc.find(s.path[i]) is .None { s.path.truncate(i); break } }
     if s.list is .Past { if s.then is .Some(d) { if s.diff_rev != s.doc.rev { s.diff = taller.cambios.between(d, s.doc); s.diff_rev = s.doc.rev } } }
+    if s.list is .Find && s.hits_rev != s.doc.rev { s.seek() }
     if !(s.list is .Review) || s.review_rev == s.doc.rev { return }
     s.review = taller.guion.review(s.doc)
     s.review_rev = s.doc.rev
@@ -405,7 +432,7 @@ priv fn react(mut s: App, msg: Msg) {
             if !(s.drag is .None) { return }
             s.editing = 0
             // La revisión y el historial se quedan abiertos para trabajar sin perderlos de vista.
-            if !(s.list is .Review || s.list is .Past) { s.list = .None }
+            if !(s.list is .Review || s.list is .Past || s.list is .Find) { s.list = .None }
             if !left { s.drag = .Pan { x, y }; return }
             if s.port(x, y) is .Some(from) { s.drag = .Wire { from, x, y }; return }
             let (wx, wy) = s.cam.to_world(x, y)
@@ -516,10 +543,11 @@ priv fn App.command(mut s: App, msg: Msg) {
             if s.chosen != 0 { s.ask = .Compare }
         }
         .Turn { older, by } => {
-            if older { if s.first + by < (if s.by_variant { s.variants.len() + 1 } else { s.versions.len() }) { s.first += by } } else { s.first = if s.first > by { s.first - by } else { 0 } }
+            if older { if s.first + by < s.lines() { s.first += by } } else { s.first = if s.first > by { s.first - by } else { 0 } }
         }
         .Name { id } => { s.named = id; s.editing = NAMING }
         .Beat { ms } => s.beat(ms)
+        .Seek => { s.list = .Find; s.first = 0; s.named = SEEK; s.editing = NAMING; if s.query.len > 0 { s.seek() } }
         .Look => { s.look = true }
         .Bare => {
             s.editing = 0
@@ -811,13 +839,19 @@ priv fn figure(mut c: ui.canvas.Ctx, shape: u64, w: f32, h: f32, fill: u32, edge
 }
 
 @derive(Copy, Eq)
-enum Icon { Person, Bubble, Plus, Minus, Undo, Redo, Frame, Hide, Max, Restore, Close, Shape { n: u64 } }
+enum Icon { Lens, Page, Person, Bubble, Plus, Minus, Undo, Redo, Frame, Hide, Max, Restore, Close, Shape { n: u64 } }
 
 /// Iconos de 16 por 16 hechos con trazos.
 priv fn glyph(mut c: ui.canvas.Ctx, icon: Icon, hex: u32) {
     let st = ui.canvas.StrokeStyle { width: 1.5, ink: ink(hex) }
     let thin = ui.canvas.StrokeStyle { width: 1.0, ink: ink(hex) }
     match icon {
+        .Lens => { c.ring(.new(7.0, 7.0), 4.5, 0.0, 6.2831853, 1.0, st); c.line(.new(10.5, 10.5), .new(14.0, 14.0), st) }
+        .Page => {
+            for k in [[3.0f32, 2.0, 13.0, 2.0], [13.0, 2.0, 13.0, 14.0], [13.0, 14.0, 3.0, 14.0], [3.0, 14.0, 3.0, 2.0], [6.0, 6.0, 10.0, 6.0], [6.0, 9.0, 10.0, 9.0]] {
+                c.line(.new(k[0], k[1]), .new(k[2], k[3]), st)
+            }
+        }
         .Person => { c.ring(.new(8.0, 5.0), 3.0, 0.0, 6.2831853, 1.0, st); c.cubic_bezier(.new(2.5, 14.0), .new(2.5, 8.5), .new(13.5, 8.5), .new(13.5, 14.0), st) }
         .Bubble => {
             c.line(.new(2.0, 3.0), .new(14.0, 3.0), st)
@@ -957,6 +991,10 @@ priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32
                     v.text_box("titulo", name, .Fill, .Hug, title)
                     if rules.len > 0 { v.text_box("reglas", rules, .Fill, .Hug, rule) }
                     if card.body.len > 0 { v.text_box("cuerpo", card.body, .Fill, .Hug, body) }
+                    if s.picture(card.sheet) is .Some(p) { if s.pictures[p].peek.len > 0 {
+                        let page = v.style(ui.Style { font: ui.Font.sized(12.0 * z, taller.letra.TEXT), color: rgb(t.muted) })
+                        v.text_box("documento", s.pictures[p].peek, .Fill, .Hug, page)
+                    } }
                 }
             }
         }
@@ -1092,6 +1130,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 111u32 }, ui.Mods { cmd: true }, .Window { what: .Open })
         v.key(.Char { ch: 115u32 }, ui.Mods { cmd: true }, .Window { what: .Save })
         v.key(.Char { ch: 97u32 }, ui.Mods { cmd: true }, .All)
+        v.key(.Char { ch: 102u32 }, ui.Mods { cmd: true }, .Seek)
         v.key(.Char { ch: 122u32 }, ui.Mods { cmd: true }, .Undo)
         v.key(.Char { ch: 122u32 }, ui.Mods { cmd: true, shift: true }, .Redo)
         v.key(.Char { ch: 121u32 }, ui.Mods { cmd: true }, .Redo)
@@ -1107,6 +1146,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
             if s.doc.cards[i].shape == 2 { ovals += 1 }
             if s.doc.cards[i].shape == 3 { rhombs += 1 }
             let long = s.doc.cards[i].title.len + s.doc.cards[i].body.len + rules_text(s.doc.cards[i]).len + 20
+            if s.picture(s.doc.cards[i].sheet) is .Some(p) { long += s.pictures[p].peek.len }
             letters += if long < 220 { long } else { 220 }
         }
         let fit = plan(shown.len(), ovals, rhombs, ends.len(), letters, z >= TEXT_ZOOM)
@@ -1169,7 +1209,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
             draw_tools(mut v, s, w, h, z)
         }
         draw_bar(mut v, s)
-        match s.list { .None => {}, .Review => draw_review(mut v, s, w, h), .Past => draw_past(mut v, s, w, h), _ => draw_list(mut v, s) }
+        match s.list { .None => {}, .Review => draw_review(mut v, s, w, h), .Past => draw_past(mut v, s, w, h), .Find => draw_find(mut v, s, w, h), _ => draw_list(mut v, s) }
     }
     v.on_input { move e => listen(busy, move e) }
 }
@@ -1292,7 +1332,7 @@ priv fn draw_past(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
     let warn = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.edges[5]) })
     let field = v.style(ui.Style { bg: rgb(t.fills[0]), border: rgb(t.accent), border_w: 1.0, radius: 8.0 })
     let (rows, items) = past_room(h, s.chosen != 0)
-    let total = if s.by_variant { s.variants.len() + 1 } else { s.versions.len() }
+    let total = s.lines()
     let last = if s.first + rows < total { s.first + rows } else { total }
     // Solo a la izquierda: con el mismo margen a la derecha, el fondo quedaría más angosto que su contenido.
     v.col("historial", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: past_x(), top: BAR + 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -1334,6 +1374,51 @@ priv fn draw_past(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
             }
             if s.chosen != 0 && s.then is .Some(_) { draw_since(mut v, s, w, h, items) }
             if s.warning.len > 0 { v.text_box("aviso", s.warning, .Fixed(REVIEW_W), .Hug, warn) }
+        }
+        v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
+    }
+}
+
+/// El buscador: lo que se escribe arriba y las tarjetas donde aparece. Tocar una lleva a ella.
+priv fn draw_find(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
+    let t = taller.tema.look(s.theme)
+    let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 12.0 })
+    let head = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.STRONG), color: rgb(t.text) })
+    let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.muted) })
+    let field = v.style(ui.Style { bg: rgb(t.fills[0]), border: rgb(t.accent), border_w: 1.0, radius: 8.0 })
+    let (rows, _) = past_room(h, false)
+    let total = s.hits.len()
+    let last = if s.first + rows < total { s.first + rows } else { total }
+    v.col("buscador", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: past_x(), top: BAR + 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("lista", ui.Box { w: .Hug, h: .Hug, gap: 4.0, pad: .xy(8.0, 10.0), style: panel }) { mut v =>
+            // El campo de Windows se pone justo encima de esta caja.
+            if s.editing == NAMING { v.rect("campo", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(34.0), style: field }) }
+            else { choice(mut v, t, "otra", if s.query.len > 0 { s.query.clone() } else { "Buscar en el lienzo" }, REVIEW_W, false, .Seek) }
+            v.row("resumen", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(22.0), align: .Center, pad: .xy(9.0, 0.0) }) { mut v =>
+                v.text("n", if s.query.len == 0 { "Nombres, textos y documentos. Enter para buscar." } else if total == 0 { "No aparece en ninguna tarjeta" } else { count(total, "tarjeta", "tarjetas") }, small)
+            }
+            for k in s.first..last {
+                let one = s.hits[k]
+                let .Some(i) = s.doc.find(one.id) else { continue }
+                let lit = s.picked.len() == 1 && s.picked[0] == one.id
+                let back = v.style(ui.Style { bg: if lit { rgb(t.on) } else { fade(t.hot, 0.0) }, hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0, clip_children: true })
+                v.stack("fila${k}", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0) }) { mut v =>
+                    v.button_box("b", "", .Fixed(REVIEW_W), .Fixed(44.0), back, .Go { id: one.id, w, h })
+                    v.col("i", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0), justify: .Center, gap: 2.0, pad: .xy(9.0, 0.0) }) { mut v =>
+                        let name = s.doc.cards[i].title
+                        v.text_box("t", if name.len == 0 { "Sin título" } else { name.clone() }, .Fill, .Fixed(18.0), head)
+                        v.text_box("q", if one.at == .Paper { "Documento: ${one.line}" } else { one.line.clone() }, .Fill, .Fixed(17.0), small)
+                    }
+                }
+            }
+            if total > rows {
+                v.row("hojas", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(26.0), align: .Center, gap: 4.0, pad: .xy(9.0, 0.0) }) { mut v =>
+                    v.text("n", "${s.first + 1} a $last de $total", small)
+                    v.space()
+                    turn(mut v, t, "antes", "Anteriores", false, .Turn { older: false, by: rows })
+                    turn(mut v, t, "despues", "Siguientes", false, .Turn { older: true, by: rows })
+                }
+            }
         }
         v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
     }
@@ -1533,9 +1618,10 @@ priv fn draw_kinds(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
             entry(mut v, t, "dialogo", .Bubble, t.edges[1], "Diálogo", .Create { n: 2, w, h })
             entry(mut v, t, "decision", .Shape { n: 3 }, t.edges[3], "Decisión", .Create { n: 3, w, h })
             if hero || room { entry(mut v, t, "hoja", .Plus, t.text, if hero { "Hoja PNG…" } else { "Imagen PNG…" }, .Window { what: .Sheet }) }
+            if room && !hero { entry(mut v, t, "papel", .Page, t.text, "Documento…", .Window { what: .Paper }) }
             if !bare {
                 entry(mut v, t, "archivo", .Max, t.text, "Ver archivo", .Window { what: .Reveal })
-                entry(mut v, t, "quitar", .Close, t.text, "Quitar imagen", .Bare)
+                entry(mut v, t, "quitar", .Close, t.text, "Quitar archivo", .Bare)
             }
             if hero {
                 if s.maker && s.work.len == 0 {
@@ -1592,6 +1678,7 @@ priv fn draw_tools(mut v: ui.View<Msg>, s: App, w: f32, h: f32, z: f32) {
             tool(mut v, t, "alejar", .Minus, 34.0, 34.0, false, hot, 8.0, .Zoom { x: w / 2.0, y: h / 2.0, by: -1 })
             v.text_box("escala", "${(z * 100.0 + 0.5).to_u64()}%", .Fixed(42.0), .Hug, label)
             tool(mut v, t, "acercar", .Plus, 34.0, 34.0, false, hot, 8.0, .Zoom { x: w / 2.0, y: h / 2.0, by: 1 })
+            tool(mut v, t, "buscar", .Lens, 34.0, 34.0, s.list is .Find, hot, 8.0, .Seek)
             tool(mut v, t, "todo", .Frame, 34.0, 34.0, false, hot, 8.0, .Fit { w, h })
         }
         // Un clic entre dos botones no debe caer en el lienzo.

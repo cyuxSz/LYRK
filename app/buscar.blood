@@ -1,0 +1,59 @@
+/// Buscar en todo el lienzo: nombres, textos y los documentos que llevan las tarjetas.
+namespace taller.buscar
+
+/// Dónde se encontró. El orden es el de la lista: primero lo que más se parece a lo que se busca.
+@derive(Copy, Eq, Show)
+pub enum Where { Title, Body, Paper }
+
+@derive(Eq, Show)
+pub struct Hit { pub id: u64, pub at: Where, pub line: str }
+
+/// Un documento ya leído: la ruta que guarda la tarjeta y su texto preparado con `plain`.
+pub struct Paper { pub path: str, pub text: str, pub flat: str }
+
+/// Sin mayúsculas ni acentos, para que «cancion» encuentre «Canción». La ñ sí cuenta: «ano» no es «año».
+pub fn plain(s: str) -> str {
+    let out = std.text.lower(s)
+    let far = false
+    for b in std.bytes.of_str(out) { if b >= 128u8 { far = true; break } }
+    if !far { return out }
+    for (a, b) in [("á", "a"), ("é", "e"), ("í", "i"), ("ó", "o"), ("ú", "u"), ("ü", "u")] { out = std.text.replace(out, a, b) }
+    out
+}
+
+/// El renglón donde aparece, empezando un poco antes si está lejos del principio. Vacío si no aparece.
+pub fn excerpt(text: str, want: str) -> str {
+    for line in std.text.split(text, "\n") {
+        let at = try { std.text.find(plain(line), want)? } catch { _ => continue }
+        if at < 30 { return std.text.trim(line).clone() }
+        // Las palabras no cambian de lugar al quitar acentos, aunque sí de tamaño.
+        let used: u64 = 0
+        let out = ""
+        for word in std.text.split(line, " ") {
+            let long = plain(word).len + 1
+            if out.len > 0 { out = "$out $word" } else if used + long + 16 > at { out = "…$word" }
+            used += long
+        }
+        return out
+    }
+    ""
+}
+
+/// Todas las tarjetas donde aparece `query`, una vez cada una.
+pub fn search(d: taller.modelo.Doc, papers: Vec<Paper>, query: str) -> Vec<Hit> {
+    let want = plain(std.text.trim(query))
+    let (titles, bodies, rest): (Vec<Hit>, Vec<Hit>, Vec<Hit>) = ([], [], [])
+    if want.len == 0 { return titles }
+    for c in d.cards {
+        if std.text.contains(plain(c.title), want) {
+            titles.push(Hit { id: c.id, at: .Title, line: try { std.text.split_once(c.body, "\n")?.before.clone() } catch { _ => c.body.clone() } })
+            continue
+        }
+        if c.body.len > 0 && std.text.contains(plain(c.body), want) { bodies.push(Hit { id: c.id, at: .Body, line: excerpt(c.body, want) }); continue }
+        if c.sheet.len == 0 { continue }
+        for p in papers { if p.path == c.sheet && std.text.contains(p.flat, want) { rest.push(Hit { id: c.id, at: .Paper, line: excerpt(p.text, want) }); break } }
+    }
+    titles.append_move(move bodies)
+    titles.append_move(move rest)
+    titles
+}
