@@ -136,6 +136,16 @@ pub fn run() -> u8 needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let t5 = std.sys.Clock.now()
     std.sys.Stdio.eprintln("Duplicar todas: ${ms(t1 - t0)}\nBorrarlas: ${ms(t2 - t1)}\nDeshacer: ${ms(t3 - t2)}\nBuscar en todas: ${ms(found)}\nConvertir a JSON: ${ms(t4 - t3)}\nLeer el JSON: ${ms(t5 - t4)}")
     if !ok { return 1u8 }
+    let m = std.sys.Clock.now()
+    if !taller.medir.solid() { std.sys.Stdio.eprintln("No se pudo dibujar el modelo"); return 1u8 }
+    std.sys.Stdio.eprintln("Modelo de 100,000 triángulos, cada cuadro: ${ms((std.sys.Clock.now() - m) / taller.solido.FRAMES)}")
     if !disk() { std.sys.Stdio.eprintln("Falló guardar o abrir en el disco"); return 1u8 }
     0u8
+}
+
+/// Una esfera de unos 100,000 triángulos, dibujada en todos sus cuadros.
+pub fn solid() -> bool {
+    let m = taller.solido.ball(224)
+    for n in 0..taller.solido.FRAMES { if taller.solido.draw(m, n).pixels.len() == 0 { return false } }
+    m.triangles() > 99000
 }

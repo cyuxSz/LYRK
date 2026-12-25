@@ -207,7 +207,16 @@ priv fn show_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p:
         p.paper = .Some(move d)
         return true
     }
-    let .Some(strip) = taller.hojas.load("$dir/${p.path}") else { return false }
+    let solid: Option<taller.solido.Model> = if taller.hojas.is_solid(p.path) { taller.hojas.solid("$dir/${p.path}") } else { .None }
+    // De un modelo se dibuja el primer cuadro; los demás van llegando sin detener la app.
+    let got: Option<taller.hojas.Strip> = if solid is .Some(m) { .Some(taller.hojas.Strip { frames: [taller.solido.draw(m, 0)], ms: taller.solido.MS }) }
+        else if taller.hojas.is_solid(p.path) { .None } else { taller.hojas.load("$dir/${p.path}") }
+    let .Some(strip) = got else {
+        // Si ya se veía, se queda como estaba.
+        if taller.hojas.is_solid(p.path) && p.frames.len() == 0 { p.peek = "No se pudo mostrar este modelo: está dañado, comprimido o es demasiado grande." }
+        return false
+    }
+    p.peek = ""
     let ids: Vec<ui.ImageId> = []
     let _ = r.with_window(ui.app.MAIN) { mut win =>
         for f in strip.frames { ids.push(win.upload_image(f.pixels.view_of(), f.w.to_u64(), f.h.to_u64())) }
@@ -219,6 +228,7 @@ priv fn show_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p:
     p.ms = strip.ms
     p.image = ids[0]
     p.frames = move ids
+    p.solid = move solid
     p.restart()
     true
 }
@@ -233,6 +243,24 @@ priv fn load_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s
         s.pictures.push(move p)
         s.stale = true
         if s.list is .Find && taller.hojas.is_paper(path) { s.seek() }
+    }
+}
+
+/// Dibuja los cuadros que le faltan a un modelo, unos milisegundos por vuelta.
+priv fn turn_solids(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App) needs { std.sys.Clock, ui.WindowHost } {
+    let from = std.sys.Clock.now()
+    for i in 0..s.pictures.len() {
+        while s.pictures[i].solid is .Some(m) {
+            let n = s.pictures[i].frames.len()
+            if n >= taller.solido.FRAMES { s.pictures[i].solid = .None; break }
+            // Pide otra vuelta del reloj.
+            s.stale = true
+            if std.sys.Clock.now() - from > 8000000 { return }
+            let f = taller.solido.draw(m, n)
+            let _ = r.with_window(ui.app.MAIN) { mut win => s.pictures[i].frames.push(win.upload_image(f.pixels.view_of(), f.w.to_u64(), f.h.to_u64())) }
+            // Sin ventana no hay a dónde subirlo.
+            if s.pictures[i].frames.len() == n { return }
+        }
     }
 }
 
@@ -440,7 +468,9 @@ pub fn main() -> u8 {
                     } }
                 }
                 .Sheet | .Paper => {
-                    let from = if ask is .Paper { pick("Elegir documento", home_of(path), "md", "txt") } else { pick("Elegir imagen", home_of(path), "png", "") }
+                    let hero = false
+                    if app.picked.len() == 1 { if app.doc.find(app.picked[0]) is .Some(i) { hero = app.doc.cards[i].kind == "personaje" } }
+                    let from = if ask is .Paper { pick("Elegir documento", home_of(path), "md", "txt") } else { pick("Elegir imagen", home_of(path), "png", if hero { "" } else { "glb" }) }
                     if from.len > 0 && app.picked.len() == 1 {
                         if app.doc.find(app.picked[0]) is .Some(i) {
                             // Las de un personaje van con sus demás acciones, donde Unity las busca.
@@ -474,6 +504,7 @@ pub fn main() -> u8 {
                 }
             }
             load_pictures(mut r, mut app, home_of(path))
+            turn_solids(mut r, mut app)
             if app.theme != shown {
                 load_back(mut r, mut app)
                 if shown < taller.tema.COUNT { keep("$dir/tema.txt", taller.tema.key(app.theme)) }
