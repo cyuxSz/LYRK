@@ -20,9 +20,9 @@ def foto(h, nombre=None):
     return imagen
 
 
-def hay(h, color):
-    """Se ve una zona de ese color exacto, que ningún tema usa."""
-    return sum(n for n, c in foto(h).getcolors(1 << 24) if c == color) > 400
+def hay(h, *colores):
+    """Se ve una zona de alguno de esos colores exactos, que ningún tema usa. Todos se buscan en la misma foto."""
+    return sum(n for n, c in foto(h).getcolors(1 << 24) if c in colores) > 400
 
 
 def hoja(ruta, *colores):
@@ -57,7 +57,7 @@ def prueba():
             entero = (arte / "a.png").read_bytes()
             (arte / "a.png").write_bytes(entero[:40])
             time.sleep(2.5)
-            comprueba(any(hay(h, c) for c in (VERDE, ROSA)), "un archivo a medias no borra la imagen")
+            comprueba(hay(h, VERDE, ROSA), "un archivo a medias no borra la imagen")
             hoja(arte / "a.png", ROJO, ROJO)
             espera("la imagen editada", lambda: hay(h, ROJO))
             foto(h, "9-editada")
