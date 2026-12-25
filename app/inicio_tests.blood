@@ -203,3 +203,17 @@ test "si se abre la copia, el que no sirve se aparta y se avisa antes de guardar
         assert taller.inicio.open("d/b.json", "d").warning.len > 0 && raw("d/b.json.danado") == "roto"
     }
 }
+
+test "un lienzo que no es UTF-8 se aparta entero en vez de abrirse con letras cambiadas" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("d")?
+        let bad = std.bytes.of_str(text_of("ni~o"))
+        for i in 0..bad.len() { if bad[i] == 126u8 { bad[i] = 241u8 } }
+        std.sys.Fs.write("d/a.json", bad.clone())?
+        let s = taller.inicio.open("d/a.json", "d")
+        let none = ""
+        assert s.warning.len > 0 && s.doc.cards.len() == 0
+        for t in ["Uno", "Dos"] { assert taller.inicio.save("d/a.json", text_of(t), mut none) == "" }
+        assert std.sys.Fs.read("d/a.json.danado")? == bad
+    }
+}

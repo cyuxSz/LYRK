@@ -1,0 +1,61 @@
+namespace taller.personajes_tests
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+priv fn raw(path: str) -> str needs { std.sys.Fs } { try { std.text.from_utf8_lossy(std.sys.Fs.read(path)?.view_of()) } catch { _ => "" } }
+
+test "dos hojas con el mismo nombre quedan en carpetas distintas" {
+    provide { std.sys.MemFs } {
+        for d in ["d", "x", "y", "z/ana"] { std.sys.Fs.make_dir_all(d)? }
+        put("x/ana.png", "una")?
+        put("y/ana.png", "otra")?
+        assert taller.personajes.adopt("d", "x/ana.png")? == "personajes/ana/ana.png"
+        assert taller.personajes.adopt("d", "y/ana.png")? == "personajes/ana-2/ana.png"
+        assert raw("d/personajes/ana/ana.png") == "una" && raw("d/personajes/ana-2/ana.png") == "otra"
+        // Traer la misma otra vez no la repite, y la que ya está ahí se usa donde está.
+        assert taller.personajes.adopt("d", "y/ana.png")? == "personajes/ana-2/ana.png"
+        assert taller.personajes.adopt("d", "d/personajes/ana/ana.png")? == "personajes/ana/ana.png"
+        // Con JSON vienen todas sus acciones y manda el nombre de la carpeta.
+        for f in ["espera.png", "espera.json", "caminar.png", "caminar.json", "caminar.crudo.jpg", "suelta.json"] { put("z/ana/$f", f)? }
+        assert taller.personajes.adopt("d", "z/ana/espera.png")? == "personajes/ana-3/espera.png"
+        assert raw("d/personajes/ana-3/caminar.crudo.jpg") == "caminar.crudo.jpg" && raw("d/personajes/ana-3/espera.json") == "espera.json"
+        assert raw("d/personajes/ana-3/suelta.json") == ""
+    }
+}
+
+test "un personaje nuevo no usa la carpeta de una hoja propia" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/personajes/ana")?
+        // Vacía se puede usar.
+        assert taller.personajes.reserve("d", "ana")? == "ana"
+        put("d/personajes/ana/espera.png", "mía")?
+        assert taller.personajes.reserve("d", "ana")? == "ana-2" && taller.personajes.reserve("d", "luis")? == "luis"
+        provide { Cerrada } { assert taller.personajes.reserve("d", "luis")? == "luis-2" }
+    }
+}
+
+/// Un disco donde la carpeta `luis` no se deja mirar.
+priv layer Cerrada: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn exists(path: str) -> bool fails { std.sys.IoError } { if std.text.ends_with(path, "/luis") { fail std.sys.io_of(std.os.EACCES, path) } else { std.sys.Fs.exists(path)? } }
+    ..
+}
+
+/// Un disco donde los JSON no se dejan escribir.
+priv layer SinJson: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        if std.text.ends_with(to.display_safe(), ".json") { fail std.sys.io_of(std.os.EACCES, to.display_safe()) }
+        std.sys.Fs.rename_os(from, to)?
+    }
+    ..
+}
+
+test "si una hoja no se copia entera se dice y no queda a medias" {
+    provide { std.sys.MemFs } {
+        for d in ["d", "z/x"] { std.sys.Fs.make_dir_all(d)? }
+        put("z/x/ana.png", "una")?
+        put("z/x/ana.json", "{}")?
+        provide { SinJson } { assert (try { let _ = taller.personajes.adopt("d", "z/x/ana.png")?; true } catch { _ => false }) == false }
+        assert raw("d/personajes/x/ana.png") == "" && taller.personajes.adopt("d", "z/x/ana.png")? == "personajes/x/ana.png"
+    }
+}

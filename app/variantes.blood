@@ -40,17 +40,27 @@ priv fn folder(path: str) -> str {
 /// El archivo de esa variante; con el nombre vacío, el principal.
 pub fn file(path: str, name: str) -> str { if name.len == 0 { main_of(path) } else { "${folder(path)}/$name.json" } }
 
-/// Los nombres de las variantes, en orden.
-pub fn list(path: str) -> Vec<str> needs { std.sys.Fs } {
+/// Los nombres de las variantes, en orden, y por qué no se pudieron leer, si pasó. Cuenta también la que solo conserva su copia:
+/// al abrirla se recupera.
+pub fn list(path: str) -> (Vec<str>, str) needs { std.sys.Fs } {
     let out: Vec<str> = []
+    let trouble = ""
     try {
-        for e in std.sys.Fs.list(folder(path))? { if std.text.ends_with(e.name, ".json") { out.push(stem(e.name)) } }
-    } catch { _ => {} }
+        for e in std.sys.Fs.list(folder(path))? {
+            let file = if std.text.ends_with(e.name, ".bak") { e.name[0..e.name.len - 4].clone() } else { e.name.clone() }
+            if !std.text.ends_with(file, ".json") { continue }
+            let name = stem(file)
+            if !out.contains(name) { out.push(name) }
+        }
+    } catch {
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => {}
+        std.sys.IoError { kind, path: donde } => { trouble = "No se pudieron leer las variantes: ${taller.guardado.motivo(std.sys.io(kind, donde))}" }
+    }
     for i in 1..out.len() {
         let k = i
         while k > 0 && out[k] < out[k - 1] { let a = out[k].clone(); out[k] = out[k - 1].clone(); out[k - 1] = move a; k -= 1 }
     }
-    out
+    (out, trouble)
 }
 
 /// Por qué no sirve ese nombre para un archivo de Windows, o vacío si sirve.
@@ -66,7 +76,8 @@ pub fn reject(name: str) -> str {
     let low = std.text.ascii_lower_str(name)
     let base = try { std.text.split_once(low, ".")?.before.clone() } catch { _ => low.clone() }
     for r in ["con", "prn", "aux", "nul"] { if base == r { return "Windows reserva ese nombre" } }
-    if base.len == 4 && (std.text.starts_with(base, "com") || std.text.starts_with(base, "lpt")) { return "Windows reserva ese nombre" }
+    // COM y LPT solo con un número: «coma» y «come» sí se pueden usar.
+    if base.len == 4 && base.byte(3) >= 48u8 && base.byte(3) <= 57u8 && (std.text.starts_with(base, "com") || std.text.starts_with(base, "lpt")) { return "Windows reserva ese nombre" }
     if low == "principal" { return "así se llama ya el lienzo principal" }
     ""
 }

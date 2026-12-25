@@ -1,8 +1,9 @@
 /// Qué lienzo se abre al arrancar.
 namespace taller.inicio
 
+/// Con bytes que no son UTF-8 cuenta como dañado: abrirlo cambiaría letras y guardar borraría el original.
 pub fn readable(b: [u8]) -> bool {
-    try { let _ = taller.modelo.from_json(std.text.from_utf8_lossy(b))?; true } catch { _ => false }
+    try { let _ = taller.modelo.from_json(std.text.from_utf8_slice(b)?)?; true } catch { _ => false }
 }
 
 /// `None` si no existe o está dañado sin copia. Falla si existe y no se pudo leer.

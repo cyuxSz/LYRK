@@ -19,7 +19,7 @@ static HBRUSH g_fondo;
 static COLORREF g_color_fondo, g_color_texto;
 static HFONT g_letra;
 static wchar_t g_familia[LF_FACESIZE] = L"Segoe UI", g_archivo[MAX_PATH];
-static wchar_t g_texto[MAX_TEXTO];
+static wchar_t g_texto[MAX_TEXTO + 1];  // Cada letra puede ser un salto de línea, que Windows guarda como dos.
 static int g_estado;   // 0 cerrado, 1 escribiendo, 2 terminado y sin recoger.
 static int g_falta;    // Hay cambios sin guardar.
 static int g_aviso;    // Está abierto el aviso de que no se pudo guardar.
@@ -28,7 +28,7 @@ static double escala(HWND h) { UINT d = GetDpiForWindow(h); return d >= 48 ? d /
 
 static void terminar(void) {
     if (g_estado != 1) return;
-    GetWindowTextW(g_edit, g_texto, MAX_TEXTO);
+    GetWindowTextW(g_edit, g_texto, MAX_TEXTO + 1);
     g_estado = 2;
 }
 
@@ -232,8 +232,13 @@ static void quitar(void) {
 static COLORREF bgr(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
 
 /// Abre el campo sobre la tarjeta. Medidas en puntos de la ventana y colores 0xRRGGBB. Con `centrado` 2 es un solo renglón: Enter termina.
+/// Devuelve 1 si se abrió, 0 si no y -1 si el texto no cabe.
 int32_t taller_edit_open(double x, double y, double w, double h, double letra, uint32_t fondo, uint32_t tinta, int32_t centrado, const uint8_t *texto, uint64_t largo) {
-    if (!g_win || g_estado == 1 || largo > MAX_TEXTO / 2) return 0;
+    if (!g_win || g_estado == 1) return 0;
+    // El tope es de letras, el mismo que al escribir; en UTF-8 cada una ocupa hasta tres bytes.
+    static wchar_t crudo[MAX_TEXTO / 2];
+    int n = largo && largo <= MAX_TEXTO / 2 * 3 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, crudo, MAX_TEXTO / 2) : 0;
+    if (largo && !n) return -1;
     quitar();
     g_renglon = centrado == 2;
     static bool lista;
@@ -260,8 +265,6 @@ int32_t taller_edit_open(double x, double y, double w, double h, double letra, u
     SendMessageW(g_edit, WM_SETFONT, (WPARAM)g_letra, 0);
     SendMessageW(g_edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
     // El campo de Windows separa renglones con \r\n y el lienzo con \n.
-    static wchar_t crudo[MAX_TEXTO];
-    int n = largo ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, crudo, MAX_TEXTO / 2) : 0;
     int j = 0;
     for (int i = 0; i < n; i++) { if (crudo[i] == L'\n') g_texto[j++] = L'\r'; g_texto[j++] = crudo[i]; }
     g_texto[j] = 0;
@@ -358,10 +361,11 @@ void taller_make_stop(void) {
     g_trabajo = g_proceso = NULL;
 }
 
-/// Crea una acción. `ref` vacía es personaje nuevo. Devuelve 1 si arrancó.
+/// Crea una acción. `ref` vacía es personaje nuevo. Devuelve 1 si arrancó, 0 si no y -1 si la descripción no cabe.
 int32_t taller_make(const uint8_t *desc, uint64_t dn, const uint8_t *dir, uint64_t rn, const uint8_t *accion, uint64_t an, const uint8_t *ref, uint64_t fn) {
     static wchar_t linea[16384], d[4096], r[MAX_PATH], a[64], f[MAX_PATH];
     if (g_proceso || !g_generador[0]) return 0;
+    if (dn >= 4096) return -1;
     if ((dn && !ancho(desc, dn, d, 4096)) || !ancho(dir, rn, r, MAX_PATH) || !ancho(accion, an, a, 64) || (fn && !ancho(ref, fn, f, MAX_PATH))) return 0;
     if (!dn) d[0] = 0;
     const wchar_t *partes[] = { L"python", g_generador, d, r, L"--accion", a, L"--cuadros", L"4", L"--referencia", f };
@@ -412,37 +416,9 @@ uint64_t taller_make_end(uint8_t *out, uint64_t cap) {
         CloseHandle(f);
     }
     DeleteFileW(g_registro);
-    return n;
-}
-
-/// Copia `png` a la carpeta `a`, con su JSON, y las demás hojas de su carpeta que también tengan JSON.
-int32_t taller_adopt(const uint8_t *png, uint64_t pn, const uint8_t *a, uint64_t an) {
-    static wchar_t de[MAX_PATH], hacia[MAX_PATH], x[MAX_PATH], y[MAX_PATH];
-    if (!ancho(png, pn, de, MAX_PATH) || !ancho(a, an, hacia, MAX_PATH)) return 0;
-    for (wchar_t *p = de; *p; p++) if (*p == L'/') *p = L'\\';
-    wchar_t *nombre = wcsrchr(de, L'\\');
-    if (!nombre) return 0;
-    *nombre++ = 0;
-    swprintf(x, MAX_PATH, L"%ls\\%ls", de, nombre);
-    swprintf(y, MAX_PATH, L"%ls\\%ls", hacia, nombre);
-    if (!CopyFileW(x, y, FALSE)) return 0;
-    WIN32_FIND_DATAW w;
-    swprintf(x, MAX_PATH, L"%ls\\*.json", de);
-    HANDLE h = FindFirstFileW(x, &w);
-    if (h == INVALID_HANDLE_VALUE) return 1;
-    do {
-        wchar_t *punto = wcsrchr(w.cFileName, L'.');
-        if (!punto) continue;
-        *punto = 0;
-        swprintf(x, MAX_PATH, L"%ls\\%ls.png", de, w.cFileName);
-        if (GetFileAttributesW(x) == INVALID_FILE_ATTRIBUTES) continue;
-        static const wchar_t *const tipos[] = { L"png", L"json", L"crudo.jpg" };
-        for (int i = 0; i < 3; i++) {
-            swprintf(x, MAX_PATH, L"%ls\\%ls.%ls", de, w.cFileName, tipos[i]);
-            swprintf(y, MAX_PATH, L"%ls\\%ls.%ls", hacia, w.cFileName, tipos[i]);
-            CopyFileW(x, y, FALSE);
-        }
-    } while (FindNextFileW(h, &w));
-    FindClose(h);
-    return 1;
+    // El corte pudo caer a media letra.
+    DWORD k = 0;
+    while (k < n && k < 3 && (out[k] & 0xC0) == 0x80) k++;
+    memmove(out, out + k, n - k);
+    return n - k;
 }

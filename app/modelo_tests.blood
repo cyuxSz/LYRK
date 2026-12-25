@@ -205,3 +205,22 @@ test "mil pasos al azar no pierden tarjetas ni cables, y el archivo se vuelve a 
         for w in d.wires { assert again.wires.contains(w) }
     }
 }
+
+priv fn card(id: u64) -> str { "{\"id\":$id,\"shape\":0,\"color\":0,\"x\":0,\"y\":0,\"title\":\"t$id\",\"body\":\"\"}" }
+
+test "con ids casi en el tope se numeran otra vez y siempre se puede seguir" {
+    let d = taller.modelo.from_json("{\"formato\":1,\"tarjetas\":[${card(10000000)},${card(5)}],\"cables\":[{\"a\":5,\"b\":10000000}]}")?
+    assert d.cards[0].title == "t10000000" && d.cards[0].id == 1 && d.wires[0].a == 2 && d.wires[0].b == 1
+    let id = d.add(0, 0, 0.0, 0.0, "Otra")
+    let again = taller.modelo.from_json(d.to_json())?
+    assert id == 3 && again.cards == d.cards && again.wires == d.wires
+}
+
+test "una regla con un número fuera de lugar se rechaza al abrir" {
+    for n in ["-9223372036854775808", "1000000001"] {
+        for list in ["needs", "sets"] {
+            let c = "{\"id\":1,\"shape\":0,\"color\":0,\"x\":0,\"y\":0,\"title\":\"a\",\"body\":\"\",\"$list\":[{\"v\":\"x\",\"op\":\"<\",\"n\":$n}]}"
+            assert why("{\"formato\":3,\"tarjetas\":[$c],\"cables\":[]}") is .Some(.HugeNumber)
+        }
+    }
+}

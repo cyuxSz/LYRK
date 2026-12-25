@@ -14,7 +14,6 @@ extern service Desktop {
     priv fn alert(text: [u8]) = "taller_alert";
     priv fn ask(text: [u8], back: i32) -> i32 = "taller_ask";
     priv fn pending(any: i32) = "taller_pending";
-    priv fn adopt(png: [u8], dir: [u8]) -> i32 = "taller_adopt";
     priv fn maker() -> i32 = "taller_maker";
     priv fn make(desc: [u8], dir: [u8], action: [u8], reference: [u8]) -> i32 = "taller_make";
     priv fn make_state() -> i32 = "taller_make_state";
@@ -52,7 +51,9 @@ priv fn load_past(past: taller.pasado.Past, mut s: taller.vista.App) needs { std
     let (rows, warning) = past.rows()
     s.versions = rows.clone()
     s.warning = warning.clone()
-    s.variants = taller.variantes.list(past.path)
+    let (names, trouble) = taller.variantes.list(past.path)
+    s.variants = names.clone()
+    if trouble.len > 0 { s.warning = trouble.clone() }
     s.variant = taller.variantes.name_of(past.path)
     s.stale = true
 }
@@ -140,25 +141,7 @@ priv fn pick_new(dir: str) -> str needs { ui.desktop.Host, Desktop } {
     ""
 }
 
-/// Copia las hojas del personaje junto al lienzo, para que la carpeta tenga todo lo que Unity necesita.
-priv fn adopt(from: str, dir: str) -> Option<str> needs { std.sys.Fs, Desktop } {
-    if std.text.starts_with(from, "$dir/personajes/") { return .Some(from["$dir/".len..from.len].clone()) }
-    // Suelta en una carpeta cualquiera, la hoja le da nombre a la del personaje.
-    let who = if exists("${folder(from)}/${stem(from)}.json") { file_name(folder(from)) } else { stem(from) }
-    let to = "$dir/personajes/$who"
-    make_dirs(dir, who)
-    let a = std.bytes.of_str(from)
-    let b = std.bytes.of_str(to)
-    if Desktop.adopt(a.view_of(), b.view_of()) == 0 { return .None }
-    .Some("personajes/$who/${file_name(from)}")
-}
-
 priv fn exists(path: str) -> bool needs { std.sys.Fs } { try { let _ = std.sys.Fs.read(path)?; true } catch { _ => false } }
-
-priv fn make_dirs(dir: str, who: str) needs { std.sys.Fs } {
-    try { std.sys.Fs.create_dir("$dir/personajes")? } catch { _ => {} }
-    try { std.sys.Fs.create_dir("$dir/personajes/$who")? } catch { _ => {} }
-}
 
 /// Nombre de carpeta sin acentos ni signos.
 priv fn slug(name: str) -> str {
@@ -182,18 +165,16 @@ priv fn start(s: taller.vista.App, i: u64, dir: str, walk: bool) -> str needs { 
         if !exists(reference) { alert("Solo se pueden agregar acciones a personajes creados con IA: falta su imagen original."); return "" }
     } else {
         if card.body.len == 0 { alert("Describe primero al personaje en el texto de su tarjeta, debajo del nombre."); return "" }
-        let base = slug(card.title)
-        who = base.clone()
-        let n: u64 = 2
-        while exists("$dir/personajes/$who/espera.crudo.jpg") { who = "$base-$n"; n += 1 }
-        make_dirs(dir, who)
+        who = try { taller.personajes.reserve(dir, slug(card.title))? } catch { e => { alert("No se pudo crear la carpeta del personaje: ${taller.guardado.motivo(e)}."); return "" } }
     }
     let action = if walk { "caminar" } else { "espera" }
     let a = std.bytes.of_str(if walk { "" } else { card.body.clone() })
     let b = std.bytes.of_str("$dir/personajes/$who")
     let c = std.bytes.of_str(action)
     let d = std.bytes.of_str(reference)
-    if Desktop.make(a.view_of(), b.view_of(), c.view_of(), d.view_of()) == 0 { alert("No se pudo abrir el generador de personajes. Necesita Python."); return "" }
+    let ran = Desktop.make(a.view_of(), b.view_of(), c.view_of(), d.view_of())
+    if ran < 0 { alert("La descripción es demasiado larga para el generador: caben unas 4,000 letras."); return "" }
+    if ran == 0 { alert("No se pudo abrir el generador de personajes. Necesita Python."); return "" }
     "personajes/$who/$action.png"
 }
 
@@ -330,7 +311,7 @@ priv fn sync_text(mut s: taller.vista.App, open: u64, mut room: Vec<u8>) -> u64 
         let r = s.name_box()
         let t = taller.tema.look(s.theme)
         let bytes = std.bytes.of_str(s.name_text())
-        if Desktop.edit_open(r[0].to_f64(), r[1].to_f64(), r[2].to_f64(), r[3].to_f64(), 14.0, t.fills[0], t.text, 2i32, bytes.view_of()) != 0 { return s.editing }
+        if Desktop.edit_open(r[0].to_f64(), r[1].to_f64(), r[2].to_f64(), r[3].to_f64(), 14.0, t.fills[0], t.text, 2i32, bytes.view_of()) > 0 { return s.editing }
         s.editing = 0
         return 0
     }
@@ -342,7 +323,8 @@ priv fn sync_text(mut s: taller.vista.App, open: u64, mut room: Vec<u8>) -> u64 
         let bytes = std.bytes.of_str(text)
         let shown = Desktop.edit_open(r[0].to_f64(), r[1].to_f64(), r[2].to_f64(), r[3].to_f64(), (14.0 * k).to_f64(),
             taller.tema.look(s.theme).fills[tone], taller.tema.look(s.theme).text, if s.doc.cards[i].shape == 0 { 0i32 } else { 1i32 }, bytes.view_of())
-        if shown != 0 { return id }
+        if shown > 0 { return id }
+        if shown < 0 { alert("Este texto es demasiado largo para editarlo aquí: caben unas 32,000 letras. No se cambió nada.") }
     }
     s.editing = 0
     0
@@ -440,7 +422,8 @@ pub fn main() -> u8 {
                                 if ask is .Switch { app.list = .Past; app.by_variant = true; load_past(past, mut app) }
                                 app.stale = true
                                 let bytes = std.bytes.of_str(path)
-                                try { std.sys.Fs.write_atomic("$dir/ultimo.txt", bytes.view_of())? } catch { _ => {} }
+                                // Si no se puede, se intenta otra vez con el siguiente guardado.
+                                try { std.sys.Fs.write_atomic("$dir/ultimo.txt", bytes.view_of())? } catch { _ => { app.recent = "$dir/ultimo.txt" } }
                             } else if locked.len > 0 {
                                 alert("No se pudo leer ese archivo: $locked. No se cambió nada.")
                             } else {
@@ -474,14 +457,15 @@ pub fn main() -> u8 {
                     if from.len > 0 && app.picked.len() == 1 {
                         if app.doc.find(app.picked[0]) is .Some(i) {
                             // Las de un personaje van con sus demás acciones, donde Unity las busca.
-                            let got = if app.doc.cards[i].kind == "personaje" { adopt(from, home_of(path)) } else { try { Option<str>.Some(taller.hojas.bring(home_of(path), from)?) } catch { _ => .None } }
+                            let why = ""
+                            let got = try { Option<str>.Some(if app.doc.cards[i].kind == "personaje" { taller.personajes.adopt(home_of(path), from)? } else { taller.hojas.bring(home_of(path), from)? }) } catch { e => { why = taller.guardado.motivo(e); .None } }
                             if got is .Some(sheet) {
                                 drop_pictures(mut r, mut app)
                                 let old = app.doc.cards[i].clone()
                                 app.doc.edit(taller.modelo.Card { sheet: sheet.clone(), ..old }, false)
                                 app.stale = true
                             } else {
-                                alert("No se pudo copiar el archivo a la carpeta del lienzo.")
+                                alert("No se pudo copiar el archivo a la carpeta del lienzo: $why.")
                             }
                         }
                     }

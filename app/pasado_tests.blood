@@ -118,7 +118,24 @@ test "si el historial falla, el lienzo se guarda igual y se dice por qué" {
         }
         let .Some(o) = taller.inicio.read_doc(PATH)? else { assert false; return }
         assert o.cards.len() == 4
+        // En cuanto se puede, entra cómo estaba antes de tocarlo, aunque el archivo ya sea otro.
+        assert p.save(d, mut recent) == ""
+        let rows = p.rows().0
+        assert rows.len() == 1 && taller.pasado.read(PATH, rows[0].id)?.cards.len() == 3
+        p.close(d)
+        assert p.rows().0.len() == 2 && p.problem == ""
     }
+}
+
+test "tocar otro nombre a media escritura no cambia de dueño el texto" {
+    let s = taller.vista.App.new(doc())
+    taller.vista.update(mut s, .Name { id: 1 })
+    taller.vista.update(mut s, .Name { id: 2 })
+    assert s.editing == 0 && s.named == 1
+    s.finish_name("Entrega")
+    assert s.label == "Entrega" && s.named == 1
+    taller.vista.update(mut s, .Name { id: 2 })
+    assert s.editing == taller.vista.NAMING && s.named == 2
 }
 
 test "un archivo dañado del historial no estorba al lienzo ni a las demás versiones" {
