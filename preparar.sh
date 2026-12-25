@@ -7,6 +7,8 @@ COMMIT=0d07ddcf89721ce27cff19f8a346029fc0f28937
 ORIGEN=https://github.com/anomalyco/blood
 AQUI="$(cd "$(dirname "$0")" && pwd)"
 DESTINO="${BLOOD_DIR:-$AQUI/blood}"
+# Una ruta con barras invertidas sirve en Windows, pero no en las herramientas de abajo.
+if command -v cygpath >/dev/null 2>&1; then DESTINO="$(cygpath -u "$DESTINO")"; fi
 falla() { echo "preparar: $*" >&2; exit 1; }
 
 case "$(uname -s)-$(uname -m)" in
@@ -26,7 +28,7 @@ trap 'rm -rf "$OBRA"' EXIT
 trap 'exit 1' HUP INT TERM
 echo "Descargando Blood $VERSION..."
 curl -fsSL --proto '=https' --retry 3 -o "$OBRA/$PAQUETE" "$ORIGEN/releases/download/v$VERSION/$PAQUETE"
-[ "$(sha256sum "$OBRA/$PAQUETE" | cut -d' ' -f1)" = "$HUELLA" ] || falla "la huella de $PAQUETE no coincide"
+[ "$(sha256sum < "$OBRA/$PAQUETE" | cut -d' ' -f1)" = "$HUELLA" ] || falla "la huella de $PAQUETE no coincide"
 git -c core.autocrlf=false -c core.eol=lf -c core.symlinks=false -c advice.detachedHead=false \
   clone -q --depth 1 --branch "v$VERSION" "$ORIGEN.git" "$OBRA/blood"
 [ "$(git -C "$OBRA/blood" rev-parse HEAD)" = "$COMMIT" ] || falla "el código de v$VERSION no es el esperado"
