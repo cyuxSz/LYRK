@@ -821,6 +821,9 @@ priv fn sliver(mut c: ui.canvas.Ctx, p: [f32; 4], hex: u32) {
     c.tri_solid(.new(p[0] + nx, p[1] - ny), .new(p[0] - nx, p[1] + ny), .new(p[2], p[3]), ink(hex), 0u32)
 }
 
+/// De lejos, una forma que se dibuja como caja.
+priv fn boxy(shape: u64, fit: Plan) -> bool { !((shape == 2 || shape == 3) && fit.sides > 0) && !(shape == 3 && fit.rhombs) }
+
 /// Las tarjetas sin texto. Un óvalo chico es una caja redonda; las que ya no caben como cajas son un trazo grueso.
 priv fn draw_far(mut v: ui.View<Msg>, s: App, shown: Vec<u64>, picked: Vec<bool>, w: f32, h: f32, z: f32, fit: Plan) {
     let t = taller.tema.look(s.theme)
@@ -840,7 +843,24 @@ priv fn draw_far(mut v: ui.View<Msg>, s: App, shown: Vec<u64>, picked: Vec<bool>
         }
         from = to
     }
-    for n in boxes..shown.len() {
+    let n = boxes
+    while n < shown.len() {
+        // Las cajas seguidas van en un solo nodo; una figura corta el tramo para no cambiar quién queda encima.
+        if boxy(s.doc.cards[shown[n]].shape, fit) {
+            let g = v.open_stack("tramo$n", ui.Box { w: .Fixed(w), h: .Fixed(h) })
+            while n < shown.len() && boxy(s.doc.cards[shown[n]].shape, fit) {
+                let card = s.doc.cards[shown[n]]
+                let tone = if card.color < COLORS { card.color } else { 0 }
+                let edge = if taller.modelo.marked(picked, card.id) { t.accent } else { t.edges[tone] }
+                let _ = v.paint_rect(ui.PaintRect {
+                    at: ui.Rect.new((card.x - s.cam.x) * z, (card.y - s.cam.y) * z, cw, ch), fill: ink(t.fills[tone]), border_color: ink(edge)
+                    border_w: if edge == t.accent || card.kind == "decision" { 2.0 } else { 1.0 }, radius: if card.shape == 0 || card.shape >= 3 { t.round * z } else { ch / 2.0 }
+                })
+                n += 1
+            }
+            v.end(move g)
+            continue
+        }
         let card = s.doc.cards[shown[n]]
         let (x, y) = ((card.x - s.cam.x) * z, (card.y - s.cam.y) * z)
         let tone = if card.color < COLORS { card.color } else { 0 }
@@ -849,17 +869,14 @@ priv fn draw_far(mut v: ui.View<Msg>, s: App, shown: Vec<u64>, picked: Vec<bool>
             if (card.shape == 2 || card.shape == 3) && fit.sides > 0 {
                 let width: f32 = if edge == t.accent || card.kind == "decision" { 2.0 } else { 1.0 }
                 v.canvas_static("figura", ui.Size { w: cw, h: ch }) { mut c => figure(mut c, card.shape, cw, ch, t.fills[tone], edge, width, fit.sides) }
-            } else if card.shape == 3 && fit.rhombs {
+            } else {
                 v.canvas_static("rombo", ui.Size { w: cw, h: ch }) { mut c =>
                     c.tri_solid(.new(0.0, ch / 2.0), .new(cw / 2.0, 0.0), .new(cw, ch / 2.0), ink(edge), 0u32)
                     c.tri_solid(.new(0.0, ch / 2.0), .new(cw, ch / 2.0), .new(cw / 2.0, ch), ink(edge), 0u32)
                 }
-            } else {
-                let round = if card.shape == 0 || card.shape >= 3 { t.round * z } else { ch / 2.0 }
-                let look = v.style(ui.Style { bg: rgb(t.fills[tone]), border: rgb(edge), border_w: if edge == t.accent || card.kind == "decision" { 2.0 } else { 1.0 }, radius: round })
-                v.rect("fondo", ui.Box { w: .Fixed(cw), h: .Fixed(ch), style: look })
             }
         }
+        n += 1
     }
 }
 
