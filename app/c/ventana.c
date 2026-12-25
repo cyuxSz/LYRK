@@ -1,6 +1,7 @@
 // Lo que Blood no ofrece en Windows: marco propio, una sola instancia y un campo de texto de varias líneas.
 #include <windows.h>
 #include <windowsx.h>
+#include <shellapi.h>
 #include <stdint.h>
 #include <math.h>
 #include <wchar.h>
@@ -174,6 +175,25 @@ int32_t taller_ask(const uint8_t *texto, uint64_t largo, int32_t volver) {
 }
 
 int32_t taller_maximized(void) { return g_win && IsZoomed(g_win); }
+
+/// La ventana, o el campo de texto que lleva encima, es la que se está usando.
+int32_t taller_front(void) {
+    DWORD quien = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &quien);
+    return quien == GetCurrentProcessId();
+}
+
+/// Abre la carpeta de ese archivo con él seleccionado.
+void taller_reveal(const uint8_t *ruta, uint64_t largo) {
+    wchar_t w[1024], orden[1100];
+    int n = largo < 1024 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)ruta, (int)largo, w, 1023) : 0;
+    w[n] = 0;
+    // El nombre viene del lienzo: con comillas cambiaría la orden.
+    if (n == 0 || wcschr(w, L'"')) return;
+    for (wchar_t *p = w; *p; p++) if (*p == L'/') *p = L'\\';
+    swprintf(orden, 1100, L"/select,\"%ls\"", w);
+    ShellExecuteW(g_win, L"open", L"explorer.exe", orden, NULL, SW_SHOWNORMAL);
+}
 
 static LRESULT CALLBACK teclas(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     bool ctrl = GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0;

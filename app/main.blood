@@ -9,6 +9,8 @@ extern service Desktop {
     priv fn icon() = "taller_icon";
     priv fn window(what: i32) = "taller_window";
     priv fn maximized() -> i32 = "taller_maximized";
+    priv fn front() -> i32 = "taller_front";
+    priv fn reveal(path: [u8]) = "taller_reveal";
     priv fn alert(text: [u8]) = "taller_alert";
     priv fn ask(text: [u8], back: i32) -> i32 = "taller_ask";
     priv fn pending(any: i32) = "taller_pending";
@@ -24,12 +26,6 @@ extern service Desktop {
     priv fn edit_finish() = "taller_edit_finish";
     priv fn edit_take(mut out: [u8]) -> u64 = "taller_edit_take";
 }
-
-/// Medidas de un cuadro en el JSON que acompaña a una hoja de sprites; lo demás lo usa Unity.
-@derive(std.Json)
-struct Frame { ancho: u64, alto: u64 }
-@derive(std.Json)
-struct Sheet { cuadro: Frame }
 
 /// Devuelve por qué no se pudo, o vacío si quedó guardado.
 priv fn save(mut past: taller.pasado.Past, mut s: taller.vista.App) -> str needs { std.sys.Fs, std.sys.Clock } {
@@ -200,26 +196,24 @@ priv fn start(s: taller.vista.App, i: u64, dir: str, walk: bool) -> str needs { 
     "personajes/$who/$action.png"
 }
 
-/// Primer cuadro de la hoja, agrandado sin suavizar para que los píxeles se vean nítidos.
-priv fn first_frame(path: str) -> Option<image.Image> needs { std.sys.Fs } {
-    let full = try { let b = std.sys.Fs.read(path)?; image.decode(b.view_of(), image.Caps.default())? } catch { _ => return .None }
-    let w = full.w.to_u64()
-    let h = full.h.to_u64()
-    try {
-        let b = std.sys.Fs.read("${folder(path)}/${stem(path)}.json")?
-        let s = std.json.decode<Sheet>(std.text.from_utf8_lossy(b.view_of()))?
-        if s.cuadro.ancho > 0 && s.cuadro.ancho <= w { w = s.cuadro.ancho }
-        if s.cuadro.alto > 0 && s.cuadro.alto <= h { h = s.cuadro.alto }
-    } catch { _ => {} }
-    if w == 0 || h == 0 { return .None }
-    let k: u64 = if h < 240 { 240 / h } else { 1 }
-    let row = full.w.to_u64()
-    let out: Vec<u8> = []
-    for y in 0..h * k { for x in 0..w * k {
-        let at = ((y / k) * row + x / k) * 4
-        for c in 0..4u64 { out.push(full.pixels[at + c]) }
-    } }
-    .Some(image.Image { w: (w * k).to_u32(), h: (h * k).to_u32(), pixels: move out })
+/// Sube los cuadros de una imagen y suelta los que tenía. `false` si no se pudo leer: entonces no cambia nada.
+priv fn show_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p: taller.vista.Picture, dir: str) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    // Antes de leer: si cambia mientras tanto, se vuelve a leer.
+    p.stamp = taller.hojas.stamp("$dir/${p.path}")
+    let .Some(strip) = taller.hojas.load("$dir/${p.path}") else { return false }
+    let ids: Vec<ui.ImageId> = []
+    let _ = r.with_window(ui.app.MAIN) { mut win =>
+        for f in strip.frames { ids.push(win.upload_image(f.pixels.view_of(), f.w.to_u64(), f.h.to_u64())) }
+        for id in p.frames { win.release_image(id) }
+    }
+    if ids.len() == 0 { return false }
+    p.w = strip.frames[0].w.to_f32()
+    p.h = strip.frames[0].h.to_f32()
+    p.ms = strip.ms
+    p.image = ids[0]
+    p.frames = move ids
+    p.restart()
+    true
 }
 
 priv fn load_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App, dir: str) needs { std.sys.Fs, ui.WindowHost } {
@@ -228,18 +222,22 @@ priv fn load_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s
     for path in want {
         if s.picture(path) is .Some(_) { continue }
         let p = taller.vista.Picture { path: path.clone(), image: ui.ImageId.none(), w: 1.0, h: 1.0 }
-        if first_frame("$dir/$path") is .Some(f) {
-            let _ = r.with_window(ui.app.MAIN) { mut win => p.image = win.upload_image(f.pixels.view_of(), f.w.to_u64(), f.h.to_u64()) }
-            p.w = f.w.to_f32()
-            p.h = f.h.to_f32()
-        }
+        let _ = show_picture(mut r, mut p, dir)
         s.pictures.push(move p)
         s.stale = true
     }
 }
 
+/// Vuelve a leer las imágenes que otro programa cambió. Si una quedó a medias se conserva la anterior hasta que se pueda leer.
+priv fn refresh_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App, dir: str) needs { std.sys.Fs, ui.WindowHost } {
+    for i in 0..s.pictures.len() {
+        if taller.hojas.stamp("$dir/${s.pictures[i].path}") == s.pictures[i].stamp { continue }
+        if show_picture(mut r, mut s.pictures[i], dir) { s.stale = true }
+    }
+}
+
 priv fn drop_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App) needs { ui.WindowHost } {
-    for p in s.pictures { let id = p.image; let _ = r.with_window(ui.app.MAIN) { mut win => win.release_image(id) } }
+    for p in s.pictures { let _ = r.with_window(ui.app.MAIN) { mut win => for id in p.frames { win.release_image(id) } } }
     s.pictures.clear()
 }
 
@@ -352,6 +350,10 @@ pub fn main() -> u8 {
                 sh.window_with(ui.app.MAIN, "Lyrk", ui.app.WindowSpec { capacity: NODES, ..ui.app.WindowSpec.standard(1280.0, 800.0) })
                 // La ventana no se cierra sola: antes hay que guardar.
                 sh.on_close(.Window { what: .Quit })
+                // Con imágenes, una vez por segundo se ve si otro programa las cambió. Sin ellas no hay reloj.
+                if s.pictures.len() > 0 { sh.every("imagenes", std.time.millis(1000), .Look) }
+                let beat = s.moving()
+                if beat > 0 { sh.every("sprites", std.time.millis(beat.to_i64()), .Beat { ms: beat }) }
                 if s.needs_clock() { sh.every("reloj", std.time.millis(120), .Tick) }
             },
             { _, s, mut v => taller.vista.draw(s, mut v) },
@@ -359,6 +361,8 @@ pub fn main() -> u8 {
             if first { Desktop.icon(); first = false }
             open = sync_text(mut app, open, mut room)
             name_past(mut past, mut app)
+            app.front = Desktop.front() != 0
+            if app.look { app.look = false; refresh_pictures(mut r, mut app, home_of(path)) }
             let ask = app.ask
             app.ask = .None
             match ask {
@@ -421,17 +425,25 @@ pub fn main() -> u8 {
                     }
                 }
                 .Stop => { let _ = Desktop.make_end(mut room); app.work = ""; app.stale = true }
+                .Reveal => {
+                    if app.picked.len() == 1 { if app.doc.find(app.picked[0]) is .Some(i) {
+                        let b = std.bytes.of_str("${home_of(path)}/${app.doc.cards[i].sheet}")
+                        Desktop.reveal(b.view_of())
+                    } }
+                }
                 .Sheet => {
-                    let from = pick("Elegir hoja de sprites", home_of(path), "png")
+                    let from = pick("Elegir imagen", home_of(path), "png")
                     if from.len > 0 && app.picked.len() == 1 {
                         if app.doc.find(app.picked[0]) is .Some(i) {
-                            if adopt(from, home_of(path)) is .Some(sheet) {
+                            // Las de un personaje van con sus demás acciones, donde Unity las busca.
+                            let got = if app.doc.cards[i].kind == "personaje" { adopt(from, home_of(path)) } else { try { Option<str>.Some(taller.hojas.bring(home_of(path), from)?) } catch { _ => .None } }
+                            if got is .Some(sheet) {
                                 drop_pictures(mut r, mut app)
                                 let old = app.doc.cards[i].clone()
                                 app.doc.edit(taller.modelo.Card { sheet: sheet.clone(), ..old }, false)
                                 app.stale = true
                             } else {
-                                alert("No se pudo copiar la hoja a la carpeta del lienzo.")
+                                alert("No se pudo copiar la imagen a la carpeta del lienzo.")
                             }
                         }
                     }

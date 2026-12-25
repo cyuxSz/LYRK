@@ -1,0 +1,120 @@
+namespace taller.hojas_tests
+
+const JSON: str = "{\"version\":1,\"imagen\":\"a.png\",\"cuadro\":{\"ancho\":4,\"alto\":6},\"acciones\":[{\"nombre\":\"caminar\",\"desde\":1,\"cuadros\":9,\"ms\":120,\"repetir\":true}]}"
+
+/// Una hoja donde cada columna de `cell` píxeles tiene su propio rojo.
+priv fn png(w: u64, h: u64, cell: u64, base: u64) -> Vec<u8> {
+    let px: Vec<u8> = []
+    for _ in 0..h { for x in 0..w { px.push((base + (x / cell) * 10).to_u8()); px.push(0u8); px.push(0u8); px.push(255u8) } }
+    try { image.png_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move px })? } catch { _ => [] }
+}
+
+test "una hoja se corta en sus cuadros y una PNG suelta es uno solo" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        std.sys.Fs.write("d/a.png", png(16, 6, 4, 100))?
+        let .Some(one) = taller.hojas.load("d/a.png") else { assert false; return }
+        assert one.frames.len() == 1
+        std.sys.Fs.write("d/a.json", std.bytes.of_str(JSON))?
+        let .Some(s) = taller.hojas.load("d/a.png") else { assert false; return }
+        // Pide nueve desde el segundo, pero solo hay cuatro columnas.
+        assert s.frames.len() == 3 && s.ms == 120
+        for n in 0..3u64 { assert s.frames[n].pixels[0] == (110 + n * 10).to_u8() }
+        // Se agranda parejo y sin pasarse.
+        let f = s.frames[0]
+        assert f.w.to_u64() == 160 && f.h.to_u64() == 240 && f.pixels.len() == 160 * 240 * 4
+        assert f.pixels[159 * 4] == 110u8
+    }
+}
+
+test "una imagen grande se achica y una dañada no se muestra" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        std.sys.Fs.write("d/g.png", png(1000, 700, 1000, 90))?
+        let .Some(s) = taller.hojas.load("d/g.png") else { assert false; return }
+        assert s.frames[0].w.to_u64() == 333 && s.frames[0].h.to_u64() == 233 && s.frames[0].pixels[0] == 90u8 && s.frames[0].pixels[3] == 255u8
+        // Más ancha que alta: no se queda sin alto.
+        std.sys.Fs.write("d/l.png", png(1200, 2, 1200, 90))?
+        let .Some(l) = taller.hojas.load("d/l.png") else { assert false; return }
+        assert l.frames[0].h.to_u64() == 1 && l.frames[0].w.to_u64() == 600
+        let whole = png(16, 6, 4, 100)
+        let half: Vec<u8> = []
+        half.push_bytes(whole.view_of()[0..whole.len() / 2])
+        std.sys.Fs.write("d/r.png", half)?
+        assert taller.hojas.load("d/r.png") is .None && taller.hojas.load("d/no.png") is .None
+        assert taller.hojas.stamp("d/no.png") == taller.hojas.Stamp {}
+    }
+}
+
+test "editar la imagen o su JSON se nota" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        std.sys.Fs.write("d/a.png", png(16, 6, 4, 100))?
+        let a = taller.hojas.stamp("d/a.png")
+        assert taller.hojas.stamp("d/a.png") == a
+        std.sys.Fs.write("d/a.json", std.bytes.of_str(JSON))?
+        let b = taller.hojas.stamp("d/a.png")
+        assert b != a
+        std.sys.Fs.write("d/a.png", png(32, 6, 4, 100))?
+        assert taller.hojas.stamp("d/a.png") != b
+    }
+}
+
+test "traer una imagen la copia sin pisar otra, y la que ya está en la carpeta se usa ahí" {
+    provide { std.sys.MemFs } {
+        for d in ["d/LYRK/arte", "x", "y"] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.Fs.write("d/LYRK/arte/b.png", png(4, 6, 4, 1))?
+        assert taller.hojas.bring("d/LYRK", "d/LYRK/arte/b.png")? == "arte/b.png"
+        std.sys.Fs.write("x/a.png", png(16, 6, 4, 100))?
+        std.sys.Fs.write("x/a.json", std.bytes.of_str(JSON))?
+        std.sys.Fs.write("y/a.png", png(16, 6, 4, 50))?
+        assert taller.hojas.bring("d/LYRK", "x/a.png")? == "recursos/a.png"
+        // La misma otra vez no deja copias; otra con el mismo nombre se guarda aparte.
+        assert taller.hojas.bring("d/LYRK", "x/a.png")? == "recursos/a.png"
+        assert taller.hojas.bring("d/LYRK", "y/a.png")? == "recursos/a 2.png"
+        let .Some(s) = taller.hojas.load("d/LYRK/recursos/a.png") else { assert false; return }
+        assert s.frames.len() == 3 && s.frames[0].pixels[0] == 110u8
+        assert std.sys.Fs.list("d/LYRK/recursos")?.len() == 3
+    }
+}
+
+priv fn app() -> taller.vista.App {
+    let d = taller.modelo.Doc.new()
+    let _ = d.add(0, 0, 0.0, 0.0, "Héroe")
+    let old = d.cards[0].clone()
+    d.edit(taller.modelo.Card { sheet: "recursos/a.png", ..old }, false)
+    let s = taller.vista.App.new(move d)
+    s.pictures.push(taller.vista.Picture { path: "recursos/a.png", image: ui.ImageId.none(), w: 160.0, h: 240.0, ms: 120, frames: [ui.ImageId.none(), ui.ImageId.none(), ui.ImageId.none()] })
+    s
+}
+
+test "los sprites se mueven solo si se pueden ver" {
+    let s = app()
+    assert s.moving() == 120
+    s.front = false
+    assert s.moving() == 0
+    s.front = true
+    s.cam.x = 5000.0
+    assert s.moving() == 0
+    s.cam.x = 0.0
+    s.pictures[0].frames = [ui.ImageId.none()]
+    assert s.moving() == 0
+}
+
+test "cada cuadro dura lo suyo y al final vuelve a empezar" {
+    let s = app()
+    let seen: Vec<u64> = []
+    for _ in 0..7u64 { taller.vista.update(mut s, .Beat { ms: 60 }); seen.push(s.pictures[0].at) }
+    assert seen == [0, 1, 1, 2, 2, 0, 0]
+    s.pictures[0].restart()
+    assert s.pictures[0].at == 0
+}
+
+test "quitar la imagen se deshace" {
+    let s = app()
+    s.picked = [1]
+    taller.vista.update(mut s, .Bare)
+    assert s.doc.cards[0].sheet == ""
+    taller.vista.update(mut s, .Undo)
+    assert s.doc.cards[0].sheet == "recursos/a.png"
+}
