@@ -53,8 +53,56 @@ priv fn view(step: i64) -> taller.vista.App {
     s
 }
 
+priv fn middle(mut took: Vec<u64>) -> str { took.sort(); "${ms(took[took.len() / 2])}, peor ${ms(took[took.len() - 1])}" }
+
+/// Abrir y guardar en el disco como lo hace la app, contando las versiones.
+priv fn disk() -> bool needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let dir = "medir-tmp"
+    let path = "$dir/lienzo.json"
+    try { std.sys.Fs.remove_tree(dir)? } catch { _ => {} }
+    let doc = big(MANY)
+    let recent = ""
+    try { std.sys.Fs.create_dir(dir)?; std.sys.Fs.write(path, std.bytes.of_str(doc.to_json()))? } catch { _ => return false }
+    let opens: Vec<u64> = []
+    let saves: Vec<u64> = []
+    for n in 0..15u64 {
+        let t0 = std.sys.Clock.now()
+        let s = taller.inicio.open(path, dir)
+        let past = taller.pasado.Past.new(path, s.doc)
+        opens.push(std.sys.Clock.now() - t0)
+        if s.doc.cards.len() != MANY { return false }
+        doc.restyle([n + 1], .None, .Some(5))
+        if n == 0 {
+            let t1 = std.sys.Clock.now()
+            if past.save(doc, mut recent).len > 0 { return false }
+            std.sys.Stdio.eprintln("Primer guardado, con la versión de cómo estaba: ${ms(std.sys.Clock.now() - t1)}")
+            let t2 = std.sys.Clock.now()
+            past.close(doc)
+            std.sys.Stdio.eprintln("Versión al cerrar: ${ms(std.sys.Clock.now() - t2)}")
+            let t3 = std.sys.Clock.now()
+            let (rows, _) = past.rows()
+            std.sys.Stdio.eprintln("Lista de ${rows.len()} versiones: ${ms(std.sys.Clock.now() - t3)}")
+            if rows.len() != 2 || past.problem.len > 0 { return false }
+            let t4 = std.sys.Clock.now()
+            let then = try { taller.pasado.read(path, rows[1].id)? } catch { _ => return false }
+            let d = taller.cambios.between(then, doc)
+            std.sys.Stdio.eprintln("Leer y comparar una versión: ${ms(std.sys.Clock.now() - t4)}")
+            if d.edited != 1 { return false }
+        }
+        doc.restyle([n + 1], .None, .Some(4))
+        let _ = past.save(doc, mut recent)
+        doc.restyle([n + 1], .None, .Some(3))
+        let t5 = std.sys.Clock.now()
+        if past.save(doc, mut recent).len > 0 { return false }
+        saves.push(std.sys.Clock.now() - t5)
+    }
+    std.sys.Stdio.eprintln("Abrir del disco: ${middle(mut opens)}\nGuardar en el disco: ${middle(mut saves)}")
+    try { std.sys.Fs.remove_tree(dir)? } catch { _ => {} }
+    true
+}
+
 /// Devuelve 0 si el lienzo guardado se vuelve a leer completo.
-pub fn run() -> u8 needs { std.sys.Clock, std.sys.Stdio } {
+pub fn run() -> u8 needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     std.sys.Stdio.eprintln("$MANY tarjetas")
     let s = view(0)
     frames("Mover la vista de cerca", mut s, 1280.0, 800.0, 235.0, 5.0)
@@ -84,5 +132,6 @@ pub fn run() -> u8 needs { std.sys.Clock, std.sys.Stdio } {
     let t5 = std.sys.Clock.now()
     std.sys.Stdio.eprintln("Duplicar todas: ${ms(t1 - t0)}\nBorrarlas: ${ms(t2 - t1)}\nDeshacer: ${ms(t3 - t2)}\nConvertir a JSON: ${ms(t4 - t3)}\nLeer el JSON: ${ms(t5 - t4)}")
     if !ok { return 1u8 }
+    if !disk() { std.sys.Stdio.eprintln("Falló guardar o abrir en el disco"); return 1u8 }
     0u8
 }

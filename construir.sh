@@ -21,7 +21,7 @@ case "$1" in
   probar) "$BLOOD" test apps/versiones/ && "$BLOOD" test apps/taller/ ;;
   medir)
     # Solo la entrada de un paquete puede usar el reloj y la consola, así que aquí la app arranca midiendo.
-    printf '%s\n' 'namespace taller' '' 'fn main() -> u8 {' '    provide { std.sys.SystemStdio, std.sys.Clock.Live } { return taller.medir.run() }' '}' > apps/taller/main.blood
+    printf '%s\n' 'namespace taller' '' 'fn main() -> u8 {' '    provide { std.sys.SystemStdio, std.sys.Clock.Live, std.sys.SystemFs } { return taller.medir.run() }' '}' > apps/taller/main.blood
     "$BLOOD" build --release taller.main -o "$(ruta "$BLOOD_DIR")/medir$EXE"
     "$BLOOD_DIR/medir$EXE" ;;
   compilar)
