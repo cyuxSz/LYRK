@@ -29,7 +29,7 @@ test "dos variantes y el principal avanzan sin mezclarse, cada uno con su histor
         let base = doc("Pueblo")
         assert taller.inicio.save(MAIN, base.to_json(), mut recent) == ""
         for n in ["Triste", "Alegre"] { assert taller.variantes.create(MAIN, n, base) == "" }
-        assert taller.variantes.list(MAIN) == ["Alegre", "Triste"]
+        assert taller.variantes.list(MAIN).0 == ["Alegre", "Triste"]
         for n in ["Triste", "Alegre", ""] {
             let path = taller.variantes.file(MAIN, n)
             let .Some(o) = taller.inicio.open_doc(path)? else { assert false; return }
@@ -42,7 +42,7 @@ test "dos variantes y el principal avanzan sin mezclarse, cada uno con su histor
         assert read(MAIN)? == "Fin " && read(taller.variantes.file(MAIN, "Triste"))? == "Fin Triste" && read(taller.variantes.file(MAIN, "Alegre"))? == "Fin Alegre"
         // Desde una variante se ve la misma lista, y sus versiones no son las del principal.
         let v = taller.variantes.file(MAIN, "Triste")
-        assert taller.variantes.list(v) == ["Alegre", "Triste"]
+        assert taller.variantes.list(v).0 == ["Alegre", "Triste"]
         for path in [MAIN, v.clone()] {
             let l = versiones.listar(taller.pasado.folder(path))?
             assert l.versiones.len() == 2
@@ -55,16 +55,20 @@ test "dos variantes y el principal avanzan sin mezclarse, cada uno con su histor
 test "crear no pisa otra variante ni su copia, y el nombre tiene que servir de archivo" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("d/LYRK")?
-        assert taller.variantes.list(MAIN).len() == 0
+        assert taller.variantes.list(MAIN).0.len() == 0
         assert taller.variantes.create(MAIN, "¿Qué pasa?", doc("a")) != ""
         for bad in ["a/b", "..", "nul", "COM1", "con.txt", "Principal", "a\\b", "fin."] { assert taller.variantes.create(MAIN, bad, doc("a")) != "" }
-        assert taller.variantes.list(MAIN).len() == 0
+        assert taller.variantes.list(MAIN).0.len() == 0
         assert taller.variantes.create(MAIN, "Acción ñ", doc("a")) == ""
         assert taller.variantes.create(MAIN, "Acción ñ", doc("b")) == "ya hay una variante con ese nombre"
         assert read(taller.variantes.file(MAIN, "Acción ñ"))? == "a"
         std.sys.Fs.write("d/LYRK/.variantes/lienzo/Vieja.json.bak", std.bytes.of_str("x"))?
         assert taller.variantes.create(MAIN, "Vieja", doc("b")) != ""
-        assert taller.variantes.list(MAIN) == ["Acción ñ"]
+        // De la que solo queda la copia también se ve en la lista.
+        assert taller.variantes.list(MAIN).0 == ["Acción ñ", "Vieja"] && taller.variantes.list(MAIN).1 == ""
+        for good in ["coma", "Come", "lpta"] { assert taller.variantes.reject(good) == "" }
+        for bad in ["com1", "LPT9", "com3.txt"] { assert taller.variantes.reject(bad) != "" }
+        provide { SinLista } { assert taller.variantes.list(MAIN).0.len() == 0 && taller.variantes.list(MAIN).1.len > 0 }
     }
 }
 
@@ -109,4 +113,11 @@ test "tocar una variante de la lista pide abrirla" {
     w.input_with(mut s, .Down { x: 500.0, y: 198.0 }, taller.vista.draw, hear)
     w.input_with(mut s, .Up { x: 500.0, y: 198.0 }, taller.vista.draw, hear)
     assert s.ask is .Switch && s.target == "Alegre"
+}
+
+/// Un disco donde ninguna carpeta se deja leer.
+priv layer SinLista: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn list(path: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } { fail std.sys.io_of(std.os.EACCES, path) }
+    ..
 }

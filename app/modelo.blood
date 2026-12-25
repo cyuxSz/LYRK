@@ -338,19 +338,39 @@ pub fn Doc.to_json(d: Doc) -> str {
 }
 
 @derive(Eq, Show)
-pub enum LoadError { NotJson, NewerFormat, RepeatedId, LostWire }
+pub enum LoadError { NotJson, NewerFormat, RepeatedId, LostWire, HugeNumber }
+
+/// Id más alto que se acepta al abrir. Desde `FAR` se numeran otra vez, para que siempre quede lugar para tarjetas nuevas.
+const MAX_ID: u64 = 10000000
+const FAR: u64 = 9000000
+
+/// Vuelve a contar los ids desde 1, sin cambiar el orden ni los cables.
+priv fn Doc.renumber(mut d: Doc) {
+    let now = std.Map.new<u64, u64>()
+    for i in 0..d.cards.len() { now.insert(d.cards[i].id, i + 1); d.cards[i].id = i + 1 }
+    for w in 0..d.wires.len() {
+        let (a, b) = (now.get_cloned(d.wires[w].a) ?? 0, now.get_cloned(d.wires[w].b) ?? 0)
+        d.wires[w] = Wire { a, b }
+    }
+    d.next = d.cards.len() + 1
+}
 
 /// Lee un lienzo. Rechaza archivos dañados en vez de abrirlos a medias.
 pub fn from_json(text: str) -> Doc fails { LoadError } {
     let s = try { std.json.decode<Saved>(text)? } catch { _ => fail LoadError.NotJson }
     if s.formato > FORMAT { fail LoadError.NewerFormat }
     let seen: std.Set<u64> = std.Set.new<u64>()
+    let top: u64 = 0
     for c in s.tarjetas {
         // `slot` se indexa por id: un id enorme en un archivo dañado pediría toda la RAM.
-        if c.id == 0 || c.id > 10000000 || !seen.insert(c.id) { fail LoadError.RepeatedId }
+        if c.id == 0 || c.id > MAX_ID || !seen.insert(c.id) { fail LoadError.RepeatedId }
+        for r in c.needs { if r.n > taller.reglas.TOP || r.n < 0 - taller.reglas.TOP { fail LoadError.HugeNumber } }
+        for r in c.sets { if r.n > taller.reglas.TOP || r.n < 0 - taller.reglas.TOP { fail LoadError.HugeNumber } }
+        if c.id > top { top = c.id }
     }
     for w in s.cables { if !seen.contains(w.a) || !seen.contains(w.b) { fail LoadError.LostWire } }
-    let d = Doc { cards: s.tarjetas.clone(), wires: s.cables.clone(), next: if s.siguiente > 0 && s.siguiente <= 10000000 { s.siguiente } else { 1 } }
+    let d = Doc { cards: s.tarjetas.clone(), wires: s.cables.clone(), next: if s.siguiente > 0 && s.siguiente <= MAX_ID { s.siguiente } else { 1 } }
+    if top >= FAR || d.next >= FAR { d.renumber() }
     d.reindex()
     d.rename()
     d

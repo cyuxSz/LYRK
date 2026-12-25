@@ -49,4 +49,3 @@ int32_t taller_make(const uint8_t *desc, uint64_t dn, const uint8_t *dir, uint64
 int32_t taller_make_state(void) { return 0; }
 void taller_make_stop(void) {}
 uint64_t taller_make_end(uint8_t *out, uint64_t cap) { (void)out; (void)cap; return 0; }
-int32_t taller_adopt(const uint8_t *png, uint64_t pn, const uint8_t *a, uint64_t an) { (void)png; (void)pn; (void)a; (void)an; return 0; }

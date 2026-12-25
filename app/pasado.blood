@@ -14,6 +14,8 @@ pub struct Past {
     rev: u64
     /// Ya se aseguró cómo estaba el archivo antes de tocarlo.
     begun: bool = false
+    /// Cómo estaba, mientras el historial no confirme que lo tiene.
+    before: Option<Vec<u8>> = .None
     /// Por qué no se pudo guardar la última; vacío si se pudo.
     pub problem: str = ""
 }
@@ -74,16 +76,24 @@ priv fn Past.keep_text(mut p: Past, doc: taller.modelo.Doc, text: str, name: str
     p.problem.clone()
 }
 
-/// La primera vez que se va a escribir sobre el archivo, guarda cómo estaba si no es ya la última versión.
+/// Antes de escribir sobre el archivo guarda cómo estaba, si no es ya la última versión. Si falla lo recuerda y lo intenta
+/// otra vez en el siguiente guardado: después de escribir ya solo queda en memoria.
 priv fn Past.begin(mut p: Past) needs { std.sys.Fs, std.sys.Clock } {
     if p.begun { return }
-    p.begun = true
     try {
-        let .Some(b) = taller.guardado.leer(p.path)? else { return }
+        if p.before is .None { p.before = taller.guardado.leer(p.path)? }
+        let .Some(b) = p.before.clone() else { p.begun = true; return }
         let l = versiones.listar(folder(p.path))?
-        if l.versiones.len() > 0 && l.versiones[0].huella == versiones.huella(b.view_of()) { return }
-        let doc = try { taller.modelo.from_json(std.text.from_utf8_lossy(b.view_of()))? } catch { _ => return }
-        if doc.cards.len() > 0 { p.problem = store(p.path, doc, b.view_of(), "") }
+        let kept = l.versiones.len() > 0 && l.versiones[0].huella == versiones.huella(b.view_of())
+        if !kept {
+            let doc = try { taller.modelo.from_json(std.text.from_utf8_lossy(b.view_of()))? } catch { _ => taller.modelo.Doc.new() }
+            if doc.cards.len() > 0 {
+                p.problem = store(p.path, doc, b.view_of(), "")
+                if p.problem.len > 0 { return }
+            }
+        }
+        p.begun = true
+        p.before = .None
     } catch { e => { p.problem = taller.guardado.motivo(e) } }
 }
 
@@ -103,6 +113,7 @@ pub fn Past.name(p: Past, id: u64, name: str) -> str needs { std.sys.Fs } {
 
 /// Al cerrar o cambiar de lienzo, ya guardado: una versión de cómo quedó, si cambió algo desde la última.
 pub fn Past.close(mut p: Past, doc: taller.modelo.Doc) needs { std.sys.Fs, std.sys.Clock } {
+    if p.before is .Some(_) { p.begin() }
     if doc.rev != p.rev { let _ = p.keep(doc, "") }
 }
 
