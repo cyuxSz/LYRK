@@ -34,6 +34,11 @@ priv fn is_name(s: str) -> bool {
     true
 }
 
+priv fn all_digits(s: str) -> bool {
+    for i in 0..s.len { let b = std.text.byte(s, i); if b < 48 || b > 57 { return false } }
+    s.len > 0
+}
+
 priv fn number(s: str) -> Option<i64> {
     if s == "sí" || s == "si" { return .Some(1) }
     if s == "no" { return .Some(0) }
@@ -57,7 +62,8 @@ priv fn parse(text: str, ops: Vec<str>) -> Option<Rule> {
 pub fn read(line: str) -> Line {
     let s = std.text.trim(line)
     if !std.text.starts_with(s, "[") || !std.text.ends_with(s, "]") || s.len < 3 { return .Text }
-    let s = std.text.trim(std.text.replace(std.text.replace(s, "[", ""), "]", ""))
+    let s = std.text.trim(s[1..s.len - 1])
+    if std.text.contains(s, "[") || std.text.contains(s, "]") { return .Text }
     if std.text.starts_with(s, "si ") {
         let c = std.text.trim(try { std.text.strip_prefix(s, "si ")? } catch { _ => return .Broken })
         if is_name(c) { return .Need { rule: Rule { v: c, op: "!=", n: 0 } } }
@@ -71,6 +77,8 @@ pub fn read(line: str) -> Line {
     if parse(s, ["=", "+", "-"]) is .Some(rule) { if rule.op == "=" || rule.n >= 0 { return .Set { rule } } }
     // «[suspira]» es una acotación; «[oro == 5]» es una regla mal escrita.
     for op in ["=", "+", "<", ">"] { if std.text.contains(s, op) { return .Broken } }
+    // «[oro - 5000000000]» se pasa del tope; «[mira - triste]» es texto.
+    try { if all_digits(std.text.trim(std.text.split_once(s, "-")?.after)) { return .Broken } } catch { _ => {} }
     .Text
 }
 
@@ -109,9 +117,14 @@ pub fn apply(sets: Vec<Rule>, mut vals: Vec<Value>) {
     }
 }
 
-/// Entre las dos cubren cualquier valor: si una no se cumple, la otra sí.
-pub fn opposite(a: Rule, b: Rule) -> bool {
-    if a.v != b.v || a.n != b.n { return false }
-    for p in [["=", "!="], ["<", ">="], [">", "<="]] { if (a.op == p[0] && b.op == p[1]) || (a.op == p[1] && b.op == p[0]) { return true } }
-    false
+/// Entre las dos cubren cualquier número entero: si una no se cumple, la otra sí.
+pub fn cover(a: Rule, b: Rule) -> bool {
+    if a.v != b.v { return false }
+    if a.op == "!=" { return holds([b.clone()], [Value { v: a.v.clone(), n: a.n }]) }
+    if b.op == "!=" { return cover(b, a) }
+    if a.op == ">" || a.op == ">=" { return if b.op == "<" || b.op == "<=" { cover(b, a) } else { false } }
+    if (a.op != "<" && a.op != "<=") || (b.op != ">" && b.op != ">=") { return false }
+    let most = if a.op == "<" { a.n - 1 } else { a.n }
+    let least = if b.op == ">" { b.n + 1 } else { b.n }
+    least <= most + 1
 }

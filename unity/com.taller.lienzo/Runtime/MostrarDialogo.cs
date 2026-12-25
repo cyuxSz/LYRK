@@ -53,7 +53,7 @@ namespace Taller
                 if (t.tipo == Tipo.Decision)
                 {
                     foreach (var s in abiertas) if (GUILayout.Button(s.texto)) Ir(s.id);
-                    if (abiertas.Count == 0) GUILayout.Label("Ninguna opción cumple su condición.");
+                    if (abiertas.Count == 0) GUILayout.Label("Esta decisión no tiene opciones que mostrar.");
                 }
                 else if (GUILayout.Button("Seguir", GUILayout.Width(120))) Ir(abiertas.Count > 0 ? abiertas[0].id : 0);
             }

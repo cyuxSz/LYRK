@@ -27,7 +27,7 @@ pub enum Fault {
     MayStop
     /// Pide una variable que ninguna tarjeta cambia.
     NeverSet
-    /// Un renglón entre corchetes que no es una regla.
+    /// Un renglón entre corchetes que no se tomó como regla.
     BadRule
 }
 
@@ -45,7 +45,7 @@ pub fn Fault.text(f: Fault) -> str {
         .NoEnd => "Desde aquí nunca se llega a un final"
         .MayStop => "Si nada se cumple, se queda sin salida"
         .NeverSet => "Pide una variable que nada cambia"
-        .BadRule => "Tiene una regla que no se entiende"
+        .BadRule => "Tiene una regla que el juego no lee"
     }
 }
 
@@ -96,7 +96,7 @@ pub fn open_ways(d: taller.modelo.Doc, id: u64, vals: Vec<taller.reglas.Value>) 
 /// Lo que valen las variables después de pasar por estas tarjetas.
 pub fn values(d: taller.modelo.Doc, path: Vec<u64>) -> Vec<taller.reglas.Value> {
     let out: Vec<taller.reglas.Value> = []
-    for id in path { if d.find(id) is .Some(i) { if is_script(d.cards[i].kind) { taller.reglas.apply(d.cards[i].sets, mut out) } } }
+    for id in path { if d.find(id) is .Some(i) { taller.reglas.apply(d.cards[i].sets, mut out) } }
     out
 }
 
@@ -129,30 +129,33 @@ priv fn flood(next: Vec<Vec<u64>>, from: Vec<u64>, mut seen: Vec<bool>) {
 
 /// Las salidas de un diálogo o decisión que dependen de condiciones: (hay alguna que nunca se usa, podría no abrirse ninguna).
 priv fn gates(d: taller.modelo.Doc, next: Vec<u64>) -> (bool, bool) {
-    // La primera sin condición, de arriba abajo: después de ella ya no se mira ninguna.
-    let free: Option<u64> = .None
-    for i in next {
-        if d.cards[i].needs.len() > 0 { continue }
-        if free is .Some(f) { if !above(d.cards[i], d.cards[f]) { continue } }
-        free = .Some(i)
-    }
-    if free is .Some(f) {
-        for i in next { if i != f && above(d.cards[f], d.cards[i]) { return (true, false) } }
-        return (false, false)
-    }
+    // La tarjeta donde ya se cubrió todo, de arriba abajo: la primera sin condición, o la de abajo de dos que se complementan.
+    let last: Option<u64> = .None
     for a in 0..next.len() {
-        if d.cards[next[a]].needs.len() != 1 { continue }
-        for b in 0..a { if d.cards[next[b]].needs.len() == 1 && taller.reglas.opposite(d.cards[next[a]].needs[0], d.cards[next[b]].needs[0]) { return (false, false) } }
+        let one = next[a]
+        if d.cards[one].needs.len() == 0 { last = sooner(d, last, one) }
+        if d.cards[one].needs.len() != 1 { continue }
+        for b in 0..a {
+            let two = next[b]
+            if d.cards[two].needs.len() == 1 && taller.reglas.cover(d.cards[one].needs[0], d.cards[two].needs[0]) { last = sooner(d, last, if above(d.cards[one], d.cards[two]) { two } else { one }) }
+        }
     }
-    (false, next.len() > 0)
+    let .Some(end) = last else { return (false, next.len() > 0) }
+    for i in next { if above(d.cards[end], d.cards[i]) { return (true, false) } }
+    (false, false)
+}
+
+priv fn sooner(d: taller.modelo.Doc, now: Option<u64>, i: u64) -> Option<u64> {
+    if now is .Some(n) { if above(d.cards[n], d.cards[i]) { return now } }
+    .Some(i)
 }
 
 priv fn above(a: taller.modelo.Card, b: taller.modelo.Card) -> bool { a.y < b.y || (a.y == b.y && a.id < b.id) }
 
-/// Algún renglón parece una regla y no lo es.
-priv fn broken(body: str) -> bool {
+/// Algún renglón del texto parece una regla: está mal escrita, o se escribió cuando la tarjeta aún no era del guion.
+priv fn unread(body: str) -> bool {
     if !std.text.contains(body, "[") { return false }
-    for line in std.text.split(body, "\n") { if taller.reglas.read(line) is .Broken { return true } }
+    for line in std.text.split(body, "\n") { if !(taller.reglas.read(line) is .Text) { return true } }
     false
 }
 
@@ -229,7 +232,7 @@ pub fn review(d: taller.modelo.Doc) -> Review {
         }
         if stuck { out.issues.push(Issue { id, what: .MayStop }) }
         for r in d.cards[i].needs { if !known.contains(r.v) { out.issues.push(Issue { id, what: .NeverSet }); break } }
-        if broken(d.cards[i].title) || broken(d.cards[i].body) { out.issues.push(Issue { id, what: .BadRule }) }
+        if unread(d.cards[i].title) || unread(d.cards[i].body) { out.issues.push(Issue { id, what: .BadRule }) }
         if option[i] && d.cards[i].title.len == 0 { out.issues.push(Issue { id, what: .BlankChoice }) }
         if astray[i] { out.issues.push(Issue { id, what: .Out }) }
         if voices[i] > 1 { out.issues.push(Issue { id, what: .TwoVoices }) }

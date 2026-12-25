@@ -34,7 +34,8 @@ test "las reglas se leen con o sin espacios y lo demás sigue siendo texto" {
     assert text_of("[si oro>=5]") == "si oro >= 5" && text_of("[si oro != 5]") == "si oro != 5" && text_of("[si oro < 5]") == "si oro < 5"
     assert text_of("[si canción]") == "si canción" && text_of("[si no canción]") == "si no canción"
     assert text_of("[suspira]") == "texto" && text_of("oro = 5") == "texto" && text_of("[]") == "texto" && text_of("[mira - triste]") == "texto"
-    assert text_of("[oro == 5]") == "mal" && text_of("[mi oro = 5]") == "mal" && text_of("[oro = 5000000000]") == "mal" && text_of("[si oro >]") == "mal" && text_of("[5oro = 1]") == "mal"
+    assert text_of("[oro == 5]") == "mal" && text_of("[mi oro = 5]") == "mal" && text_of("[oro = 5000000000]") == "mal" && text_of("[si oro >]") == "mal" && text_of("[5oro = 1]") == "mal" && text_of("[oro - 5000000000]") == "mal"
+    assert text_of("[o[r]o = 5]") == "texto"
 }
 
 test "escribir reglas las separa del texto, volver a abrir las muestra y deshacer las quita" {
@@ -123,6 +124,51 @@ test "sin reglas el lienzo se guarda en el formato anterior, y con reglas vuelve
     assert old.cards[0].body == "[oro = 5]" && old.cards[0].sets.len() == 0
 }
 
+test "dos condiciones que cubren todos los enteros no dejan la historia parada" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let a = write(mut s, "dialogo", 0.0, "Guardia\n[oro = 3]")
+    let one = write(mut s, "dialogo", 100.0, "Uno")
+    let two = write(mut s, "dialogo", 200.0, "Dos")
+    s.doc.toggle_wire(a, two)
+    s.doc.toggle_wire(a, one)
+    for p in [["oro < 5", "oro > 4"], ["oro >= 2", "oro < 8"], ["oro = 1", "oro != 1"], ["oro != 1", "oro < 3"], ["oro <= 4", "oro >= 5"]] {
+        s.finish_edit(one, "Uno\n[si ${p[0]}]")
+        s.finish_edit(two, "Dos\n[si ${p[1]}]")
+        assert !has(s, a, .MayStop) && !has(s, a, .Split)
+    }
+    for p in [["oro < 5", "oro > 5"], ["oro != 1", "oro > 3"], ["oro > 1", "oro > 2"], ["oro = 1", "oro = 2"], ["oro < 5", "llave >= 5"]] {
+        s.finish_edit(one, "Uno\n[si ${p[0]}]")
+        s.finish_edit(two, "Dos\n[si ${p[1]}]")
+        assert has(s, a, .MayStop)
+    }
+    // Debajo de dos que lo cubren todo ya no se llega.
+    s.finish_edit(one, "Uno\n[si oro]")
+    s.finish_edit(two, "Dos\n[si no oro]")
+    let three = write(mut s, "dialogo", 300.0, "Tres")
+    s.doc.toggle_wire(a, three)
+    assert has(s, a, .Split) && !has(s, a, .MayStop)
+}
+
+test "en una nota los corchetes son texto, y al pasarla al guion se avisa" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let id = write(mut s, "nota", 0.0, "Presupuesto\n[oro = 10]")
+    assert s.doc.cards[0].body == "[oro = 10]" && s.doc.cards[0].sets.len() == 0
+    s.doc.set_kind([id], "dialogo")
+    assert has(s, id, .BadRule)
+    s.finish_edit(id, s.edit_text(0))
+    assert s.doc.cards[0].body == "" && s.doc.cards[0].sets.len() == 1 && !has(s, id, .BadRule)
+}
+
+test "una decisión con todo cerrado detiene el recorrido, como en Unity" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let a = write(mut s, "decision", 0.0, "Puerta")
+    let b = write(mut s, "dialogo", 100.0, "Abrir\n[si llave]")
+    s.doc.toggle_wire(a, b)
+    taller.vista.update(mut s, .Play { w: 1280.0, h: 800.0 })
+    taller.vista.update(mut s, .Step { n: 0, w: 1280.0, h: 800.0 })
+    assert s.path.len() == 1
+}
+
 test "una variable no pasa de su tope" {
     let vals: Vec<taller.reglas.Value> = []
     let add = taller.reglas.Rule { v: "n", op: "+", n: 900000000 }
@@ -138,9 +184,14 @@ priv fn hear(mut s: taller.vista.App, move msg: taller.vista.Msg, move cmds: ui.
 }
 
 test "con variables y opciones ocultas el recorrido cabe en la ventana más chica" {
+    for many in [4u64, 5, 12] { assert fits(many) }
+}
+
+/// El cuadro del recorrido, con `many` opciones y una oculta, deja libre «Recorrer» en la barra.
+priv fn fits(many: u64) -> bool {
     let s = taller.vista.App.new(taller.modelo.Doc.new())
     let fork = write(mut s, "decision", 0.0, "¿A dónde vamos ahora que se hizo de noche y nadie contesta? ¿A dónde vamos ahora que se hizo de noche y nadie contesta? ¿A dónde vamos ahora que se hizo de noche y nadie contesta?\n[oro = 5]")
-    for n in 0..12u64 { let to = write(mut s, "dialogo", 200.0 + n.to_f32() * 200.0, if n == 0 { "Camino\n[si oro > 9]" } else { "Camino" }); s.doc.toggle_wire(fork, to) }
+    for n in 0..many { let to = write(mut s, "dialogo", 200.0 + n.to_f32() * 200.0, if n == 0 { "Camino\n[si oro > 9]" } else { "Camino" }); s.doc.toggle_wire(fork, to) }
     taller.vista.update(mut s, .Play { w: 760.0, h: 480.0 })
     let sh = ui.Window.headless(.Dark)
     let text = ui.OutlineText {}
@@ -149,5 +200,5 @@ test "con variables y opciones ocultas el recorrido cabe en la ventana más chic
     let _ = w.step_with(s, mut sh, text, taller.vista.draw)
     w.input_with(mut s, .Down { x: 369.0, y: 20.0 }, taller.vista.draw, hear)
     w.input_with(mut s, .Up { x: 369.0, y: 20.0 }, taller.vista.draw, hear)
-    assert s.path.len() == 0
+    s.path.len() == 0
 }

@@ -178,7 +178,7 @@ priv fn inset(shape: u64) -> (f32, f32) {
     match shape { 1 => (26.0, 14.0), 2 => (40.0, 26.0), 3 => (54.0, 32.0), _ => (14.0, 12.0) }
 }
 
-/// El primer renglón es el título y el resto el texto. Las reglas entre corchetes se separan de los dos.
+/// El primer renglón es el título y el resto el texto. En el guion, las reglas entre corchetes se separan de los dos.
 pub fn App.finish_edit(mut s: App, id: u64, text: str) {
     if s.doc.find(id) is .Some(i) {
         let old = s.doc.cards[i].clone()
@@ -187,8 +187,9 @@ pub fn App.finish_edit(mut s: App, id: u64, text: str) {
         let title = ""
         let body = ""
         let rows: u64 = 0
+        let script = taller.guion.is_script(old.kind)
         for line in std.text.split(text, "\n") {
-            match taller.reglas.read(line) {
+            match if script { taller.reglas.read(line) } else { taller.reglas.Line.Text } {
                 .Need { rule } => { needs.push(rule.clone()); continue }
                 .Set { rule } => { sets.push(rule.clone()); continue }
                 _ => {}
@@ -397,7 +398,7 @@ priv fn App.command(mut s: App, msg: Msg) {
             let now = s.path[s.path.len() - 1]
             let .Some(i) = s.doc.find(now) else { return }
             let ways = taller.guion.open_ways(s.doc, now, taller.guion.values(s.doc, s.path))
-            if s.doc.cards[i].kind == "decision" && ways.len() > 0 { if n < ways.len() && n < CHOICES { s.visit(ways[n], w, h) } }
+            if s.doc.cards[i].kind == "decision" { if n < ways.len() && n < CHOICES { s.visit(ways[n], w, h) } }
             else if n == 0 { s.visit(if ways.len() > 0 { ways[0] } else { 0u64 }, w, h) }
         }
         .Back { w, h } => {
@@ -986,7 +987,10 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
             // Con el lienzo alejado, el cuadro donde se escribe es más grande que la tarjeta.
             let low_edge = high(y + ch, y + ch / 2.0 + taller.modelo.CARD_H / 2.0)
             let wide = v.measure_text(HINT, ui.Font.sized(12.0, taller.letra.TEXT)) + 24.0
-            v.row("pista", ending(x + cw / 2.0 + wide / 2.0, low_edge + 8.0 + 30.0)) { mut v =>
+            // Si abajo no cabe, va arriba de la tarjeta.
+            let down = if low_edge + 46.0 <= h { low_edge + 38.0 } else { high(BAR + 38.0, low(h - 8.0, y + ch / 2.0 - high(ch, taller.modelo.CARD_H) / 2.0 - 8.0)) }
+            let right = high(wide + 8.0, low(w - 8.0, x + cw / 2.0 + wide / 2.0))
+            v.row("pista", ending(right, down)) { mut v =>
                 v.row("p", ui.Box { w: .Fixed(wide), h: .Fixed(30.0), align: .Center, justify: .Center, style: panel }) { mut v => v.text("t", HINT, small) }
             }
         } }
@@ -1135,7 +1139,9 @@ priv fn draw_play(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
     let rows: Vec<str> = []
     wrap(mut v, mut rows, text, font, room)
     // En la ventana más chica deben caber el texto, las opciones y los botones.
-    let most: u64 = if fork && ways.len() > 4 { if state.len > 0 || shut > 0 { 2 } else { 3 } } else { 6 }
+    let most: u64 = if fork && ways.len() > 4 { if state.len > 0 || shut > 0 { 2 } else { 3 } } else {
+        6 - (if state.len > 0 { 1u64 } else { 0u64 }) - (if shut > 0 { 1u64 } else { 0u64 }) - (if fork && ways.len() == 4 { 1u64 } else { 0u64 })
+    }
     v.col("recorrido", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: .xy(0.0, 16.0) }) { mut v =>
         v.col("cuadro", ui.Box { w: .Fixed(wide), h: .Hug, gap: 6.0, pad: .xy(18.0, 14.0), style: panel }) { mut v =>
             v.text_box("quien", title, .Fixed(room), .Fixed(20.0), who)
