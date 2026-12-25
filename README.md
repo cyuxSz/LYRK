@@ -1,7 +1,7 @@
 # Lyrk
 
 Lienzo para planear juegos: personajes, diálogos y decisiones en tarjetas unidas por cables, que Unity lee y actualiza
-solo. Es una app de escritorio ligera escrita en [Blood](https://github.com/anomalyco/blood) 0.0.22. Está en desarrollo
+solo. Es una app de escritorio ligera escrita en [Blood](https://github.com/anomalyco/blood) 0.0.23. Está en desarrollo
 y por ahora solo funciona en Windows.
 
 ## Qué hace hoy
@@ -39,7 +39,7 @@ app (lienzo) ──▶ lienzo.json + personajes/*.png ──▶ paquete de Unity
 | `fuentes/` | Las letras de la app. Debe ir junto a `lyrk.exe` |
 | `personajes/` | Genera la hoja y la convierte en pixel art con transparencia |
 | `unity/com.taller.lienzo/` | Paquete para Unity 6000.3. Su [guía](unity/com.taller.lienzo/README.md) explica cómo usarlo |
-| `parches/` | Cambios que Blood 0.0.22 necesita para la ventana en Windows |
+| `parches/` | Cambios que Blood 0.0.23 necesita para la ventana en Windows |
 
 El lienzo solo pasa datos: nunca escribe en tu proyecto de Unity ni ejecuta el juego.
 
@@ -55,8 +55,8 @@ Python con Pillow y NumPy.
 ./construir.sh medir      # cuánto tarda con 5,000 tarjetas, sin ventana
 ```
 
-La primera vez, `preparar.sh` descarga Blood 0.0.22 a `blood/`, comprueba que sea exactamente la versión esperada y le
-aplica los parches. Pesa unos 120 MB. Para usar otro Blood 0.0.22 ya preparado, indica su carpeta en `BLOOD_DIR`.
+La primera vez, `preparar.sh` descarga Blood 0.0.23 a `blood/`, comprueba que sea exactamente la versión esperada y le
+aplica los parches. Pesa unos 120 MB. Para usar otro Blood 0.0.23 ya preparado, indica su carpeta en `BLOOD_DIR`.
 
 En Linux se puede revisar, probar y compilar, pero faltan partes de la ventana y crear personajes.
 
