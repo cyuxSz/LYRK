@@ -13,7 +13,7 @@ priv fn ruido(n: u64, semilla: u64) -> Vec<u8> {
 }
 
 priv fn falla(carpeta: str, id: u64) -> Option<versiones.Falla> needs { std.sys.Fs } {
-    try { let _ = versiones.leer(carpeta, id)?; .None } catch { std.sys.IoError { .. } => .None, f: versiones.Falla => .Some(f) }
+    try { let _ = versiones.leer(carpeta, id)?; .None } catch { std.sys.IoError { .. } => .None, f => .Some(f) }
 }
 
 test "se guardan, se listan de la más nueva a la más vieja y se leen iguales" {
@@ -47,7 +47,7 @@ test "poner y quitar el nombre conserva el contenido" {
         assert versiones.nombrar("h", a.id, "Buena")?.nombre == "Buena"
         assert versiones.listar("h")?.versiones[0].nombre == "Buena" && texto(versiones.leer("h", a.id)?) == "hola"
         assert versiones.nombrar("h", a.id, "")?.nombre == "" && versiones.listar("h")?.versiones[0].resumen == "r"
-        let falta = try { let _ = versiones.nombrar("h", 7, "x")?; false } catch { std.sys.IoError { .. } => false, f: versiones.Falla => f == .NoEsta }
+        let falta = try { let _ = versiones.nombrar("h", 7, "x")?; false } catch { std.sys.IoError { .. } => false, f => f == .NoEsta }
         assert falta
     }
 }
@@ -74,7 +74,7 @@ test "el tope de espacio se respeta y lleno de versiones con nombre avisa sin bo
         assert l.versiones.len() == 4 && l.versiones[3].nombre == "Fija"
         for n in 20..23u64 { let _ = versiones.guardar("h", ruido(2000, n * 7919).view_of(), "F$n", "", 0, topes)? }
         let antes = versiones.listar("h")?.versiones
-        let lleno = try { let _ = versiones.guardar("h", ruido(4000, 5).view_of(), "Otra", "", 0, topes)?; false } catch { std.sys.IoError { .. } => false, f: versiones.Falla => f == .Lleno }
+        let lleno = try { let _ = versiones.guardar("h", ruido(4000, 5).view_of(), "Otra", "", 0, topes)?; false } catch { std.sys.IoError { .. } => false, f => f == .Lleno }
         assert lleno && versiones.listar("h")?.versiones == antes
     }
 }
@@ -82,8 +82,8 @@ test "el tope de espacio se respeta y lleno de versiones con nombre avisa sin bo
 test "un archivo dañado no estorba a los demás, no se borra ni se pisa" {
     provide { std.sys.MemFs } {
         let topes = versiones.Topes { sueltas: 2 }
-        let a = versiones.guardar("h", b"primera versión", "", "", 1, topes)?
-        let b = versiones.guardar("h", b"segunda versión", "", "", 2, topes)?
+        let a = versiones.guardar("h", b"primera version", "", "", 1, topes)?
+        let b = versiones.guardar("h", b"segunda version", "", "", 2, topes)?
         let sano = std.sys.Fs.read("h/${b.id}.version")?
         // Cualquier byte cambiado o cualquier corte se nota al leer, y nada truena.
         for i in 0..sano.len() {
@@ -116,8 +116,8 @@ test "un corte a medio guardar deja las versiones como estaban y sus restos se l
     provide { std.sys.MemFs } {
         let a = versiones.guardar("h", b"antes", "", "", 1, T)?
         provide { SinRenombrar } {
-            let ok = try { let _ = versiones.guardar("h", b"nueva", "", "", 2, T)?; true } catch { std.sys.IoError { .. } => false, _: versiones.Falla => true }
-            let puesto = try { let _ = versiones.nombrar("h", a.id, "Nombre")?; true } catch { std.sys.IoError { .. } => false, _: versiones.Falla => true }
+            let ok = try { let _ = versiones.guardar("h", b"nueva", "", "", 2, T)?; true } catch { std.sys.IoError { .. } => false, _ => true }
+            let puesto = try { let _ = versiones.nombrar("h", a.id, "Nombre")?; true } catch { std.sys.IoError { .. } => false, _ => true }
             assert !ok && !puesto
         }
         assert versiones.listar("h")?.versiones == [a] && texto(versiones.leer("h", a.id)?) == "antes"
@@ -132,7 +132,7 @@ test "dos ventanas no guardan a la vez" {
     provide { std.sys.MemFs } {
         let a = versiones.guardar("h", b"a", "", "", 1, T)?
         let .Some(t) = std.sys.Fs.try_lock_path("h/turno")? else { assert false; return }
-        let ocupado = try { let _ = versiones.guardar("h", b"b", "", "", 2, T)?; false } catch { std.sys.IoError { .. } => false, f: versiones.Falla => f == .Ocupado }
+        let ocupado = try { let _ = versiones.guardar("h", b"b", "", "", 2, T)?; false } catch { std.sys.IoError { .. } => false, f => f == .Ocupado }
         t.release()
         assert ocupado && versiones.listar("h")?.versiones == [a]
         let _ = versiones.guardar("h", b"b", "", "", 2, T)?
