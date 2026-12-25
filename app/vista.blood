@@ -139,8 +139,6 @@ pub struct Picture {
     pub frames: Vec<ui.ImageId> = []
     pub ms: u64 = 0
     pub paper: Option<taller.buscar.Paper> = .None
-    /// Un modelo 3D al que aún le faltan cuadros por dibujar.
-    pub solid: Option<taller.solido.Model> = .None
     /// Lo que se ve de un documento en su tarjeta.
     pub peek: str = ""
     pub at: u64 = 0
@@ -228,19 +226,16 @@ pub fn App.needs_clock(s: App) -> bool { s.stale || s.editing != 0 || s.work.len
 pub fn App.moving(s: App) -> u64 {
     if !s.front || s.cam.zoom() < TEXT_ZOOM || s.path.len() > 0 { return 0 }
     let ms: u64 = 0
-    for p in s.pictures { if p.lively() && (ms == 0 || p.ms < ms) { ms = p.ms } }
+    for p in s.pictures { if p.frames.len() > 1 && (ms == 0 || p.ms < ms) { ms = p.ms } }
     if ms == 0 { return 0 }
     // Lo que alcanza a cubrir una pantalla grande desde la esquina de la vista.
     let (w, h) = (3840.0 / s.cam.zoom(), 2160.0 / s.cam.zoom())
     for c in s.doc.cards {
         if c.sheet.len == 0 || c.x + taller.modelo.CARD_W < s.cam.x || c.y + taller.modelo.CARD_H < s.cam.y || c.x > s.cam.x + w || c.y > s.cam.y + h { continue }
-        if s.picture(c.sheet) is .Some(i) { if s.pictures[i].lively() { return ms } }
+        if s.picture(c.sheet) is .Some(i) { if s.pictures[i].frames.len() > 1 { return ms } }
     }
     0
 }
-
-/// Tiene varios cuadros y ya están todos.
-priv fn Picture.lively(p: Picture) -> bool { p.frames.len() > 1 && p.solid is .None }
 
 /// Vuelve al primer cuadro.
 pub fn Picture.restart(mut p: Picture) { p.at = 0; p.wait = 0 }
@@ -249,7 +244,7 @@ pub fn Picture.restart(mut p: Picture) { p.at = 0; p.wait = 0 }
 priv fn App.beat(mut s: App, ms: u64) {
     for i in 0..s.pictures.len() {
         let n = s.pictures[i].frames.len()
-        if !s.pictures[i].lively() || s.pictures[i].ms == 0 { continue }
+        if n < 2 || s.pictures[i].ms == 0 { continue }
         s.pictures[i].wait += ms
         while s.pictures[i].wait >= s.pictures[i].ms { s.pictures[i].wait -= s.pictures[i].ms; s.pictures[i].at += 1 }
         s.pictures[i].at = s.pictures[i].at % n
@@ -432,6 +427,9 @@ priv fn react(mut s: App, msg: Msg) {
             s.stale = false
             if s.doc.rev == s.seen_rev { s.calm += 1 } else { s.seen_rev = s.doc.rev; s.calm = 0 }
         }
+        // Los relojes no son acciones: no cierran el texto que se está escribiendo.
+        .Beat { ms } => s.beat(ms)
+        .Look => { s.look = true }
         .Window { what } => { s.editing = 0; s.list = .None; s.ask = what }
         .Down { x, y, left, twice, shift } => {
             if !(s.drag is .None) { return }
@@ -551,9 +549,7 @@ priv fn App.command(mut s: App, msg: Msg) {
             if older { if s.first + by < s.lines() { s.first += by } } else { s.first = if s.first > by { s.first - by } else { 0 } }
         }
         .Name { id } => { s.named = id; s.editing = NAMING }
-        .Beat { ms } => s.beat(ms)
         .Seek => { s.list = .Find; s.first = 0; s.named = SEEK; s.editing = NAMING; if s.query.len > 0 { s.seek() } }
-        .Look => { s.look = true }
         .Bare => {
             s.editing = 0
             if s.picked.len() == 1 { if s.doc.find(s.picked[0]) is .Some(i) {
@@ -1622,7 +1618,7 @@ priv fn draw_kinds(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
             entry(mut v, t, "personaje", .Person, t.edges[6], "Personaje", .Create { n: 1, w, h })
             entry(mut v, t, "dialogo", .Bubble, t.edges[1], "Diálogo", .Create { n: 2, w, h })
             entry(mut v, t, "decision", .Shape { n: 3 }, t.edges[3], "Decisión", .Create { n: 3, w, h })
-            if hero || room { entry(mut v, t, "hoja", .Plus, t.text, if hero { "Hoja PNG…" } else { "Imagen o 3D…" }, .Window { what: .Sheet }) }
+            if hero || room { entry(mut v, t, "hoja", .Plus, t.text, if hero { "Hoja PNG…" } else { "Imagen PNG…" }, .Window { what: .Sheet }) }
             if room && !hero { entry(mut v, t, "papel", .Page, t.text, "Documento…", .Window { what: .Paper }) }
             if !bare {
                 entry(mut v, t, "archivo", .Max, t.text, "Ver archivo", .Window { what: .Reveal })

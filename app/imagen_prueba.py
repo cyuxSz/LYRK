@@ -5,7 +5,7 @@ import ctypes, json, sys, tempfile, time
 from ctypes import wintypes as w
 from pathlib import Path
 from PIL import Image, ImageGrab
-from ventana_prueba import abrir, comprueba, espera, u
+from ventana_prueba import abrir, comprueba, escribir, espera, u, ventana
 
 CLOSE = 0x10
 
@@ -52,6 +52,9 @@ def prueba():
             espera("el segundo cuadro", lambda: hay(h, ROSA))
             espera("que vuelva a empezar", lambda: hay(h, VERDE))
             comprueba(True, "el sprite se mueve")
+            escribir(p.pid, h, "Hola")
+            time.sleep(2.5)
+            comprueba(ventana(p.pid, "TallerTexto"), "se puede escribir mientras el sprite se mueve")
 
             # A medio guardar sigue la anterior.
             entero = (arte / "a.png").read_bytes()
@@ -64,6 +67,7 @@ def prueba():
             comprueba(True, "al editar el archivo la tarjeta se actualiza sola")
             u.PostMessageW(h, CLOSE, 0, 0)
             comprueba(p.wait(20) == 0, "cierra bien")
+            comprueba("Hola" in lienzo.read_text("utf-8"), "lo escrito quedó guardado")
         finally:
             if p.poll() is None:
                 p.kill()

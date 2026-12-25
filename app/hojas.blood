@@ -1,4 +1,4 @@
-/// Archivos de las tarjetas: una PNG suelta, una hoja de sprites con el JSON que la acompaña, un modelo 3D o un documento de texto.
+/// Archivos de las tarjetas: una PNG suelta, una hoja de sprites con el JSON que la acompaña o un documento de texto.
 /// Aquí se leen, se recortan y se nota si cambiaron en el disco; subirlas a la GPU es de `main`.
 namespace taller.hojas
 
@@ -65,12 +65,6 @@ priv fn cut(full: image.Image, x0: u64, w: u64, h: u64, up: u64, down: u64) -> i
     image.Image { w: ow.to_u32(), h: oh.to_u32(), pixels: move out }
 }
 
-/// El modelo de un GLB, o `None` si no se puede leer o mostrar.
-pub fn solid(path: str) -> Option<taller.solido.Model> needs { std.sys.Fs } {
-    let b = try { std.sys.Fs.read(path)? } catch { _ => return .None }
-    taller.solido.read(b.view_of())
-}
-
 /// La imagen lista para subirse, o `None` si no se puede leer; por ejemplo, si otro programa la está guardando.
 pub fn load(path: str) -> Option<Strip> needs { std.sys.Fs } {
     let full = try { let b = std.sys.Fs.read(path)?; image.decode(b.view_of(), image.Caps.default())? } catch { _ => return .None }
@@ -104,9 +98,6 @@ pub fn load(path: str) -> Option<Strip> needs { std.sys.Fs } {
     for n in 0..count { frames.push(cut(full, (from + n) * w, w, h, up, down)) }
     .Some(Strip { frames: move frames, ms: if ms < 40 { 40 } else { ms } })
 }
-
-/// Termina en .glb.
-pub fn is_solid(path: str) -> bool { std.text.ends_with(std.text.ascii_lower_str(path), ".glb") }
 
 /// Termina en .md o .txt.
 pub fn is_paper(path: str) -> bool {
