@@ -82,16 +82,14 @@ pub fn Doc.find(d: Doc, id: u64) -> Option<u64> {
 priv fn Doc.reindex(mut d: Doc) {
     let top: u64 = 0
     for c in d.cards { if c.id > top { top = c.id } }
-    d.slot.clear()
-    for _ in 0..top + 1 { d.slot.push(0) }
+    d.slot = std.Vec.filled<u64>(top + 1, 0)
     for i in 0..d.cards.len() { let id = d.cards[i].id; d.slot[id] = i + 1 }
     if top >= d.next { d.next = top + 1 }
 }
 
 /// Rehace `voice`. Va después de cada cambio, así dibujar no busca entre todos los cables.
 priv fn Doc.rename(mut d: Doc) {
-    d.voice.clear()
-    for _ in 0..d.slot.len() { d.voice.push(0) }
+    d.voice = std.Vec.filled<u64>(d.slot.len(), 0)
     for w in d.wires {
         if w.b >= d.voice.len() || d.voice[w.b] != 0 { continue }
         if d.find(w.a) is .Some(i) { if d.cards[i].kind == "personaje" { d.voice[w.b] = w.a } }

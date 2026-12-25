@@ -169,3 +169,39 @@ test "borrar cientos de tarjetas quita solo sus cables, y deshacer los devuelve"
     assert d.redo_step()
     assert d.cards.len() == 300 && d.wires.len() == 298
 }
+
+priv fn azar(mut x: u64) -> u64 { x = (x * 1103515245 + 12345) % 2147483648; x / 65536 }
+
+test "mil pasos al azar no pierden tarjetas ni cables, y el archivo se vuelve a abrir igual" {
+    for seed in 1..5u64 {
+        let x = seed * 7919
+        let d = taller.modelo.Doc.new()
+        for n in 0..1000u64 {
+            let ids: Vec<u64> = []
+            for _ in 0..azar(mut x) % 5 {
+                let id = azar(mut x) % 60
+                if !ids.contains(id) { ids.push(id) }
+            }
+            let what = azar(mut x) % 10
+            if what < 3 { let _ = d.add(azar(mut x) % 4, 0, n.to_f32(), 5.0, "t$n") }
+            else if what == 3 { d.remove(ids) }
+            else if what == 4 { let _ = d.duplicate(ids) }
+            else if what == 5 { let _ = d.undo_step() }
+            else if what == 6 { let _ = d.redo_step() }
+            else if what == 7 { d.set_kind(ids, taller.modelo.KINDS[azar(mut x) % 4]) }
+            else if what == 8 { d.nudge(ids, 3.0, 1.0); d.commit_move(ids, 3.0, 1.0) }
+            else { d.toggle_wire(azar(mut x) % 60, azar(mut x) % 60) }
+        }
+        let last = d.to_json()
+        let steps: u64 = 0
+        while d.undo_step() { steps += 1 }
+        for _ in 0..steps { assert d.redo_step() }
+        for i in 0..d.cards.len() { assert d.find(d.cards[i].id) is .Some(j) && j == i }
+        let again = try { taller.modelo.from_json(last)? } catch { _ => taller.modelo.Doc.new() }
+        assert steps > 0 && again.to_json() == last
+        // Rehacer puede cambiar el orden de las tarjetas, pero no lo que dicen ni sus cables.
+        assert d.cards.len() > 0 && d.cards.len() == again.cards.len() && d.wires.len() == again.wires.len()
+        for c in d.cards { assert again.find(c.id) is .Some(j) && again.cards[j] == c }
+        for w in d.wires { assert again.wires.contains(w) }
+    }
+}

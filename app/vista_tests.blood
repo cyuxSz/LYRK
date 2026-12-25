@@ -276,6 +276,8 @@ test "un lienzo de 5,000 tarjetas cabe en el cuadro a cualquier distancia" {
         w.prefer(.Instant)
         let _ = w.step_with(s, mut sh, text, taller.vista.draw)
         assert sh.core.fb.quads.len() <= 4096 && sh.core.fb.strokes.len() <= 4096 && sh.core.fb.tris.len() <= 4096
+        // De lejos las cajas seguidas comparten nodo: hay menos nodos que tarjetas y no falta ninguna.
+        if step == taller.modelo.MIN_STEP { assert w.slab.v.decl.len() < 5000 && sh.core.fb.quads.len() > 3500 }
     }
 }
 
