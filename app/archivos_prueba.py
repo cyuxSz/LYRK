@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
             time.sleep(0.25)
         comprueba(len(vistos) > 3, "el modelo gira en su tarjeta")
         foto(h, "10-archivos")
-        tocar(h, 735, 672)  # La lupa.
+        tocar(h, 801, 672)  # La lupa.
         caja = espera("el campo del buscador", lambda: ventana(p.pid, "TallerTexto"))
         campo = u.FindWindowExW(caja, None, "EDIT", None)
         for c in "cancion":
