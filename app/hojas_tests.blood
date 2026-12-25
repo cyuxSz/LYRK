@@ -104,7 +104,11 @@ test "los sprites se mueven solo si se pueden ver" {
 test "cada cuadro dura lo suyo y al final vuelve a empezar" {
     let s = app()
     let seen: Vec<u64> = []
+    s.editing = 1
     for _ in 0..7u64 { taller.vista.update(mut s, .Beat { ms: 60 }); seen.push(s.pictures[0].at) }
+    taller.vista.update(mut s, .Look)
+    // Se puede escribir mientras algo se mueve.
+    assert s.editing == 1 && s.look
     assert seen == [0, 1, 1, 2, 2, 0, 0]
     s.pictures[0].restart()
     assert s.pictures[0].at == 0
