@@ -22,7 +22,7 @@ test "se guardan, se listan de la más nueva a la más vieja y se leen iguales" 
         let a = versiones.guardar("d/h", b"uno", "Mi \"versión\"\nbuena", "1 tarjeta nueva", 10, T)?
         let b = versiones.guardar("d/h", b"", "", "", 5, T)?
         let l = versiones.listar("d/h")?
-        assert l.versiones == [b, a] && l.danadas == 0
+        assert l.versiones == [b.clone(), a.clone()] && l.danadas == 0
         assert a.nombre == "Mi \"versión\" buena" && a.resumen == "1 tarjeta nueva" && a.fecha == 10 && a.bytes == 3
         assert texto(versiones.leer("d/h", a.id)?) == "uno" && versiones.leer("d/h", b.id)?.len() == 0
         assert falla("d/h", 99) == .Some(.NoEsta)
@@ -120,7 +120,7 @@ test "un corte a medio guardar deja las versiones como estaban y sus restos se l
             let puesto = try { let _ = versiones.nombrar("h", a.id, "Nombre")?; true } catch { std.sys.IoError { .. } => false, _ => true }
             assert !ok && !puesto
         }
-        assert versiones.listar("h")?.versiones == [a] && texto(versiones.leer("h", a.id)?) == "antes"
+        assert versiones.listar("h")?.versiones == [a.clone()] && texto(versiones.leer("h", a.id)?) == "antes"
         assert std.sys.Fs.list("h")?.len() > 2
         let _ = versiones.guardar("h", b"nueva", "", "", 2, T)?
         // Quedan las dos versiones y el archivo del turno.
