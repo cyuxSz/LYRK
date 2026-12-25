@@ -1,0 +1,72 @@
+namespace taller.buscar_tests
+
+priv fn doc() -> taller.modelo.Doc {
+    let d = taller.modelo.Doc.new()
+    for (t, b) in [("Canción del río", "Suena lejos"), ("Puerta", "Se abre con la\nCANCION vieja"), ("Año nuevo", ""), ("Notas", "")] {
+        let id = d.add(0, 0, 0.0, 0.0, t)
+        let old = d.cards[(id - 1)].clone()
+        d.edit(taller.modelo.Card { body: b.clone(), ..old }, false)
+    }
+    let old = d.cards[3].clone()
+    d.edit(taller.modelo.Card { sheet: "recursos/ideas.md", ..old }, false)
+    d
+}
+
+priv fn paper(path: str, text: str) -> taller.buscar.Paper { taller.buscar.Paper { path: path.clone(), text: text.clone(), flat: taller.buscar.plain(text) } }
+
+test "encuentra sin acentos ni mayúsculas, primero los nombres y al final los documentos" {
+    let papers: Vec<taller.buscar.Paper> = [paper("recursos/ideas.md", "# Ideas\n\nLa canción la canta Amarie")]
+    let hits = taller.buscar.search(doc(), papers, " Canción ")
+    assert hits.len() == 3
+    assert hits[0].id == 1 && hits[0].at == .Title && hits[0].line == "Suena lejos"
+    assert hits[1].id == 2 && hits[1].at == .Body && hits[1].line == "CANCION vieja"
+    assert hits[2].id == 4 && hits[2].at == .Paper && hits[2].line == "La canción la canta Amarie"
+    assert taller.buscar.search(doc(), papers, "ano").len() == 0 && taller.buscar.search(doc(), papers, "AÑO").len() == 1
+    assert taller.buscar.search(doc(), papers, "  ").len() == 0 && taller.buscar.search(doc(), papers, "dragón").len() == 0
+}
+
+test "si está lejos en el renglón se recorta por delante" {
+    let line = "Había una vez un reino muy pequeño donde nadie recordaba la canción de la reina"
+    let got = taller.buscar.excerpt("nada\n$line", "cancion")
+    assert std.text.starts_with(got, "…") && std.text.contains(got, "canción de la reina") && got.len < line.len
+    assert taller.buscar.excerpt("nada", "cancion") == ""
+}
+
+test "se busca desde la ventana y la lista sigue al lienzo" {
+    let s = taller.vista.App.new(doc())
+    taller.vista.update(mut s, .Seek)
+    assert s.list is .Find && s.editing == taller.vista.NAMING
+    s.finish_name("canción")
+    assert s.label == "" && s.query == "canción" && s.hits.len() == 2 && s.editing == 0
+    // El documento llega después, cuando se lee.
+    s.pictures.push(taller.vista.Picture { path: "recursos/ideas.md", image: ui.ImageId.none(), w: 1.0, h: 1.0, paper: .Some(paper("recursos/ideas.md", "otra canción")) })
+    s.seek()
+    assert s.hits.len() == 3
+    s.picked = [1]
+    taller.vista.update(mut s, .Remove)
+    assert s.hits.len() == 2 && s.list is .Find
+    taller.vista.update(mut s, .Go { id: s.hits[0].id, w: 1280.0, h: 800.0 })
+    assert s.picked == [2] && s.list is .Find
+    taller.vista.update(mut s, .Cancel)
+    assert s.list is .None
+}
+
+test "la lista de resultados se dibuja y al tocar uno lleva a su tarjeta" {
+    let s = taller.vista.App.new(doc())
+    taller.vista.update(mut s, .Seek)
+    s.finish_name("canción")
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 760.0, 480.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // Debajo del campo: el resumen y dos resultados.
+    w.input_with(mut s, .Down { x: 500.0, y: 190.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 500.0, y: 190.0 }, taller.vista.draw, hear)
+    assert s.picked == [2]
+}
+
+priv fn hear(mut s: taller.vista.App, move msg: taller.vista.Msg, move cmds: ui.Cmds<taller.vista.Msg>) -> ui.Cmds<taller.vista.Msg> {
+    taller.vista.update(mut s, msg)
+    cmds
+}

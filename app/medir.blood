@@ -118,6 +118,10 @@ pub fn run() -> u8 needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     frames("Arrastrar todas", mut s, 1920.0, 1080.0, 525.0, 343.0)
     if s.doc.cards[0].x == from { std.sys.Stdio.eprintln("El arrastre no movió nada"); return 1u8 }
     s = view(0)
+    let t6 = std.sys.Clock.now()
+    let hits = taller.buscar.search(s.doc, [], "canción que nadie escribió")
+    let found = std.sys.Clock.now() - t6
+    if hits.len() > 0 { return 1u8 }
     let t0 = std.sys.Clock.now()
     taller.vista.update(mut s, .All)
     taller.vista.update(mut s, .Duplicate)
@@ -130,7 +134,7 @@ pub fn run() -> u8 needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let t4 = std.sys.Clock.now()
     let ok = taller.inicio.readable(std.bytes.of_str(text).view_of())
     let t5 = std.sys.Clock.now()
-    std.sys.Stdio.eprintln("Duplicar todas: ${ms(t1 - t0)}\nBorrarlas: ${ms(t2 - t1)}\nDeshacer: ${ms(t3 - t2)}\nConvertir a JSON: ${ms(t4 - t3)}\nLeer el JSON: ${ms(t5 - t4)}")
+    std.sys.Stdio.eprintln("Duplicar todas: ${ms(t1 - t0)}\nBorrarlas: ${ms(t2 - t1)}\nDeshacer: ${ms(t3 - t2)}\nBuscar en todas: ${ms(found)}\nConvertir a JSON: ${ms(t4 - t3)}\nLeer el JSON: ${ms(t5 - t4)}")
     if !ok { return 1u8 }
     if !disk() { std.sys.Stdio.eprintln("Falló guardar o abrir en el disco"); return 1u8 }
     0u8

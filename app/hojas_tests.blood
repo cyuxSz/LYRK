@@ -78,6 +78,23 @@ test "traer una imagen la copia sin pisar otra, y la que ya está en la carpeta 
     }
 }
 
+test "un documento se lee, se resume en su tarjeta y se trae con su extensión" {
+    provide { std.sys.MemFs } {
+        for d in ["d", "x"] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.Fs.write("x/Ideas.md", std.bytes.of_str("\u{feff}# El viaje\r\n\r\n## Día 1\r\nLlegan al pueblo.\r\n"))?
+        let path = taller.hojas.bring("d", "x/Ideas.md")?
+        assert path == "recursos/Ideas.md" && taller.hojas.is_paper(path) && !taller.hojas.is_paper("a.png")
+        let .Some(p) = taller.hojas.paper("d/$path") else { assert false; return }
+        assert taller.hojas.peek(p.text) == "El viaje\nDía 1\nLlegan al pueblo."
+        assert std.text.contains(p.flat, "dia 1")
+        let long = ""
+        for n in 0..200u64 { long = "${long}palabra $n\n\n" }
+        let cut = taller.hojas.peek(long)
+        assert cut.len <= 250 && std.text.ends_with(cut, "…")
+        assert taller.hojas.paper("d/no.md") is .None && taller.hojas.peek("") == ""
+    }
+}
+
 priv fn app() -> taller.vista.App {
     let d = taller.modelo.Doc.new()
     let _ = d.add(0, 0, 0.0, 0.0, "Héroe")
