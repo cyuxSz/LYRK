@@ -56,6 +56,8 @@ priv fn load_past(past: taller.pasado.Past, mut s: taller.vista.App) needs { std
     let (rows, warning) = past.rows()
     s.versions = rows.clone()
     s.warning = warning.clone()
+    s.variants = taller.variantes.list(past.path)
+    s.variant = taller.variantes.name_of(past.path)
     s.stale = true
 }
 
@@ -86,6 +88,15 @@ priv fn past_ask(ask: taller.vista.Ask, mut past: taller.pasado.Past, mut s: tal
 /// Guarda el nombre que se acaba de escribir. Va aparte de lo que se pidió: cerrar la ventana a media palabra no lo pierde.
 priv fn name_past(mut past: taller.pasado.Past, mut s: taller.vista.App) needs { std.sys.Fs, std.sys.Clock, Desktop } {
     if s.label.len == 0 { return }
+    if s.named == taller.vista.VARIANT {
+        let name = s.label.clone()
+        s.label = ""
+        let failed = taller.variantes.create(past.path, name, s.doc)
+        if failed.len > 0 { alert("No se pudo crear la variante: $failed."); return }
+        s.target = name
+        s.ask = .Switch
+        return
+    }
     let why = if s.named == 0 { past.keep(s.doc, s.label) } else { past.name(s.named, s.label) }
     s.label = ""
     load_past(past, mut s)
@@ -93,6 +104,9 @@ priv fn name_past(mut past: taller.pasado.Past, mut s: taller.vista.App) needs {
 }
 
 priv fn alert(text: str) needs { Desktop } { let b = std.bytes.of_str(text); Desktop.alert(b.view_of()) }
+
+/// La carpeta de los personajes: la del lienzo principal, también en una variante.
+priv fn home_of(path: str) -> str { folder(taller.variantes.main_of(path)) }
 
 priv fn folder(path: str) -> str { try { let p = std.text.rsplit_once(path, "/")?; p.before.clone() } catch { _ => "." } }
 priv fn file_name(path: str) -> str { try { let p = std.text.rsplit_once(path, "/")?; p.after.clone() } catch { _ => path.clone() } }
@@ -313,7 +327,7 @@ pub fn main() -> u8 {
         let r = ui.app.Runner.open<ui.app.Main, taller.vista.Msg>()
         defer r.close()
         let app = taller.vista.App.new(move opened.doc)
-        app.name = stem(path)
+        app.name = taller.variantes.title(path)
         let past = taller.pasado.Past.new(path, app.doc)
         if opened.aside { app.recent = "$dir/ultimo.txt" }
         let room = std.Vec.filled<u8>(MAX_TEXT, 0u8)
@@ -356,8 +370,8 @@ pub fn main() -> u8 {
                 .Quit => {}
                 .Save => { let _ = save(mut past, mut app) }
                 .List | .Compare | .Restore | .Unname => past_ask(ask, mut past, mut app)
-                .New | .Open => {
-                    let to = if ask is .New { pick_new(if folder(path) == "$home/Documents/Taller" { dir.clone() } else { folder(path) }) } else { pick("Abrir lienzo", folder(path), "json") }
+                .New | .Open | .Switch => {
+                    let to = if ask is .Switch { taller.variantes.file(path, app.target) } else if ask is .New { pick_new(if home_of(path) == "$home/Documents/Taller" { dir.clone() } else { home_of(path) }) } else { pick("Abrir lienzo", home_of(path), "json") }
                     if to.len > 0 && app.work.len > 0 {
                         alert("Se está creando un personaje. Espera a que termine o cancélalo antes de cambiar de lienzo.")
                     } else if to.len > 0 {
@@ -377,11 +391,13 @@ pub fn main() -> u8 {
                                 app.theme = theme
                                 app.back = back
                                 app.font = face
-                                app.name = stem(to)
+                                app.name = taller.variantes.title(to)
                                 app.maker = maker
                                 path = move to
                                 past = taller.pasado.Past.new(path, app.doc)
                                 if ask is .New { let _ = save(mut past, mut app) }
+                                // Para ir y volver entre variantes sin abrir la lista cada vez.
+                                if ask is .Switch { app.list = .Past; app.by_variant = true; load_past(past, mut app) }
                                 app.stale = true
                                 let bytes = std.bytes.of_str(path)
                                 try { std.sys.Fs.write_atomic("$dir/ultimo.txt", bytes.view_of())? } catch { _ => {} }
@@ -396,7 +412,7 @@ pub fn main() -> u8 {
                 .Idle | .Walk => {
                     if app.work.len == 0 && app.picked.len() == 1 {
                         if app.doc.find(app.picked[0]) is .Some(i) {
-                            sheet_made = start(app, i, folder(path), ask is .Walk)
+                            sheet_made = start(app, i, home_of(path), ask is .Walk)
                             if sheet_made.len > 0 {
                                 making = app.doc.cards[i].id
                                 app.work = if app.doc.cards[i].title.len > 0 { app.doc.cards[i].title.clone() } else { "personaje" }
@@ -406,10 +422,10 @@ pub fn main() -> u8 {
                 }
                 .Stop => { let _ = Desktop.make_end(mut room); app.work = ""; app.stale = true }
                 .Sheet => {
-                    let from = pick("Elegir hoja de sprites", folder(path), "png")
+                    let from = pick("Elegir hoja de sprites", home_of(path), "png")
                     if from.len > 0 && app.picked.len() == 1 {
                         if app.doc.find(app.picked[0]) is .Some(i) {
-                            if adopt(from, folder(path)) is .Some(sheet) {
+                            if adopt(from, home_of(path)) is .Some(sheet) {
                                 drop_pictures(mut r, mut app)
                                 let old = app.doc.cards[i].clone()
                                 app.doc.edit(taller.modelo.Card { sheet: sheet.clone(), ..old }, false)
@@ -437,7 +453,7 @@ pub fn main() -> u8 {
                     }
                 }
             }
-            load_pictures(mut r, mut app, folder(path))
+            load_pictures(mut r, mut app, home_of(path))
             if app.theme != shown {
                 load_back(mut r, mut app)
                 if shown < taller.tema.COUNT { keep("$dir/tema.txt", taller.tema.key(app.theme)) }

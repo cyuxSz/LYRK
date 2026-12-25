@@ -1,0 +1,87 @@
+/// Variantes de un lienzo: copias con nombre que avanzan por su cuenta.
+///
+/// Cada una es otro archivo en `.variantes/<lienzo>/`, junto al principal, con su propio historial. Unity y quien abra la carpeta
+/// siguen viendo solo el principal. Las hojas de los personajes se comparten: se buscan siempre desde la carpeta del principal.
+namespace taller.variantes
+
+const DIR: str = "/.variantes/"
+const MAX_NAME: u64 = 60
+
+/// El lienzo principal al que pertenece `path`; si no es una variante, él mismo.
+pub fn main_of(path: str) -> str {
+    try {
+        let file = std.text.rsplit_once(path, "/")?
+        let canvas = std.text.rsplit_once(file.before, "/")?
+        if std.text.ends_with("${canvas.before}/", DIR) { return "${canvas.before[0..canvas.before.len + 1 - DIR.len]}/${canvas.after}.json" }
+    } catch { _ => {} }
+    path.clone()
+}
+
+/// El nombre de la variante, o vacío si `path` es un lienzo principal.
+pub fn name_of(path: str) -> str { if main_of(path) == path { "" } else { stem(path) } }
+
+/// Como se muestra en la barra.
+pub fn title(path: str) -> str {
+    let name = name_of(path)
+    if name.len == 0 { stem(path) } else { "${stem(main_of(path))} · $name" }
+}
+
+priv fn stem(path: str) -> str {
+    let file = try { std.text.rsplit_once(path, "/")?.after.clone() } catch { _ => path.clone() }
+    if std.text.ends_with(file, ".json") { file[0..file.len - 5].clone() } else { file }
+}
+
+priv fn folder(path: str) -> str {
+    let main = main_of(path)
+    let dir = try { std.text.rsplit_once(main, "/")?.before.clone() } catch { _ => "." }
+    "$dir$DIR${stem(main)}"
+}
+
+/// El archivo de esa variante; con el nombre vacío, el principal.
+pub fn file(path: str, name: str) -> str { if name.len == 0 { main_of(path) } else { "${folder(path)}/$name.json" } }
+
+/// Los nombres de las variantes, en orden.
+pub fn list(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    try {
+        for e in std.sys.Fs.list(folder(path))? { if std.text.ends_with(e.name, ".json") { out.push(stem(e.name)) } }
+    } catch { _ => {} }
+    for i in 1..out.len() {
+        let k = i
+        while k > 0 && out[k] < out[k - 1] { let a = out[k].clone(); out[k] = out[k - 1].clone(); out[k - 1] = move a; k -= 1 }
+    }
+    out
+}
+
+/// Por qué no sirve ese nombre para un archivo de Windows, o vacío si sirve.
+pub fn reject(name: str) -> str {
+    if name.len > MAX_NAME { return "el nombre es demasiado largo" }
+    for b in std.bytes.of_str(name) {
+        // " * / : < > ? \ |
+        if b < 32u8 || b == 34u8 || b == 42u8 || b == 47u8 || b == 58u8 || b == 60u8 || b == 62u8 || b == 63u8 || b == 92u8 || b == 124u8 {
+            return "no puede llevar \\ / : * ? \" < > |"
+        }
+    }
+    if std.text.starts_with(name, ".") || std.text.ends_with(name, ".") { return "no puede empezar ni terminar con punto" }
+    let low = std.text.ascii_lower_str(name)
+    let base = try { std.text.split_once(low, ".")?.before.clone() } catch { _ => low.clone() }
+    for r in ["con", "prn", "aux", "nul"] { if base == r { return "Windows reserva ese nombre" } }
+    if base.len == 4 && (std.text.starts_with(base, "com") || std.text.starts_with(base, "lpt")) { return "Windows reserva ese nombre" }
+    if low == "principal" { return "así se llama ya el lienzo principal" }
+    ""
+}
+
+/// Crea una variante con ese contenido. Devuelve por qué no se pudo, o vacío. Nunca pisa una que ya existe.
+pub fn create(path: str, name: str, doc: taller.modelo.Doc) -> str needs { std.sys.Fs } {
+    let why = reject(name)
+    if why.len > 0 { return why }
+    let to = file(path, name)
+    let bytes = std.bytes.of_str(doc.to_json())
+    try {
+        // Su copia también cuenta: puede ser lo único que quede de una anterior.
+        if taller.guardado.leer(to)? is .Some(_) || taller.guardado.leer("$to.bak")? is .Some(_) { return "ya hay una variante con ese nombre" }
+        std.sys.Fs.make_dir_all(folder(path))?
+        std.sys.Fs.write_atomic(to, bytes.view_of())?
+    } catch { e => return taller.guardado.motivo(e) }
+    ""
+}
