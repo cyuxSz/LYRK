@@ -30,6 +30,9 @@ y por ahora solo funciona en Windows.
 - **Variantes:** en el mismo botón, crea una copia con nombre para probar otro rumbo. Cada variante y el lienzo principal avanzan
   por separado, con su propio historial, y se cambia de una a otra con un toque. Quedan en `.variantes/`; Unity sigue viendo solo
   el principal.
+- **Imágenes y sprites:** una tarjeta puede llevar una PNG o una hoja de sprites, que se mueve en el lienzo. Si la editas en otro
+  programa, la tarjeta se actualiza sola en un segundo. Al elegir una de otra carpeta se copia a `recursos/`; «Ver archivo» muestra
+  la que hay que editar.
 - **Personajes en pixel art:** crea sus hojas de sprites con Antigravity, usando tu propia sesión y tu propia cuota.
   Lyrk no lee ni guarda esa sesión.
 - **Unity:** un paquete convierte cada lienzo en un recurso con diálogos, opciones y animaciones ya cortadas.

@@ -90,6 +90,12 @@ pub enum Msg {
     Turn { older: bool, by: u64 }
     /// Escribe el nombre de una versión; 0 para una nueva.
     Name { id: u64 }
+    /// Pasaron `ms` para los sprites que se mueven.
+    Beat { ms: u64 }
+    /// Toca ver si las imágenes cambiaron.
+    Look
+    /// Le quita la imagen a la tarjeta seleccionada; el archivo se queda.
+    Bare
     /// Pasa de las versiones a las variantes, o al revés.
     Tab { variants: bool }
     /// Abre una variante por su lugar en la lista, desde 1; 0 es el principal.
@@ -101,7 +107,7 @@ pub enum Msg {
 
 /// Lo que solo puede hacer Windows o el disco; `main` lo recoge después de cada vuelta.
 @derive(Copy, Eq, Show)
-pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, List, Compare, Restore, Unname, Switch }
+pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, Reveal, List, Compare, Restore, Unname, Switch }
 
 /// Lista abierta debajo de su botón.
 @derive(Copy, Eq, Show)
@@ -120,12 +126,27 @@ pub enum Drag {
     Box { x0: f32, y0: f32, x: f32, y: f32 }
 }
 
-/// Primer cuadro de una hoja de sprites ya subido a la GPU. `image` vacía: no se pudo leer.
-pub struct Picture { pub path: str, pub image: ui.ImageId, pub w: f32, pub h: f32 }
+/// Una imagen ya subida a la GPU. `image` es el cuadro que se ve; vacía si no se pudo leer.
+pub struct Picture {
+    pub path: str
+    pub image: ui.ImageId
+    pub w: f32
+    pub h: f32
+    pub frames: Vec<ui.ImageId> = []
+    pub ms: u64 = 0
+    pub at: u64 = 0
+    wait: u64 = 0
+    /// Cómo estaba el archivo al leerlo la última vez, se haya podido o no.
+    pub stamp: taller.hojas.Stamp = taller.hojas.Stamp {}
+}
 
 pub struct App {
     pub name: str = "lienzo"
     pub pictures: Vec<Picture> = []
+    /// La ventana está al frente; si no, los sprites se quedan quietos.
+    pub front: bool = true
+    /// Toca ver si alguna imagen cambió en el disco.
+    pub look: bool = false
     /// Personaje que se está creando con IA, para mostrarlo; vacío si ninguno.
     pub work: str = ""
     /// El generador de personajes está instalado.
@@ -190,6 +211,36 @@ pub fn App.is_picked(s: App, id: u64) -> bool {
 pub fn App.status(s: App) -> Status { if s.failed { .Failed } else if s.doc.rev != s.saved_rev { .Pending } else { .Saved } }
 /// Si hace falta el reloj. Quieto y guardado no hay reloj, y la app no gasta CPU.
 pub fn App.needs_clock(s: App) -> bool { s.stale || s.editing != 0 || s.work.len > 0 || s.doc.rev != s.saved_rev }
+/// Cada cuánto cambia de cuadro algún sprite que se puede ver, en milisegundos; 0 si nada se mueve.
+pub fn App.moving(s: App) -> u64 {
+    if !s.front || s.cam.zoom() < TEXT_ZOOM || s.path.len() > 0 { return 0 }
+    let ms: u64 = 0
+    for p in s.pictures { if p.frames.len() > 1 && (ms == 0 || p.ms < ms) { ms = p.ms } }
+    if ms == 0 { return 0 }
+    // Lo que alcanza a cubrir una pantalla grande desde la esquina de la vista.
+    let (w, h) = (3840.0 / s.cam.zoom(), 2160.0 / s.cam.zoom())
+    for c in s.doc.cards {
+        if c.sheet.len == 0 || c.x + taller.modelo.CARD_W < s.cam.x || c.y + taller.modelo.CARD_H < s.cam.y || c.x > s.cam.x + w || c.y > s.cam.y + h { continue }
+        if s.picture(c.sheet) is .Some(i) { if s.pictures[i].frames.len() > 1 { return ms } }
+    }
+    0
+}
+
+/// Vuelve al primer cuadro.
+pub fn Picture.restart(mut p: Picture) { p.at = 0; p.wait = 0 }
+
+/// Pasa el tiempo para los sprites.
+priv fn App.beat(mut s: App, ms: u64) {
+    for i in 0..s.pictures.len() {
+        let n = s.pictures[i].frames.len()
+        if n < 2 || s.pictures[i].ms == 0 { continue }
+        s.pictures[i].wait += ms
+        while s.pictures[i].wait >= s.pictures[i].ms { s.pictures[i].wait -= s.pictures[i].ms; s.pictures[i].at += 1 }
+        s.pictures[i].at = s.pictures[i].at % n
+        s.pictures[i].image = s.pictures[i].frames[s.pictures[i].at]
+    }
+}
+
 pub fn App.should_save(s: App) -> bool { s.doc.rev != s.saved_rev && s.calm >= CALM && s.drag is .None }
 
 pub fn App.saved(mut s: App, ok: bool) {
@@ -349,6 +400,9 @@ priv fn react(mut s: App, msg: Msg) {
             s.stale = false
             if s.doc.rev == s.seen_rev { s.calm += 1 } else { s.seen_rev = s.doc.rev; s.calm = 0 }
         }
+        // Los relojes no son acciones: no cierran el texto que se está escribiendo.
+        .Beat { ms } => s.beat(ms)
+        .Look => { s.look = true }
         .Window { what } => { s.editing = 0; s.list = .None; s.ask = what }
         .Down { x, y, left, twice, shift } => {
             if !(s.drag is .None) { return }
@@ -468,6 +522,13 @@ priv fn App.command(mut s: App, msg: Msg) {
             if older { if s.first + by < (if s.by_variant { s.variants.len() + 1 } else { s.versions.len() }) { s.first += by } } else { s.first = if s.first > by { s.first - by } else { 0 } }
         }
         .Name { id } => { s.named = id; s.editing = NAMING }
+        .Bare => {
+            s.editing = 0
+            if s.picked.len() == 1 { if s.doc.find(s.picked[0]) is .Some(i) {
+                let old = s.doc.cards[i].clone()
+                s.doc.edit(taller.modelo.Card { sheet: "", ..old }, false)
+            } }
+        }
         .Tab { variants } => { s.editing = 0; s.by_variant = variants; s.first = 0; s.chosen = 0; s.then = .None; s.ask = .List }
         // Lo que se escribía en una tarjeta es del lienzo de ahora: se termina antes de cambiarlo.
         .Into { n } => {
@@ -1459,14 +1520,25 @@ priv fn draw_kinds(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
     let t = taller.tema.look(s.theme)
     let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 12.0 })
     let hero = false
-    if s.picked.len() == 1 { if s.doc.find(s.picked[0]) is .Some(i) { hero = s.doc.cards[i].kind == "personaje" } }
+    // Los óvalos y rombos solo tienen lugar para texto.
+    let room = false
+    let bare = true
+    if s.picked.len() == 1 { if s.doc.find(s.picked[0]) is .Some(i) {
+        hero = s.doc.cards[i].kind == "personaje"
+        room = s.doc.cards[i].shape == 0
+        bare = s.doc.cards[i].sheet.len == 0
+    } }
     v.col("lado", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Start, pad: .xy(16.0, 0.0) }) { mut v =>
         v.col("tipos", ui.Box { w: .Hug, h: .Hug, gap: 4.0, pad: .xy(8.0, 8.0), style: panel }) { mut v =>
             entry(mut v, t, "personaje", .Person, t.edges[6], "Personaje", .Create { n: 1, w, h })
             entry(mut v, t, "dialogo", .Bubble, t.edges[1], "Diálogo", .Create { n: 2, w, h })
             entry(mut v, t, "decision", .Shape { n: 3 }, t.edges[3], "Decisión", .Create { n: 3, w, h })
+            if hero || room { entry(mut v, t, "hoja", .Plus, t.text, if hero { "Hoja PNG…" } else { "Imagen PNG…" }, .Window { what: .Sheet }) }
+            if !bare {
+                entry(mut v, t, "archivo", .Max, t.text, "Ver archivo", .Window { what: .Reveal })
+                entry(mut v, t, "quitar", .Close, t.text, "Quitar imagen", .Bare)
+            }
             if hero {
-                entry(mut v, t, "hoja", .Plus, t.text, "Hoja PNG…", .Window { what: .Sheet })
                 if s.maker && s.work.len == 0 {
                     entry(mut v, t, "espera", .Person, t.text, "Crear con IA", .Window { what: .Idle })
                     if s.doc.find(s.picked[0]) is .Some(i) { if s.doc.cards[i].sheet.len > 0 {

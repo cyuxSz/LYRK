@@ -9,6 +9,8 @@ int32_t taller_prepare(void) { return 1; }
 void taller_icon(void) {}
 void taller_window(int32_t que) { (void)que; }
 int32_t taller_maximized(void) { return 0; }
+int32_t taller_front(void) { return 1; }
+void taller_reveal(const uint8_t *ruta, uint64_t largo) { (void)ruta; (void)largo; }
 void taller_alert(const uint8_t *texto, uint64_t largo) { fprintf(stderr, "%.*s\n", (int)largo, (const char *)texto); }
 
 /// Carpeta `fuentes` junto al ejecutable, en UTF-8. Devuelve 0 si no cabe.
