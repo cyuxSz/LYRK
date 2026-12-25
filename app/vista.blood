@@ -432,6 +432,9 @@ priv fn react(mut s: App, msg: Msg) {
             s.stale = false
             if s.doc.rev == s.seen_rev { s.calm += 1 } else { s.seen_rev = s.doc.rev; s.calm = 0 }
         }
+        // Los relojes no son acciones: no cierran el texto que se está escribiendo.
+        .Beat { ms } => s.beat(ms)
+        .Look => { s.look = true }
         .Window { what } => { s.editing = 0; s.list = .None; s.ask = what }
         .Down { x, y, left, twice, shift } => {
             if !(s.drag is .None) { return }
@@ -551,9 +554,7 @@ priv fn App.command(mut s: App, msg: Msg) {
             if older { if s.first + by < s.lines() { s.first += by } } else { s.first = if s.first > by { s.first - by } else { 0 } }
         }
         .Name { id } => { s.named = id; s.editing = NAMING }
-        .Beat { ms } => s.beat(ms)
         .Seek => { s.list = .Find; s.first = 0; s.named = SEEK; s.editing = NAMING; if s.query.len > 0 { s.seek() } }
-        .Look => { s.look = true }
         .Bare => {
             s.editing = 0
             if s.picked.len() == 1 { if s.doc.find(s.picked[0]) is .Some(i) {
