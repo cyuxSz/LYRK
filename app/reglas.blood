@@ -1,0 +1,117 @@
+/// Las variables del guion: qué cambia una tarjeta y qué pide para poder pasar por ella.
+/// Se escriben en la tarjeta entre corchetes, una por renglón: `[oro = 10]`, `[oro - 5]`, `[si oro >= 5]`.
+/// Unity hace las mismas cuentas en `Variables.cs`: si algo cambia aquí, cambia allá.
+namespace taller.reglas
+
+/// Tope de una variable, para que ninguna suma se desborde aquí ni en Unity.
+pub const TOP: i64 = 1000000000
+
+/// En un cambio `op` es `=`, `+` o `-`; en una condición, `=`, `!=`, `<`, `<=`, `>` o `>=`.
+@derive(std.Json, Eq, Show)
+pub struct Rule { pub v: str, pub op: str, pub n: i64 }
+
+/// Una variable y lo que vale. La que nadie ha tocado vale 0.
+@derive(Eq, Show)
+pub struct Value { pub v: str, pub n: i64 }
+
+pub enum Line {
+    /// Texto normal.
+    Text
+    /// Parece una regla, pero no se entiende.
+    Broken
+    Need { rule: Rule }
+    Set { rule: Rule }
+}
+
+/// Una palabra que no empieza con número. Las letras con acento valen.
+priv fn is_name(s: str) -> bool {
+    if s.len == 0 || s == "si" || s == "sí" || s == "no" { return false }
+    for i in 0..s.len {
+        let b = std.text.byte(s, i)
+        let digit = b >= 48 && b <= 57
+        if !(b >= 128 || b == 95 || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (digit && i > 0)) { return false }
+    }
+    true
+}
+
+priv fn number(s: str) -> Option<i64> {
+    if s == "sí" || s == "si" { return .Some(1) }
+    if s == "no" { return .Some(0) }
+    let n = try { std.text.parse_i64(s)? } catch { _ => return .None }
+    if n > TOP || n < 0 - TOP { .None } else { .Some(n) }
+}
+
+/// `nombre op número`, con el primer operador de `ops` que aparezca.
+priv fn parse(text: str, ops: Vec<str>) -> Option<Rule> {
+    for op in ops {
+        if !std.text.contains(text, op) { continue }
+        let p = try { std.text.split_once(text, op)? } catch { _ => return .None }
+        let v = std.text.trim(p.before)
+        if !is_name(v) { return .None }
+        let .Some(n) = number(std.text.trim(p.after)) else { return .None }
+        return .Some(Rule { v, op: op.clone(), n })
+    }
+    .None
+}
+
+pub fn read(line: str) -> Line {
+    let s = std.text.trim(line)
+    if !std.text.starts_with(s, "[") || !std.text.ends_with(s, "]") || s.len < 3 { return .Text }
+    let s = std.text.trim(std.text.replace(std.text.replace(s, "[", ""), "]", ""))
+    if std.text.starts_with(s, "si ") {
+        let c = std.text.trim(try { std.text.strip_prefix(s, "si ")? } catch { _ => return .Broken })
+        if is_name(c) { return .Need { rule: Rule { v: c, op: "!=", n: 0 } } }
+        if std.text.starts_with(c, "no ") {
+            let v = std.text.trim(try { std.text.strip_prefix(c, "no ")? } catch { _ => return .Broken })
+            return if is_name(v) { .Need { rule: Rule { v, op: "=", n: 0 } } } else { .Broken }
+        }
+        if parse(c, ["!=", "<=", ">=", "<", ">", "="]) is .Some(rule) { return .Need { rule } }
+        return .Broken
+    }
+    if parse(s, ["=", "+", "-"]) is .Some(rule) { if rule.op == "=" || rule.n >= 0 { return .Set { rule } } }
+    // «[suspira]» es una acotación; «[oro == 5]» es una regla mal escrita.
+    for op in ["=", "+", "<", ">"] { if std.text.contains(s, op) { return .Broken } }
+    .Text
+}
+
+/// Como se lee en la tarjeta, sin corchetes.
+pub fn Rule.need_text(r: Rule) -> str {
+    if r.n == 0 && r.op == "!=" { "si ${r.v}" } else if r.n == 0 && r.op == "=" { "si no ${r.v}" } else { "si ${r.v} ${r.op} ${r.n}" }
+}
+pub fn Rule.set_text(r: Rule) -> str { "${r.v} ${r.op} ${r.n}" }
+
+pub fn get(vals: Vec<Value>, v: str) -> i64 {
+    for x in vals { if x.v == v { return x.n } }
+    0
+}
+
+/// Se cumplen todas las condiciones. Una que no se conoce no se cumple.
+pub fn holds(needs: Vec<Rule>, vals: Vec<Value>) -> bool {
+    for r in needs {
+        let n = get(vals, r.v)
+        let ok = if r.op == "=" { n == r.n } else if r.op == "!=" { n != r.n } else if r.op == "<" { n < r.n } else if r.op == "<=" { n <= r.n } else if r.op == ">" { n > r.n } else if r.op == ">=" { n >= r.n } else { false }
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn clamp(n: i64) -> i64 { if n > TOP { TOP } else if n < 0 - TOP { 0 - TOP } else { n } }
+
+/// Aplica los cambios de una tarjeta, en orden.
+pub fn apply(sets: Vec<Rule>, mut vals: Vec<Value>) {
+    for r in sets {
+        let now = get(vals, r.v)
+        let by = clamp(r.n)
+        let n = clamp(if r.op == "=" { by } else if r.op == "+" { now + by } else if r.op == "-" { now - by } else { now })
+        let had = false
+        for i in 0..vals.len() { if vals[i].v == r.v { vals[i].n = n; had = true; break } }
+        if !had { vals.push(Value { v: r.v.clone(), n }) }
+    }
+}
+
+/// Entre las dos cubren cualquier valor: si una no se cumple, la otra sí.
+pub fn opposite(a: Rule, b: Rule) -> bool {
+    if a.v != b.v || a.n != b.n { return false }
+    for p in [["=", "!="], ["<", ">="], [">", "<="]] { if (a.op == p[0] && b.op == p[1]) || (a.op == p[1] && b.op == p[0]) { return true } }
+    false
+}

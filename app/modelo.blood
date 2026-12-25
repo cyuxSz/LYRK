@@ -5,7 +5,9 @@ pub const CARD_W: f32 = 220.0
 pub const CARD_H: f32 = 130.0
 /// Pasos que se pueden deshacer; los más viejos se sueltan para no gastar RAM.
 pub const MAX_UNDO: u64 = 200
-pub const FORMAT: u64 = 2
+pub const FORMAT: u64 = 3
+/// Un lienzo sin reglas se sigue guardando así, y lo abren la app y el paquete de Unity anteriores.
+pub const FORMAT_PLAIN: u64 = 2
 
 @derive(std.Json, Eq, Show)
 pub struct Card {
@@ -20,6 +22,10 @@ pub struct Card {
     pub kind: str = "nota"
     /// Hoja de sprites de un personaje, relativa a la carpeta del lienzo.
     pub sheet: str = ""
+    /// Condiciones para pasar por ella; se piden todas.
+    pub needs: Vec<taller.reglas.Rule> = []
+    /// Cambios a las variables al llegar a ella.
+    pub sets: Vec<taller.reglas.Rule> = []
 }
 
 pub const KINDS: [str; 4] = ["nota", "personaje", "dialogo", "decision"]
@@ -313,7 +319,9 @@ pub fn Doc.inside(d: Doc, x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<u64> {
 }
 
 pub fn Doc.to_json(d: Doc) -> str {
-    std.json.encode<Saved>(Saved { formato: FORMAT, tarjetas: d.cards.clone(), cables: d.wires.clone(), siguiente: d.next })
+    let formato = FORMAT_PLAIN
+    for c in d.cards { if c.needs.len() > 0 || c.sets.len() > 0 { formato = FORMAT; break } }
+    std.json.encode<Saved>(Saved { formato, tarjetas: d.cards.clone(), cables: d.wires.clone(), siguiente: d.next })
 }
 
 @derive(Eq, Show)

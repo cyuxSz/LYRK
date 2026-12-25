@@ -44,6 +44,10 @@ namespace Taller
         public int quien;
         /// <summary>De arriba abajo, como se ven en el lienzo.</summary>
         public List<Salida> salidas = new();
+        /// <summary>Lo que se pide para poder pasar por ella. Todas deben cumplirse.</summary>
+        public List<Regla> condiciones = new();
+        /// <summary>Lo que cambia en las variables al llegar a ella.</summary>
+        public List<Regla> cambios = new();
         /// <summary>Hoja de sprites relativa a la carpeta del lienzo. Solo en personajes.</summary>
         public string hoja;
         /// <summary>La primera es la de la hoja elegida en LYRK; las demás están en su misma carpeta.</summary>
@@ -55,7 +59,7 @@ namespace Taller
     /// <summary>Un lienzo de LYRK. Se regenera al guardar en la app, así que no se edita aquí.</summary>
     public class Lienzo : ScriptableObject
     {
-        public const int Formato = 2;
+        public const int Formato = 3;
 
         public List<Tarjeta> tarjetas = new();
         Dictionary<int, Tarjeta> porId;
@@ -70,6 +74,12 @@ namespace Taller
             }
             return porId.TryGetValue(id, out var r) ? r : null;
         }
+
+        /// <summary>
+        /// Las salidas que se pueden tomar ahora, de arriba abajo. En una decisión son las opciones que se muestran;
+        /// en un diálogo la historia sigue por la primera, y si no hay ninguna, termina.
+        /// </summary>
+        public List<Salida> Abiertas(Tarjeta t, Variables v) => t.salidas.FindAll(s => Buscar(s.id) is { } a && v.Cumple(a));
 
         /// <summary>El primer diálogo o decisión al que no llega ninguno anterior.</summary>
         public Tarjeta Inicio()
@@ -93,7 +103,7 @@ namespace Taller
 
 #pragma warning disable 649 // Los llena JsonUtility.
         [Serializable] class Archivo { public int formato; public Cruda[] tarjetas; public Cable[] cables; }
-        [Serializable] class Cruda { public int id; public float x, y; public string title, body, kind, sheet; }
+        [Serializable] class Cruda { public int id; public float x, y; public string title, body, kind, sheet; public Regla[] needs, sets; }
         [Serializable] class Cable { public int a, b; }
 #pragma warning restore 649
 
@@ -112,6 +122,8 @@ namespace Taller
             foreach (var c in f.tarjetas)
             {
                 var t = new Tarjeta { id = c.id, tipo = LeerTipo(c.kind), titulo = c.title ?? "", texto = c.body ?? "", hoja = c.sheet ?? "" };
+                if (c.needs != null) t.condiciones.AddRange(c.needs);
+                if (c.sets != null) t.cambios.AddRange(c.sets);
                 if (!nuevas.TryAdd(c.id, t)) throw new FormatException($"La tarjeta {c.id} está repetida.");
                 crudas[c.id] = c;
                 lista.Add(t);

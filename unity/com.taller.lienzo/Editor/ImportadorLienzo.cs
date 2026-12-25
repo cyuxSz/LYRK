@@ -8,7 +8,7 @@ using UnityEngine;
 namespace Taller.Editor
 {
     /// <summary>Convierte un archivo .taller en un <see cref="Lienzo"/> que el juego puede usar.</summary>
-    [ScriptedImporter(1, "taller")]
+    [ScriptedImporter(2, "taller")]
     public class ImportadorLienzo : ScriptedImporter
     {
         public override void OnImportAsset(AssetImportContext ctx)

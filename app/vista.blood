@@ -32,6 +32,8 @@ const CALM: u64 = 5
 /// Problemas del guion que se listan a la vez.
 const ROWS: u64 = 8
 const REVIEW_W: f32 = 310.0
+/// Cómo se escriben las reglas; se ve mientras se escribe en un diálogo o una decisión.
+const HINT: str = "Variables:  [oro = 10]   [oro - 5]   [si oro >= 5]"
 /// Opciones que caben al recorrer el guion; también son las teclas del 1 al 9.
 const CHOICES: u64 = 9
 /// Parte de arriba de la ventana que queda libre al recorrer; el cuadro de diálogo ocupa el resto.
@@ -176,18 +178,25 @@ priv fn inset(shape: u64) -> (f32, f32) {
     match shape { 1 => (26.0, 14.0), 2 => (40.0, 26.0), 3 => (54.0, 32.0), _ => (14.0, 12.0) }
 }
 
-/// El primer renglón es el título y el resto el texto.
+/// El primer renglón es el título y el resto el texto. Las reglas entre corchetes se separan de los dos.
 pub fn App.finish_edit(mut s: App, id: u64, text: str) {
     if s.doc.find(id) is .Some(i) {
         let old = s.doc.cards[i].clone()
-        let title = text.clone()
+        let needs: Vec<taller.reglas.Rule> = []
+        let sets: Vec<taller.reglas.Rule> = []
+        let title = ""
         let body = ""
-        try {
-            let p = std.text.split_once(text, "\n")?
-            title = p.before.clone()
-            body = p.after.clone()
-        } catch { _ => {} }
-        s.doc.edit(taller.modelo.Card { title: move title, body: move body, ..old }, false)
+        let rows: u64 = 0
+        for line in std.text.split(text, "\n") {
+            match taller.reglas.read(line) {
+                .Need { rule } => { needs.push(rule.clone()); continue }
+                .Set { rule } => { sets.push(rule.clone()); continue }
+                _ => {}
+            }
+            if rows == 0 { title = line.clone() } else if rows == 1 { body = line.clone() } else { body = "$body\n$line" }
+            rows += 1
+        }
+        s.doc.edit(taller.modelo.Card { title: move title, body: move body, needs: move needs, sets: move sets, ..old }, false)
     }
     s.recheck()
     if s.editing == id { s.editing = 0 }
@@ -195,7 +204,18 @@ pub fn App.finish_edit(mut s: App, id: u64, text: str) {
 }
 
 pub fn App.edit_text(s: App, i: u64) -> str {
-    if s.doc.cards[i].body.len == 0 { s.doc.cards[i].title.clone() } else { "${s.doc.cards[i].title}\n${s.doc.cards[i].body}" }
+    let out = if s.doc.cards[i].body.len == 0 { s.doc.cards[i].title.clone() } else { "${s.doc.cards[i].title}\n${s.doc.cards[i].body}" }
+    for r in s.doc.cards[i].needs { out = "$out\n[${r.need_text()}]" }
+    for r in s.doc.cards[i].sets { out = "$out\n[${r.set_text()}]" }
+    out
+}
+
+/// Las reglas de una tarjeta en un renglón; vacío si no tiene.
+pub fn rules_text(card: taller.modelo.Card) -> str {
+    let out = ""
+    for r in card.needs { out = if out.len == 0 { r.need_text() } else { "$out · ${r.need_text()}" } }
+    for r in card.sets { out = if out.len == 0 { r.set_text() } else { "$out · ${r.set_text()}" } }
+    out
 }
 
 /// La tarjeta cuyo punto de salida está bajo el cursor.
@@ -376,7 +396,7 @@ priv fn App.command(mut s: App, msg: Msg) {
             if s.path.len() == 0 { return }
             let now = s.path[s.path.len() - 1]
             let .Some(i) = s.doc.find(now) else { return }
-            let ways = taller.guion.ways(s.doc, now)
+            let ways = taller.guion.open_ways(s.doc, now, taller.guion.values(s.doc, s.path))
             if s.doc.cards[i].kind == "decision" && ways.len() > 0 { if n < ways.len() && n < CHOICES { s.visit(ways[n], w, h) } }
             else if n == 0 { s.visit(if ways.len() > 0 { ways[0] } else { 0u64 }, w, h) }
         }
@@ -747,6 +767,8 @@ priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32
     let title = v.style(ui.Style { font: ui.Font.aligned(taller.letra.title(s.font, 15.0) * z, taller.letra.TITLE, align), color: rgb(if blank { t.muted } else { t.text }) })
     let body = v.style(ui.Style { font: ui.Font.aligned(13.0 * z, taller.letra.TEXT, align), color: rgb(t.soft) })
     let name = if blank { "Sin título" } else { card.title.clone() }
+    let rules = rules_text(card)
+    let rule = v.style(ui.Style { font: ui.Font.aligned(12.0 * z, taller.letra.STRONG, align), color: rgb(t.accent) })
     v.col("texto", ui.Box { w: .Fixed(cw), h: .Fixed(ch), pad: .xy(px * z, py * z), gap: if mid { 0.0 } else { 5.0 * z }, justify: if mid { .Center } else { .Start }, style: back }) { mut v =>
         if mid {
             // Blood no centra los renglones que parte solo, así que aquí llegan ya partidos.
@@ -755,6 +777,8 @@ priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32
             let rows: Vec<str> = []
             wrap(mut v, mut rows, name, ui.Font.sized(taller.letra.title(s.font, 15.0), taller.letra.TITLE), wide)
             let heads = rows.len()
+            if rules.len > 0 { wrap(mut v, mut rows, rules, ui.Font.sized(12.0, taller.letra.STRONG), wide) }
+            let ruled = rows.len()
             if card.body.len > 0 { wrap(mut v, mut rows, card.body, ui.Font.sized(13.0, taller.letra.TEXT), wide) }
             let used: f32 = 0.0
             for i in 0..rows.len() {
@@ -762,7 +786,7 @@ priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32
                 let next: f32 = if i + 1 >= rows.len() { 0.0 } else if i + 1 < heads { 21.0 } else { 18.0 }
                 used += tall
                 let last = next > 0.0 && used + next > room
-                v.text_box("r${i}", if last { "${rows[i]}…" } else { rows[i].clone() }, .Fill, .Fixed(tall * z), if i < heads { title } else { body })
+                v.text_box("r${i}", if last { "${rows[i]}…" } else { rows[i].clone() }, .Fill, .Fixed(tall * z), if i < heads { title } else if i < ruled { rule } else { body })
                 if last { break }
             }
         } else {
@@ -777,6 +801,7 @@ priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32
                         v.text_box("tipo", s.caption(card), .Fill, .Hug, small)
                     }
                     v.text_box("titulo", name, .Fill, .Hug, title)
+                    if rules.len > 0 { v.text_box("reglas", rules, .Fill, .Hug, rule) }
                     if card.body.len > 0 { v.text_box("cuerpo", card.body, .Fill, .Hug, body) }
                 }
             }
@@ -880,7 +905,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
             v.key(.Backspace, ui.Mods {}, .Back { w, h })
             let now = s.path[s.path.len() - 1]
             let fork = false
-            if s.doc.find(now) is .Some(i) { fork = s.doc.cards[i].kind == "decision" && taller.guion.ways(s.doc, now).len() > 1 }
+            if s.doc.find(now) is .Some(i) { fork = s.doc.cards[i].kind == "decision" && taller.guion.open_ways(s.doc, now, taller.guion.values(s.doc, s.path)).len() > 1 }
             // En una decisión Enter no hace nada, pero se toma: si no, pulsaría «Recorrer», que se queda con el foco.
             v.key(.Enter, ui.Mods {}, if now == 0 { .Restart { w, h } } else { .Step { n: if fork { CHOICES } else { 0u64 }, w, h } })
             for n in 0..CHOICES { v.key(.Char { ch: 49u32 + n.to_u32() }, ui.Mods {}, .Step { n, w, h }) }
@@ -910,7 +935,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
         for i in shown {
             if s.doc.cards[i].shape == 2 { ovals += 1 }
             if s.doc.cards[i].shape == 3 { rhombs += 1 }
-            let long = s.doc.cards[i].title.len + s.doc.cards[i].body.len + 20
+            let long = s.doc.cards[i].title.len + s.doc.cards[i].body.len + rules_text(s.doc.cards[i]).len + 20
             letters += if long < 220 { long } else { 220 }
         }
         let fit = plan(shown.len(), ovals, rhombs, ends.len(), letters, z >= TEXT_ZOOM)
@@ -954,6 +979,17 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
             }
         }
         if s.doc.cards.len() == 0 { draw_empty(mut v, t) }
+        if s.doc.find(s.editing) is .Some(i) { if taller.guion.is_script(s.doc.cards[i].kind) {
+            let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.soft) })
+            let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 8.0 })
+            let (x, y) = ((s.doc.cards[i].x - s.cam.x) * z, (s.doc.cards[i].y - s.cam.y) * z)
+            // Con el lienzo alejado, el cuadro donde se escribe es más grande que la tarjeta.
+            let low_edge = high(y + ch, y + ch / 2.0 + taller.modelo.CARD_H / 2.0)
+            let wide = v.measure_text(HINT, ui.Font.sized(12.0, taller.letra.TEXT)) + 24.0
+            v.row("pista", ending(x + cw / 2.0 + wide / 2.0, low_edge + 8.0 + 30.0)) { mut v =>
+                v.row("p", ui.Box { w: .Fixed(wide), h: .Fixed(30.0), align: .Center, justify: .Center, style: panel }) { mut v => v.text("t", HINT, small) }
+            }
+        } }
         if s.path.len() > 0 { draw_play(mut v, s, w, h) } else {
             draw_kinds(mut v, s, w, h)
             draw_tools(mut v, s, w, h, z)
@@ -1035,7 +1071,7 @@ priv fn draw_review(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
             v.col("resumen", ui.Box { w: .Fixed(REVIEW_W), h: .Hug, gap: 3.0, pad: .xy(9.0, 0.0) }) { mut v =>
                 let title = if s.review.cards == 0 { "Aún no hay guion" } else if total == 0 { "Sin caminos rotos" } else { count(total, "cosa por arreglar", "cosas por arreglar") }
                 v.text_box("t", title, .Fill, .Hug, head)
-                let more = if s.review.cards == 0 { "Crea un diálogo o una decisión." } else { "${count(s.review.scenes, "inicio", "inicios")} · ${count(s.review.endings, "final", "finales")}" }
+                let more = if s.review.cards == 0 { "Crea un diálogo o una decisión." } else { "${count(s.review.scenes, "inicio", "inicios")} · ${count(s.review.endings, "final", "finales")}${if s.review.vars == 0 { "" } else { " · ${count(s.review.vars, "variable", "variables")}" }}" }
                 v.text_box("n", more, .Fill, .Hug, small)
             }
             for k in 0..shown {
@@ -1083,18 +1119,23 @@ priv fn draw_play(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
     let text = "La historia termina aquí."
     let fork = false
     let ways: Vec<u64> = []
+    let shut: u64 = 0
+    let vals = taller.guion.values(s.doc, s.path)
     if s.doc.find(now) is .Some(i) {
         let card = s.doc.cards[i]
         title = s.caption(card)
         if s.doc.speaker(now) is .Some(k) { if s.doc.cards[k].title.len > 0 { title = s.doc.cards[k].title.clone() } }
         text = if card.body.len > 0 { card.body.clone() } else if card.title.len > 0 { card.title.clone() } else { "(Sin texto)" }
         fork = card.kind == "decision"
-        ways = taller.guion.ways(s.doc, now)
+        ways = taller.guion.open_ways(s.doc, now, vals)
+        shut = taller.guion.ways(s.doc, now).len() - ways.len()
     }
+    let state = ""
+    for x in vals { state = if state.len == 0 { "${x.v} ${x.n}" } else { "$state · ${x.v} ${x.n}" } }
     let rows: Vec<str> = []
     wrap(mut v, mut rows, text, font, room)
     // En la ventana más chica deben caber el texto, las opciones y los botones.
-    let most: u64 = if fork && ways.len() > 4 { 3 } else { 6 }
+    let most: u64 = if fork && ways.len() > 4 { if state.len > 0 || shut > 0 { 2 } else { 3 } } else { 6 }
     v.col("recorrido", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: .xy(0.0, 16.0) }) { mut v =>
         v.col("cuadro", ui.Box { w: .Fixed(wide), h: .Hug, gap: 6.0, pad: .xy(18.0, 14.0), style: panel }) { mut v =>
             v.text_box("quien", title, .Fixed(room), .Fixed(20.0), who)
@@ -1120,7 +1161,13 @@ priv fn draw_play(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
                     k += if two { 2u64 } else { 1u64 }
                 }
                 if ways.len() > CHOICES { v.text_box("mas", "Y ${ways.len() - CHOICES} opciones más que no caben aquí", .Fixed(room), .Fixed(17.0), small) }
-            } else if fork { v.text_box("nada", "Esta decisión no tiene opciones: el juego se detendría aquí.", .Fixed(room), .Fixed(17.0), small) }
+            } else if fork && shut == 0 { v.text_box("nada", "Esta decisión no tiene opciones: el juego se detendría aquí.", .Fixed(room), .Fixed(17.0), small) }
+            // Lo que quien juega no ve: qué quedó cerrado y cuánto vale cada variable.
+            if shut > 0 {
+                let why = if ways.len() > 0 { if fork { "${count(shut, "opción oculta", "opciones ocultas")} por su condición" } else { "${count(shut, "salida cerrada", "salidas cerradas")} por su condición" } } else if fork { "Ninguna opción cumple su condición: el juego se detendría aquí." } else { "Ninguna salida cumple su condición: la historia termina aquí." }
+                v.text_box("cerradas", why, .Fixed(room), .Fixed(17.0), small)
+            }
+            if state.len > 0 { v.text_box("valores", state, .Fixed(room), .Fixed(17.0), small) }
             v.row("pasos", ui.Box { w: .Fixed(room), h: .Fixed(34.0), gap: 6.0, align: .Center }) { mut v =>
                 if now == 0 { choice(mut v, t, "otra", "Volver a empezar", 140.0, true, .Restart { w, h }) }
                 else if !fork { choice(mut v, t, "seguir", "Seguir", 90.0, true, .Step { n: 0, w, h }) }

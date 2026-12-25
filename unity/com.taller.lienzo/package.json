@@ -1,6 +1,6 @@
 {
   "name": "com.taller.lienzo",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "displayName": "LYRK",
   "description": "Lee los lienzos de LYRK y los actualiza cada vez que se guardan.",
   "unity": "6000.3",
