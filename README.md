@@ -27,6 +27,9 @@ y por ahora solo funciona en Windows.
   con nombre. Al tocar una dice qué cambió desde entonces y deja volver a ella: antes guarda cómo estaba y se puede deshacer.
   Quedan en `.historial/`, junto al lienzo, hasta 64 MB y 100 versiones. Al pasarse se borran las más viejas, nunca una con nombre.
   No guarda las imágenes de los personajes.
+- **Variantes:** en el mismo botón, crea una copia con nombre para probar otro rumbo. Cada variante y el lienzo principal avanzan
+  por separado, con su propio historial, y se cambia de una a otra con un toque. Quedan en `.variantes/`; Unity sigue viendo solo
+  el principal.
 - **Personajes en pixel art:** crea sus hojas de sprites con Antigravity, usando tu propia sesión y tu propia cuota.
   Lyrk no lee ni guarda esa sesión.
 - **Unity:** un paquete convierte cada lienzo en un recurso con diálogos, opciones y animaciones ya cortadas.

@@ -168,8 +168,8 @@ test "la lista se abre, compara, se actualiza al cambiar y vuelve" {
     w.prefer(.Instant)
     let _ = w.step_with(s, mut sh, text, taller.vista.draw)
     // La primera versión queda debajo del botón de guardar.
-    w.input_with(mut s, .Down { x: 500.0, y: 116.0 }, taller.vista.draw, hear)
-    w.input_with(mut s, .Up { x: 500.0, y: 116.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Down { x: 500.0, y: 150.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 500.0, y: 150.0 }, taller.vista.draw, hear)
     assert s.chosen == 9 && s.ask is .Compare
     let old = doc()
     let _ = s.doc.add(0, 0, 0.0, 0.0, "Cuarta")
@@ -222,8 +222,8 @@ test "volver con un texto a medias primero lo termina" {
 test "la lista cabe en la ventana más chica" {
     for h in [480.0f32, 600.0, 800.0, 1080.0] { for open in [false, true] {
         let (n, items) = taller.vista.past_room(h, open)
-        // Barra, márgenes, botón, hojas y aviso; y con una marcada, su resumen y botones.
-        let used = 40.0 + 6.0 + 20.0 + 38.0 + 30.0 + 24.0 + n.to_f32() * 48.0 + items.to_f32() * 24.0 + (if open { 98.0f32 } else { 0.0f32 })
+        // Barra, márgenes, pestañas, botón, hojas y aviso; y con una marcada, su resumen y botones.
+        let used = 40.0 + 6.0 + 20.0 + 34.0 + 38.0 + 30.0 + 24.0 + n.to_f32() * 48.0 + items.to_f32() * 24.0 + (if open { 98.0f32 } else { 0.0f32 })
         assert n >= 3 && n <= 6 && used <= h
     } }
 }

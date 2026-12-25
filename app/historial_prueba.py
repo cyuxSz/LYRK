@@ -8,9 +8,10 @@ from PIL import ImageGrab
 from ventana_prueba import CHAR, KEYDOWN, abrir, comprueba, escribir, espera, u, ventana
 
 CLOSE, MOVE, DOWN, UP = 0x10, 0x200, 0x201, 0x202
-HISTORIAL, GUARDAR = (435, 20), (520, 73)
-FILA = 116  # Centro de la primera versión; las demás van cada 48.
-VOLVER = (470, 261)  # Con dos versiones y una tarjeta de diferencia.
+HISTORIAL, GUARDAR = (435, 20), (520, 107)
+PRINCIPAL, VARIANTES = (520, 150), (516, 71)
+FILA = 150  # Centro de la primera versión; las demás van cada 48.
+VOLVER = (470, 295)  # Con dos versiones y una tarjeta de diferencia.
 
 
 def tocar(h, x, y):
@@ -80,6 +81,33 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
         foto(h, "4-despues")
         cerrar(p, h)
         comprueba(guardadas() == [1, 2, 3], "al cerrar guarda cómo quedó")
+
+        # Una variante avanza sin tocar el principal y se puede volver a él.
+        p, h = abrir(casa)
+        antes = lienzo.read_bytes()
+        tocar(h, *HISTORIAL)
+        tocar(h, *VARIANTES)
+        tocar(h, *GUARDAR)
+        caja = espera("el campo del nombre", lambda: ventana(p.pid, "TallerTexto"))
+        campo = u.FindWindowExW(caja, None, "EDIT", None)
+        for c in "Final triste":
+            u.PostMessageW(campo, CHAR, ord(c), 1)
+        u.PostMessageW(campo, KEYDOWN, 13, 1)
+        variante = Path(lienzo.parent, ".variantes/lienzo/Final triste.json")
+        espera("que se cree la variante", variante.exists)
+        time.sleep(1)
+        foto(h, "6-variante")
+        tocar(h, *HISTORIAL)  # Cierra la lista para escribir en el lienzo.
+        escribir(p.pid, h, "Solo aquí")  # Se cambia de lienzo con el texto aún abierto.
+        tocar(h, *HISTORIAL)
+        tocar(h, *VARIANTES)
+        tocar(h, *PRINCIPAL)
+        espera("que se guarde la variante", lambda: "Solo aquí" in variante.read_text("utf-8"))
+        time.sleep(1)
+        foto(h, "7-principal")
+        cerrar(p, h)
+        comprueba(lienzo.read_bytes() == antes, "lo de la variante no toca el principal")
+        comprueba(Path(lienzo.parent, "ultimo.txt").read_text("utf-8").endswith("LYRK/lienzo.json"), "vuelve al principal")
 
         # Una versión dañada no estorba.
         Path(lienzo.parent, ".historial/lienzo/2.version").write_bytes(b"roto")
