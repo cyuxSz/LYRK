@@ -7,12 +7,13 @@
 
 #define BARRA 40   // Alto de la barra de título en puntos; igual que BAR en vista.blood.
 #define BOTON 46   // Ancho de cada botón de ventana; igual que WIN_BTN.
-#define MENU 404   // «Nuevo», «Abrir», «Tema», «Letra», «Revisar» y «Recorrer», a la izquierda de la barra.
+#define MENU 470   // «Nuevo», «Abrir», «Tema», «Letra», «Revisar», «Recorrer» y «Historial», a la izquierda de la barra.
 #define BORDE 6
 #define MAX_TEXTO 65536
 
 static HWND g_win, g_caja, g_edit;
 static WNDPROC g_win_proc, g_edit_proc;
+static bool g_renglon;
 static HBRUSH g_fondo;
 static COLORREF g_color_fondo, g_color_texto;
 static HFONT g_letra;
@@ -176,7 +177,7 @@ int32_t taller_maximized(void) { return g_win && IsZoomed(g_win); }
 
 static LRESULT CALLBACK teclas(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     bool ctrl = GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0;
-    if (m == WM_KEYDOWN && (wp == VK_ESCAPE || (wp == VK_RETURN && ctrl))) {
+    if (m == WM_KEYDOWN && (wp == VK_ESCAPE || (wp == VK_RETURN && (ctrl || g_renglon)))) {
         terminar();
         SetForegroundWindow(g_win);
         SetFocus(g_win);
@@ -184,7 +185,7 @@ static LRESULT CALLBACK teclas(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     }
     if (m == WM_KEYDOWN && wp == 'A' && ctrl) { SendMessageW(h, EM_SETSEL, 0, -1); return 0; }
     // Esc, Ctrl+Enter y Ctrl+A también llegan como letra y harían sonar el aviso de Windows.
-    if (m == WM_CHAR && (wp == 27 || wp == 1 || (wp == 10 && ctrl))) return 0;
+    if (m == WM_CHAR && (wp == 27 || wp == 1 || (wp == 10 && ctrl) || (wp == 13 && g_renglon))) return 0;
     if (m == WM_KILLFOCUS) terminar();
     return CallWindowProcW(g_edit_proc, h, m, wp, lp);
 }
@@ -210,10 +211,11 @@ static void quitar(void) {
 
 static COLORREF bgr(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
 
-/// Abre el campo sobre la tarjeta. Medidas en puntos de la ventana y colores 0xRRGGBB.
+/// Abre el campo sobre la tarjeta. Medidas en puntos de la ventana y colores 0xRRGGBB. Con `centrado` 2 es un solo renglón: Enter termina.
 int32_t taller_edit_open(double x, double y, double w, double h, double letra, uint32_t fondo, uint32_t tinta, int32_t centrado, const uint8_t *texto, uint64_t largo) {
     if (!g_win || g_estado == 1 || largo > MAX_TEXTO / 2) return 0;
     quitar();
+    g_renglon = centrado == 2;
     static bool lista;
     if (!lista) {
         WNDCLASSW c = { .lpfnWndProc = caja, .hInstance = GetModuleHandleW(NULL), .hCursor = LoadCursorW(NULL, IDC_IBEAM), .lpszClassName = L"TallerTexto" };
@@ -231,7 +233,7 @@ int32_t taller_edit_open(double x, double y, double w, double h, double letra, u
     g_caja = CreateWindowExW(WS_EX_TOOLWINDOW, L"TallerTexto", L"", WS_POPUP | WS_CLIPCHILDREN, p.x, p.y, pw, ph, g_win, NULL, GetModuleHandleW(NULL), NULL);
     if (!g_caja) return 0;
     SetClassLongPtrW(g_caja, GCLP_HBRBACKGROUND, 0);
-    g_edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | (centrado ? ES_CENTER : 0), 0, 0, pw, ph, g_caja, NULL, GetModuleHandleW(NULL), NULL);
+    g_edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | (centrado == 1 ? ES_CENTER : 0), 0, 0, pw, ph, g_caja, NULL, GetModuleHandleW(NULL), NULL);
     if (!g_edit) { quitar(); return 0; }
     g_edit_proc = (WNDPROC)SetWindowLongPtrW(g_edit, GWLP_WNDPROC, (LONG_PTR)teclas);
     SendMessageW(g_edit, EM_SETLIMITTEXT, MAX_TEXTO / 2, 0);

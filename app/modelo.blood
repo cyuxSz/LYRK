@@ -56,6 +56,8 @@ pub struct Change {
     pub cards_after: Vec<Card> = []
     pub wires_before: Vec<Wire> = []
     pub wires_after: Vec<Wire> = []
+    /// Las listas son el lienzo entero, con su orden, y lo reemplazan.
+    pub whole: bool = false
 }
 
 pub struct Doc {
@@ -114,7 +116,15 @@ priv fn ids_of(cards: Vec<Card>) -> Vec<u64> {
 }
 
 /// Cambia el estado `from` por `to`: quita lo que ya no está y pone o reemplaza lo demás.
-priv fn Doc.swap(mut d: Doc, cards_from: Vec<Card>, cards_to: Vec<Card>, wires_from: Vec<Wire>, wires_to: Vec<Wire>) {
+priv fn Doc.swap(mut d: Doc, cards_from: Vec<Card>, cards_to: Vec<Card>, wires_from: Vec<Wire>, wires_to: Vec<Wire>, whole: bool) {
+    if whole {
+        d.cards = cards_to.clone()
+        d.wires = wires_to.clone()
+        d.reindex()
+        d.rename()
+        d.rev += 1
+        return
+    }
     let stay = marks(ids_of(cards_to))
     let lost: Vec<u64> = []
     for c in cards_from { if !marked(stay, c.id) { lost.push(c.id) } }
@@ -141,9 +151,9 @@ priv fn Doc.swap(mut d: Doc, cards_from: Vec<Card>, cards_to: Vec<Card>, wires_f
 }
 
 /// Los dos extremos en un número: los ids caben de sobra en 32 bits.
-priv fn wire_key(w: Wire) -> u64 { w.a * 4294967296 + w.b }
+pub fn wire_key(w: Wire) -> u64 { w.a * 4294967296 + w.b }
 
-priv fn wire_set(ws: Vec<Wire>) -> std.Set<u64> {
+pub fn wire_set(ws: Vec<Wire>) -> std.Set<u64> {
     let out: std.Set<u64> = std.Set.new<u64>()
     for w in ws { let _ = out.insert(wire_key(w)) }
     out
@@ -156,16 +166,21 @@ priv fn holds(ws: Vec<Wire>, w: Wire) -> bool {
 
 /// Aplica un cambio nuevo y lo deja listo para deshacer.
 pub fn Doc.apply(mut d: Doc, move c: Change) {
-    d.swap(c.cards_before, c.cards_after, c.wires_before, c.wires_after)
+    d.swap(c.cards_before, c.cards_after, c.wires_before, c.wires_after, c.whole)
     d.undo.push(move c)
     if d.undo.len() > MAX_UNDO { d.undo.reverse(); try { let _ = d.undo.pop()? } catch { _ => {} }; d.undo.reverse() }
     d.redo.clear()
 }
 
+/// Pone las tarjetas y cables de `other`, en su mismo orden, como un solo paso que se puede deshacer. No reusa ids.
+pub fn Doc.replace(mut d: Doc, other: Doc) {
+    d.apply(Change { cards_before: d.cards.clone(), cards_after: other.cards.clone(), wires_before: d.wires.clone(), wires_after: other.wires.clone(), whole: true })
+}
+
 pub fn Doc.undo_step(mut d: Doc) -> bool {
     if d.undo.len() == 0 { return false }
     let c = try { d.undo.pop()? } catch { _ => return false }
-    d.swap(c.cards_after, c.cards_before, c.wires_after, c.wires_before)
+    d.swap(c.cards_after, c.cards_before, c.wires_after, c.wires_before, c.whole)
     d.redo.push(move c)
     true
 }
@@ -173,7 +188,7 @@ pub fn Doc.undo_step(mut d: Doc) -> bool {
 pub fn Doc.redo_step(mut d: Doc) -> bool {
     if d.redo.len() == 0 { return false }
     let c = try { d.redo.pop()? } catch { _ => return false }
-    d.swap(c.cards_before, c.cards_after, c.wires_before, c.wires_after)
+    d.swap(c.cards_before, c.cards_after, c.wires_before, c.wires_after, c.whole)
     d.undo.push(move c)
     true
 }

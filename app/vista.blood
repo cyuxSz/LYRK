@@ -4,7 +4,7 @@ namespace taller.vista
 /// Alto de la barra de título y ancho de cada botón de ventana; iguales que en c/ventana.c.
 pub const BAR: f32 = 40.0
 const WIN_BTN: f32 = 46.0
-/// Ancho de «Nuevo», «Abrir», «Tema», «Letra», «Revisar» y «Recorrer»; con su margen caben en MENU de c/ventana.c.
+/// Ancho de «Nuevo», «Abrir», «Tema», «Letra», «Revisar», «Recorrer» y «Historial»; con su margen caben en MENU de c/ventana.c.
 const MENU_BTN: f32 = 62.0
 const NAMES: [str; 4] = ["Nota", "Personaje", "Diálogo", "Decisión"]
 pub const SHAPES: u64 = 4
@@ -32,6 +32,12 @@ const CALM: u64 = 5
 /// Problemas del guion que se listan a la vez.
 const ROWS: u64 = 8
 const REVIEW_W: f32 = 310.0
+/// Versiones que se ven a la vez en una ventana alta; en una más baja caben menos.
+const PAST_ROWS: u64 = 6
+/// Tarjetas que se nombran al comparar una versión.
+const PAST_ITEMS: u64 = 5
+/// En `App.editing`, el nombre de una versión en vez de una tarjeta. Ninguna tarjeta llega a este id.
+pub const NAMING: u64 = 4000000000
 /// Cómo se escriben las reglas; se ve mientras se escribe en un diálogo o una decisión.
 const HINT: str = "Variables:  [oro = 10]   [oro - 5]   [si oro >= 5]"
 /// Opciones que caben al recorrer el guion; también son las teclas del 1 al 9.
@@ -74,16 +80,24 @@ pub enum Msg {
     Step { n: u64, w: f32, h: f32 }
     Back { w: f32, h: f32 }
     Restart { w: f32, h: f32 }
+    /// Marca una versión para compararla con lo de ahora; otra vez la suelta.
+    Version { id: u64 }
+    /// Recorre la lista de versiones hacia las más viejas o las más nuevas.
+    Turn { older: bool, by: u64 }
+    /// Escribe el nombre de una versión; 0 para una nueva.
+    Name { id: u64 }
+    /// Lo que se hace con la versión marcada; deja la lista abierta.
+    Past { what: Ask }
     Tick
 }
 
 /// Lo que solo puede hacer Windows o el disco; `main` lo recoge después de cada vuelta.
 @derive(Copy, Eq, Show)
-pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop }
+pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, List, Compare, Restore, Unname }
 
 /// Lista abierta debajo de su botón.
 @derive(Copy, Eq, Show)
-pub enum List { None, Themes, Fonts, Review }
+pub enum List { None, Themes, Fonts, Review, Past }
 
 @derive(Copy, Eq, Show)
 pub enum Status { Saved, Pending, Failed }
@@ -125,6 +139,18 @@ pub struct App {
     review_rev: u64 = 0
     /// Tarjetas por las que ya pasó el recorrido; la última es la actual y 0 es el final. Vacío si no se está recorriendo.
     pub path: Vec<u64> = []
+    /// Versiones guardadas mientras su lista está abierta, desde cuál se ven y lo que hay que avisar.
+    pub versions: Vec<taller.pasado.Row> = []
+    pub first: u64 = 0
+    pub warning: str = ""
+    /// La versión marcada; 0 si ninguna. `then` es su lienzo y `diff` lo que cambió desde ella.
+    pub chosen: u64 = 0
+    pub then: Option<taller.modelo.Doc> = .None
+    pub diff: taller.cambios.Diff = taller.cambios.Diff {}
+    diff_rev: u64 = 0
+    /// Versión a la que se le escribe nombre, y el nombre escrito que `main` tiene que guardar.
+    pub named: u64 = 0
+    pub label: str = ""
     /// Fondo del tema ya subido a la GPU; vacío si no se pudo.
     pub back: ui.ImageId = ui.ImageId.none()
     pub ask: Ask = .None
@@ -204,6 +230,40 @@ pub fn App.finish_edit(mut s: App, id: u64, text: str) {
     s.stale = true
 }
 
+/// Dónde se escribe el nombre de una versión: sobre el primer renglón de su lista.
+pub fn App.name_box(_s: App) -> [f32; 4] { [past_x() + 18.0, BAR + 24.0, REVIEW_W - 20.0, 20.0] }
+
+/// Con un nombre escrito queda en `label`; vacío cancela.
+pub fn App.finish_name(mut s: App, text: str) {
+    s.label = std.text.trim(std.text.replace(text, "\n", " ")).clone()
+    if s.editing == NAMING { s.editing = 0 }
+    s.stale = true
+}
+
+/// Lo que se escribe en el campo al abrirlo: el nombre que ya tenía.
+pub fn App.name_text(s: App) -> str {
+    for v in s.versions { if v.id == s.named { return v.name.clone() } }
+    ""
+}
+
+/// `then` es el lienzo de la versión marcada.
+pub fn App.compare(mut s: App, move then: taller.modelo.Doc) {
+    s.diff = taller.cambios.between(then, s.doc)
+    s.diff_rev = s.doc.rev
+    s.then = .Some(move then)
+    s.stale = true
+}
+
+/// Vuelve a la versión marcada. Es un solo paso de deshacer.
+pub fn App.restore(mut s: App) {
+    if s.then is .Some(d) { s.doc.replace(d) } else { return }
+    s.forget_gone()
+    s.chosen = 0
+    s.then = .None
+    s.recheck()
+    s.stale = true
+}
+
 pub fn App.edit_text(s: App, i: u64) -> str {
     let out = if s.doc.cards[i].body.len == 0 { s.doc.cards[i].title.clone() } else { "${s.doc.cards[i].title}\n${s.doc.cards[i].body}" }
     for r in s.doc.cards[i].needs { out = "$out\n[${r.need_text()}]" }
@@ -259,6 +319,7 @@ priv fn App.drop_wire(mut s: App, from: u64, x: f32, y: f32) {
 priv fn App.recheck(mut s: App) {
     // Si se borró una tarjeta por la que pasó el recorrido, se regresa a la anterior.
     for i in 0..s.path.len() { if s.path[i] != 0 && s.doc.find(s.path[i]) is .None { s.path.truncate(i); break } }
+    if s.list is .Past { if s.then is .Some(d) { if s.diff_rev != s.doc.rev { s.diff = taller.cambios.between(d, s.doc); s.diff_rev = s.doc.rev } } }
     if !(s.list is .Review) || s.review_rev == s.doc.rev { return }
     s.review = taller.guion.review(s.doc)
     s.review_rev = s.doc.rev
@@ -279,8 +340,8 @@ priv fn react(mut s: App, msg: Msg) {
         .Down { x, y, left, twice, shift } => {
             if !(s.drag is .None) { return }
             s.editing = 0
-            // La revisión se queda abierta para arreglar el guion sin perderla de vista.
-            if !(s.list is .Review) { s.list = .None }
+            // La revisión y el historial se quedan abiertos para trabajar sin perderlos de vista.
+            if !(s.list is .Review || s.list is .Past) { s.list = .None }
             if !left { s.drag = .Pan { x, y }; return }
             if s.port(x, y) is .Some(from) { s.drag = .Wire { from, x, y }; return }
             let (wx, wy) = s.cam.to_world(x, y)
@@ -382,7 +443,18 @@ priv fn App.command(mut s: App, msg: Msg) {
         .Show { list } => {
             s.list = if s.list == list { .None } else { list }
             if s.list is .Review { s.review = taller.guion.review(s.doc); s.review_rev = s.doc.rev }
+            if s.list is .Past { s.first = 0; s.chosen = 0; s.then = .None; s.ask = .List }
         }
+        .Version { id } => {
+            s.then = .None
+            s.chosen = if s.chosen == id { 0 } else { id }
+            if s.chosen != 0 { s.ask = .Compare }
+        }
+        .Turn { older, by } => {
+            if older { if s.first + by < s.versions.len() { s.first += by } } else { s.first = if s.first > by { s.first - by } else { 0 } }
+        }
+        .Name { id } => { s.named = id; s.editing = NAMING }
+        .Past { what } => { s.ask = what }
         .Go { id, w, h } => s.go(id, w, h)
         .Play { w, h } => {
             let from = taller.guion.start(s.doc)
@@ -1016,7 +1088,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
             draw_tools(mut v, s, w, h, z)
         }
         draw_bar(mut v, s)
-        match s.list { .None => {}, .Review => draw_review(mut v, s, w, h), _ => draw_list(mut v, s) }
+        match s.list { .None => {}, .Review => draw_review(mut v, s, w, h), .Past => draw_past(mut v, s, w, h), _ => draw_list(mut v, s) }
     }
     v.on_input { move e => listen(busy, move e) }
 }
@@ -1076,7 +1148,7 @@ priv fn draw_list(mut v: ui.View<Msg>, s: App) {
     }
 }
 
-priv fn count(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+priv fn count(n: u64, one: str, many: str) -> str { taller.cambios.count(n, one, many) }
 
 /// Lo que encontró la revisión del guion. Tocar un problema lleva a su tarjeta.
 priv fn draw_review(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
@@ -1112,6 +1184,118 @@ priv fn draw_review(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
             if total > shown { v.text_box("mas", "Y ${total - shown} más, que aparecen al arreglar estas", .Fixed(REVIEW_W), .Hug, small) }
         }
         v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
+    }
+}
+
+/// Donde empieza la lista del historial: debajo de su botón.
+priv fn past_x() -> f32 { 8.0 + (MENU_BTN + 4.0) * 6.0 }
+
+/// Versiones y tarjetas que caben en la lista con esta altura de ventana.
+pub fn past_room(h: f32, open: bool) -> (u64, u64) {
+    let free = h - BAR - 6.0 - 20.0 - 38.0 - 30.0 - 24.0 - 12.0
+    if open { free -= 98.0 }
+    let rows: u64 = if free < 144.0 { 3 } else { (free / 48.0).to_u64() }
+    if rows > PAST_ROWS { rows = PAST_ROWS }
+    let left = free - rows.to_f32() * 48.0
+    let items: u64 = if !open || left < 24.0 { 0 } else { (left / 24.0).to_u64() }
+    (rows, if items > PAST_ITEMS { PAST_ITEMS } else { items })
+}
+
+/// Las versiones guardadas. Al tocar una dice qué cambió desde entonces y deja volver a ella.
+priv fn draw_past(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
+    let t = taller.tema.look(s.theme)
+    let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 12.0 })
+    let head = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.STRONG), color: rgb(t.text) })
+    let plain = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.TEXT), color: rgb(t.text) })
+    let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.muted) })
+    let warn = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.edges[5]) })
+    let field = v.style(ui.Style { bg: rgb(t.fills[0]), border: rgb(t.accent), border_w: 1.0, radius: 8.0 })
+    let (rows, items) = past_room(h, s.chosen != 0)
+    let total = s.versions.len()
+    let last = if s.first + rows < total { s.first + rows } else { total }
+    // Solo a la izquierda: con el mismo margen a la derecha, el fondo quedaría más angosto que su contenido.
+    v.col("historial", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: past_x(), top: BAR + 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("lista", ui.Box { w: .Hug, h: .Hug, gap: 4.0, pad: .xy(8.0, 10.0), style: panel }) { mut v =>
+            // El campo de Windows se pone justo encima de esta caja.
+            if s.editing == NAMING { v.rect("campo", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(34.0), style: field }) }
+            else { choice(mut v, t, "guardar", "Guardar esta versión con nombre", REVIEW_W, true, .Name { id: 0 }) }
+            if total == 0 { v.text_box("nada", "Aún no hay versiones. También se guardan solas mientras cambias el lienzo.", .Fixed(REVIEW_W), .Hug, small) }
+            for k in s.first..last {
+                let one = s.versions[k]
+                let lit = one.id == s.chosen
+                let back = v.style(ui.Style { bg: if lit { rgb(t.on) } else { fade(t.hot, 0.0) }, hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0, clip_children: true })
+                v.stack("fila${k}", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0) }) { mut v =>
+                    v.button_box("b", "", .Fixed(REVIEW_W), .Fixed(44.0), back, .Version { id: one.id })
+                    v.col("i", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0), justify: .Center, gap: 2.0, pad: .xy(9.0, 0.0) }) { mut v =>
+                        if one.name.len > 0 {
+                            v.row("r", ui.Box { w: .Fill, h: .Fixed(18.0), gap: 8.0 }) { mut v =>
+                                v.text_box("t", one.name, .Fill, .Fixed(18.0), head)
+                                v.text("c", one.when, small)
+                            }
+                        } else { v.text_box("t", one.when, .Fill, .Fixed(18.0), plain) }
+                        v.text_box("q", one.note, .Fill, .Fixed(17.0), small)
+                    }
+                }
+            }
+            if total > rows {
+                v.row("hojas", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(26.0), align: .Center, gap: 4.0, pad: .xy(9.0, 0.0) }) { mut v =>
+                    v.text("n", "${s.first + 1} a $last de $total", small)
+                    v.space()
+                    turn(mut v, t, "nuevas", "Más nuevas", .Turn { older: false, by: rows })
+                    turn(mut v, t, "viejas", "Más viejas", .Turn { older: true, by: rows })
+                }
+            }
+            if s.chosen != 0 && s.then is .Some(_) { draw_since(mut v, s, w, h, items) }
+            if s.warning.len > 0 { v.text_box("aviso", s.warning, .Fixed(REVIEW_W), .Hug, warn) }
+        }
+        v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
+    }
+}
+
+priv fn turn(mut v: ui.View<Msg>, t: taller.tema.Look, key: str, label: str, msg: Msg) {
+    let back = v.style(ui.Style { bg: fade(t.hot, 0.0), hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 6.0 })
+    let name = v.style(ui.Style { font: ui.Font.aligned(12.0, taller.letra.TEXT, .Center), color: rgb(t.text) })
+    v.stack(key, ui.Box { w: .Fixed(86.0), h: .Fixed(26.0) }) { mut v =>
+        v.button_box("b", "", .Fixed(86.0), .Fixed(26.0), back, msg)
+        v.col("i", ui.Box { w: .Fixed(86.0), h: .Fixed(26.0), justify: .Center }) { mut v => v.text_box("t", label, .Fill, .Hug, name) }
+    }
+}
+
+/// Lo que cambió desde la versión marcada y lo que se puede hacer con ella. Tocar una tarjeta que sigue aquí lleva a ella.
+priv fn draw_since(mut v: ui.View<Msg>, s: App, w: f32, h: f32, items: u64) {
+    let t = taller.tema.look(s.theme)
+    let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.muted) })
+    let font = ui.Font.sized(12.0, taller.letra.TEXT)
+    let words = v.style(ui.Style { font, color: rgb(t.text) })
+    let line = v.style(ui.Style { bg: rgb(t.line) })
+    let room = REVIEW_W - 18.0
+    let named = false
+    for x in s.versions { if x.id == s.chosen { named = x.name.len > 0 } }
+    v.rect("raya", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(1.0), style: line })
+    v.col("desde", ui.Box { w: .Fixed(REVIEW_W), h: .Hug, gap: 2.0, pad: .xy(9.0, 2.0) }) { mut v =>
+        let same = s.diff.none()
+        let rows: Vec<str> = []
+        wrap(mut v, mut rows, if same { "Tiene las mismas tarjetas y cables que ahora." } else { "Desde entonces: ${s.diff.text()}." }, font, room)
+        for k in 0..rows.len() {
+            if k == 2 { break }
+            v.text_box("d${k}", if k == 1 && rows.len() > 2 { "${rows[k]}…" } else { rows[k].clone() }, .Fixed(room), .Fixed(17.0), words)
+        }
+        for k in 0..s.diff.items.len() {
+            if k == items { break }
+            let one = s.diff.items[k]
+            let name = "${one.what.text()}: ${if one.title.len == 0 { "Sin título" } else { one.title.clone() }}"
+            if one.what is .Gone { v.text_box("i${k}", name, .Fixed(room), .Fixed(22.0), small); continue }
+            let back = v.style(ui.Style { bg: fade(t.hot, 0.0), hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 6.0, clip_children: true })
+            v.stack("i${k}", ui.Box { w: .Fixed(room), h: .Fixed(22.0) }) { mut v =>
+                v.button_box("b", "", .Fixed(room), .Fixed(22.0), back, .Go { id: one.id, w, h })
+                v.col("i", ui.Box { w: .Fixed(room), h: .Fixed(22.0), justify: .Center }) { mut v => v.text_box("t", name, .Fill, .Fixed(17.0), small) }
+            }
+        }
+    }
+    v.row("hacer", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(34.0), gap: 6.0 }) { mut v =>
+        choice(mut v, t, "volver", "Volver a esta", 120.0, true, .Past { what: .Restore })
+        choice(mut v, t, "nombre", if named { "Cambiar" } else { "Poner nombre" }, if named { 78.0 } else { 116.0 }, false, .Name { id: s.chosen })
+        if named { choice(mut v, t, "quitar", "Quitar nombre", 100.0, false, .Past { what: .Unname }) }
     }
 }
 
@@ -1313,6 +1497,7 @@ priv fn draw_bar(mut v: ui.View<Msg>, s: App) {
             menu(mut v, t, "letra", "Letra", .Show { list: .Fonts })
             menu(mut v, t, "revisar", "Revisar", .Show { list: .Review })
             menu(mut v, t, "recorrer", "Recorrer", if s.path.len() > 0 { .Cancel } else { .Play { w: v.width(), h: v.height() } })
+            menu(mut v, t, "historial", "Historial", .Show { list: .Past })
             v.spacer("aire", .Fixed(8.0), .Fixed(1.0))
             v.text("nombre", s.name, name)
             v.spacer("aire2", .Fixed(4.0), .Fixed(1.0))

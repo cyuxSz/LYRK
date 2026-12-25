@@ -22,6 +22,11 @@ y por ahora solo funciona en Windows.
   tarjeta seleccionada o en el inicio, y el lienzo sigue el camino. Tecla R; Enter o los números para avanzar.
 - **Guardado automático** en un JSON legible dentro de `Documentos/LYRK`, con copia por si el archivo se daña. Los lienzos
   de `Documentos/Taller`, el nombre anterior, se siguen abriendo desde ahí.
+- **Historial:** el botón de la barra lista las versiones guardadas con su fecha y lo que cambió («3 tarjetas nuevas, 1 cable
+  borrado»). Se guardan solas al empezar a cambiar un lienzo, cada diez minutos de trabajo y al cerrarlo; también puedes guardar una
+  con nombre. Al tocar una dice qué cambió desde entonces y deja volver a ella: antes guarda cómo estaba y se puede deshacer.
+  Quedan en `.historial/`, junto al lienzo, hasta 64 MB y 100 versiones. Al pasarse se borran las más viejas, nunca una con nombre.
+  No guarda las imágenes de los personajes.
 - **Personajes en pixel art:** crea sus hojas de sprites con Antigravity, usando tu propia sesión y tu propia cuota.
   Lyrk no lee ni guarda esa sesión.
 - **Unity:** un paquete convierte cada lienzo en un recurso con diálogos, opciones y animaciones ya cortadas.
@@ -36,6 +41,7 @@ app (lienzo) ──▶ lienzo.json + personajes/*.png ──▶ paquete de Unity
 | Carpeta | Contenido |
 |---|---|
 | `app/` | La ventana, el modelo de datos y el guardado. `app/c/` tiene lo que Blood aún no ofrece en Windows |
+| `versiones/` | Guarda versiones de cualquier archivo. No sabe de lienzos, así que otra app puede copiar la carpeta tal cual |
 | `fuentes/` | Las letras de la app. Debe ir junto a `lyrk.exe` |
 | `personajes/` | Genera la hoja y la convierte en pixel art con transparencia |
 | `unity/com.taller.lienzo/` | Paquete para Unity 6000.3. Su [guía](unity/com.taller.lienzo/README.md) explica cómo usarlo |

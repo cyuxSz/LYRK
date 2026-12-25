@@ -1,0 +1,75 @@
+/// Qué cambió entre dos lienzos, para contarlo en una frase y señalar las tarjetas.
+namespace taller.cambios
+
+/// Tarjetas que se nombran de cada clase; las cuentas sí son completas.
+const NAMED: u64 = 8
+
+@derive(Copy, Eq, Show)
+pub enum What { New, Gone, Edited, Moved }
+
+pub fn What.text(w: What) -> str { match w { .New => "Nueva", .Gone => "Borrada", .Edited => "Cambiada", .Moved => "Movida" } }
+
+@derive(Eq, Show)
+pub struct Item { pub id: u64, pub what: What, pub title: str }
+
+pub struct Diff {
+    pub added: u64 = 0
+    pub gone: u64 = 0
+    pub edited: u64 = 0
+    /// Solo cambiaron de lugar.
+    pub moved: u64 = 0
+    pub wires_added: u64 = 0
+    pub wires_gone: u64 = 0
+    /// Primero nuevas, luego borradas, cambiadas y movidas.
+    pub items: Vec<Item> = []
+}
+
+/// Todo menos el lugar.
+priv fn same(a: taller.modelo.Card, b: taller.modelo.Card) -> bool {
+    a.title == b.title && a.body == b.body && a.kind == b.kind && a.shape == b.shape && a.color == b.color && a.sheet == b.sheet && a.needs == b.needs && a.sets == b.sets
+}
+
+priv fn note(mut to: Vec<Item>, card: taller.modelo.Card, what: What) {
+    if to.len() < NAMED { to.push(Item { id: card.id, what, title: card.title.clone() }) }
+}
+
+/// Lo que hay que hacerle a `old` para llegar a `now`.
+pub fn between(old: taller.modelo.Doc, now: taller.modelo.Doc) -> Diff {
+    let d = Diff {}
+    let gone: Vec<Item> = []
+    let edited: Vec<Item> = []
+    let moved: Vec<Item> = []
+    for c in now.cards {
+        let .Some(i) = old.find(c.id) else { d.added += 1; note(mut d.items, c, .New); continue }
+        if !same(old.cards[i], c) { d.edited += 1; note(mut edited, c, .Edited) }
+        else if old.cards[i].x != c.x || old.cards[i].y != c.y { d.moved += 1; note(mut moved, c, .Moved) }
+    }
+    for c in old.cards { if now.find(c.id) is .None { d.gone += 1; note(mut gone, c, .Gone) } }
+    d.items.append_move(move gone)
+    d.items.append_move(move edited)
+    d.items.append_move(move moved)
+    let before = taller.modelo.wire_set(old.wires)
+    let after = taller.modelo.wire_set(now.wires)
+    for w in now.wires { if !before.contains(taller.modelo.wire_key(w)) { d.wires_added += 1 } }
+    for w in old.wires { if !after.contains(taller.modelo.wire_key(w)) { d.wires_gone += 1 } }
+    d
+}
+
+pub fn Diff.none(d: Diff) -> bool { d.added + d.gone + d.edited + d.moved + d.wires_added + d.wires_gone == 0 }
+
+pub fn count(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+
+/// «3 tarjetas nuevas, 1 cable borrado»; vacío si no cambió nada.
+pub fn Diff.text(d: Diff) -> str {
+    let out = ""
+    for p in [
+        (d.added, "tarjeta nueva", "tarjetas nuevas"), (d.gone, "tarjeta borrada", "tarjetas borradas"),
+        (d.edited, "tarjeta cambiada", "tarjetas cambiadas"), (d.moved, "tarjeta movida", "tarjetas movidas"),
+        (d.wires_added, "cable nuevo", "cables nuevos"), (d.wires_gone, "cable borrado", "cables borrados"),
+    ] {
+        if p.0 == 0 { continue }
+        let one = count(p.0, p.1, p.2)
+        out = if out.len == 0 { move one } else { "$out, $one" }
+    }
+    out
+}

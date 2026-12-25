@@ -1,0 +1,126 @@
+/// Cuándo se guarda una versión del lienzo y con qué resumen. Cómo se guardan lo sabe el paquete `versiones`.
+///
+/// Abrir no hace nada de esto. Se guarda una al empezar a cambiar un lienzo, cada diez minutos de trabajo, al cerrarlo, antes de
+/// volver a una anterior y cuando la persona le pone nombre. Si falla, el lienzo se guarda igual y el motivo sale en la lista.
+namespace taller.pasado
+
+/// Nanosegundos de trabajo entre dos versiones.
+pub const EVERY: u64 = 600000000000
+
+pub struct Past {
+    pub path: str
+    /// Reloj y cambio de la última versión de esta sesión.
+    at: u64
+    rev: u64
+    /// Ya se aseguró cómo estaba el archivo antes de tocarlo.
+    begun: bool = false
+    /// Por qué no se pudo guardar la última; vacío si se pudo.
+    pub problem: str = ""
+}
+
+pub fn Past.new(path: str, doc: taller.modelo.Doc) -> Past needs { std.sys.Clock } { Past { path: path.clone(), at: std.sys.Clock.now(), rev: doc.rev } }
+
+/// Junto al lienzo. Unity no importa las carpetas que empiezan con punto.
+pub fn folder(path: str) -> str {
+    let (dir, file) = try { let p = std.text.rsplit_once(path, "/")?; (p.before.clone(), p.after.clone()) } catch { _ => (".", path.clone()) }
+    "$dir/.historial/${if std.text.ends_with(file, ".json") { file[0..file.len - 5].clone() } else { file.clone() }}"
+}
+
+pub fn motive(f: versiones.Falla) -> str {
+    match f {
+        .Lleno => "las versiones con nombre ya ocupan todo el espacio; quítale el nombre a alguna"
+        .Ocupado => "otra ventana de Lyrk está guardando este mismo lienzo"
+        .Danada => "esa versión está dañada"
+        .NoEsta => "esa versión ya no está"
+    }
+}
+
+/// El lienzo de una versión.
+pub fn read(path: str, id: u64) -> taller.modelo.Doc needs { std.sys.Fs } fails { std.sys.IoError, versiones.Falla } {
+    let b = versiones.leer(folder(path), id)?
+    try { taller.modelo.from_json(std.text.from_utf8_lossy(b.view_of()))? } catch { _ => fail versiones.Falla.Danada }
+}
+
+/// Guarda una versión con lo que cambió desde la anterior. Devuelve por qué no se pudo, o vacío.
+priv fn store(path: str, doc: taller.modelo.Doc, b: [u8], name: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let dir = folder(path)
+    try {
+        let l = versiones.listar(dir)?
+        let note = taller.cambios.count(doc.cards.len(), "tarjeta", "tarjetas")
+        if l.versiones.len() == 0 { note = "Primera versión, $note" }
+        else if l.versiones[0].huella != versiones.huella(b) {
+            // Si la anterior no se deja leer, basta con decir cuántas hay.
+            try {
+                let d = taller.cambios.between(read(path, l.versiones[0].id)?, doc)
+                note = if d.none() { "Mismas tarjetas y cables" } else { d.text() }
+            } catch { _ => {} }
+        }
+        let _ = versiones.guardar(dir, b, name, note, std.sys.Clock.wall().ns, versiones.Topes {})?
+        ""
+    } catch { std.sys.IoError { kind, path: donde } => taller.guardado.motivo(std.sys.io(kind, donde)), f => motive(f) }
+}
+
+/// Guarda una versión de cómo está ahora; `name` puede ir vacío. Devuelve por qué no se pudo, o vacío.
+pub fn Past.keep(mut p: Past, doc: taller.modelo.Doc, name: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let text = doc.to_json()
+    p.keep_text(doc, text, name)
+}
+
+priv fn Past.keep_text(mut p: Past, doc: taller.modelo.Doc, text: str, name: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    p.problem = store(p.path, doc, std.bytes.of_str(text).view_of(), name)
+    // Aunque falle se espera: intentarlo en cada guardado solo lo haría lento.
+    p.at = std.sys.Clock.now()
+    if p.problem.len == 0 { p.rev = doc.rev }
+    p.problem.clone()
+}
+
+/// La primera vez que se va a escribir sobre el archivo, guarda cómo estaba si no es ya la última versión.
+priv fn Past.begin(mut p: Past) needs { std.sys.Fs, std.sys.Clock } {
+    if p.begun { return }
+    p.begun = true
+    try {
+        let .Some(b) = taller.guardado.leer(p.path)? else { return }
+        let l = versiones.listar(folder(p.path))?
+        if l.versiones.len() > 0 && l.versiones[0].huella == versiones.huella(b.view_of()) { return }
+        let doc = try { taller.modelo.from_json(std.text.from_utf8_lossy(b.view_of()))? } catch { _ => return }
+        if doc.cards.len() > 0 { p.problem = store(p.path, doc, b.view_of(), "") }
+    } catch { e => { p.problem = taller.guardado.motivo(e) } }
+}
+
+/// Guarda el lienzo y, si ya toca, una versión. Devuelve por qué no se pudo guardar el lienzo, o vacío.
+pub fn Past.save(mut p: Past, doc: taller.modelo.Doc, mut recent: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    p.begin()
+    let text = doc.to_json()
+    let why = taller.inicio.save(p.path, text, mut recent)
+    if why.len == 0 && doc.rev != p.rev && std.sys.Clock.now() - p.at >= EVERY { let _ = p.keep_text(doc, text, "") }
+    why
+}
+
+/// Cambia el nombre de una versión; vacío se lo quita. Devuelve por qué no se pudo, o vacío.
+pub fn Past.name(p: Past, id: u64, name: str) -> str needs { std.sys.Fs } {
+    try { let _ = versiones.nombrar(folder(p.path), id, name)?; "" } catch { std.sys.IoError { kind, path: donde } => taller.guardado.motivo(std.sys.io(kind, donde)), f => motive(f) }
+}
+
+/// Al cerrar o cambiar de lienzo, ya guardado: una versión de cómo quedó, si cambió algo desde la última.
+pub fn Past.close(mut p: Past, doc: taller.modelo.Doc) needs { std.sys.Fs, std.sys.Clock } {
+    if doc.rev != p.rev { let _ = p.keep(doc, "") }
+}
+
+/// Una versión como se ve en la lista.
+@derive(Eq, Show)
+pub struct Row { pub id: u64, pub when: str, pub name: str, pub note: str }
+
+priv fn local(ns: i64) -> std.time.DateTime needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns }
+    try { std.time.local(t)? } catch { _ => std.time.utc(t) }
+}
+
+/// Las versiones de la más nueva a la más vieja y lo que haya que avisar de ellas.
+pub fn Past.rows(p: Past) -> (Vec<Row>, str) needs { std.sys.Fs, std.sys.Clock } {
+    let out: Vec<Row> = []
+    let l = try { versiones.listar(folder(p.path))? } catch { e => return (out, "No se pudo leer la lista: ${taller.guardado.motivo(e)}") }
+    let now = local(std.sys.Clock.wall().ns)
+    for v in l.versiones { out.push(Row { id: v.id, when: versiones.cuando(local(v.fecha), now), name: v.nombre.clone(), note: v.resumen.clone() }) }
+    let warning = if p.problem.len > 0 { "No se guardó la última: ${p.problem}" } else if l.danadas > 0 { "${taller.cambios.count(l.danadas, "archivo dañado", "archivos dañados")}; los demás están bien" } else { "" }
+    (out, warning)
+}
