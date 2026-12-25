@@ -74,26 +74,40 @@ pub fn Doc.find(d: Doc, id: u64) -> Option<u64> {
 priv fn Doc.reindex(mut d: Doc) {
     let top: u64 = 0
     for c in d.cards { if c.id > top { top = c.id } }
-    d.slot.clear()
-    for _ in 0..top + 1 { d.slot.push(0) }
+    d.slot = std.Vec.filled<u64>(top + 1, 0)
     for i in 0..d.cards.len() { let id = d.cards[i].id; d.slot[id] = i + 1 }
     if top >= d.next { d.next = top + 1 }
 }
 
-priv fn has(cards: Vec<Card>, id: u64) -> bool {
-    for c in cards { if c.id == id { return true } }
-    false
-}
-
 /// Cambia el estado `from` por `to`: quita lo que ya no está y pone o reemplaza lo demás.
 priv fn Doc.swap(mut d: Doc, cards_from: Vec<Card>, cards_to: Vec<Card>, wires_from: Vec<Wire>, wires_to: Vec<Wire>) {
-    let structural = false
-    for c in cards_from { if !has(cards_to, c.id) { structural = true } }
-    if structural {
-        let gone: Vec<bool> = std.Vec.filled<bool>(d.slot.len(), false)
-        for c in cards_from { if !has(cards_to, c.id) && c.id < gone.len() { gone[c.id] = true } }
-        d.cards.retain { c => !gone[c.id] }
-        d.reindex()
+    if cards_from.len() > 0 {
+        let same_single = cards_from.len() == 1 && cards_to.len() == 1 && cards_from[0].id == cards_to[0].id
+        if !same_single {
+            let structural = false
+            let gone: std.Set<u64> = std.Set.new<u64>()
+            if cards_to.len() <= 16 {
+                for c in cards_from {
+                    if !has(cards_to, c.id) {
+                        let _ = gone.insert(c.id)
+                        structural = true
+                    }
+                }
+            } else {
+                let to_ids: std.Set<u64> = std.Set.new<u64>()
+                for c in cards_to { let _ = to_ids.insert(c.id) }
+                for c in cards_from {
+                    if !to_ids.contains(c.id) {
+                        let _ = gone.insert(c.id)
+                        structural = true
+                    }
+                }
+            }
+            if structural {
+                d.cards.retain { c => !gone.contains(c.id) }
+                d.reindex()
+            }
+        }
     }
     let added = false
     for c in cards_to {
@@ -103,6 +117,11 @@ priv fn Doc.swap(mut d: Doc, cards_from: Vec<Card>, cards_to: Vec<Card>, wires_f
     if wires_from.len() > 0 { d.wires.retain { w => !holds(wires_from, w) } }
     for w in wires_to { if !holds(d.wires, w) { d.wires.push(w) } }
     d.rev += 1
+}
+
+priv fn has(cs: Vec<Card>, id: u64) -> bool {
+    for x in cs { if x.id == id { return true } }
+    false
 }
 
 priv fn holds(ws: Vec<Wire>, w: Wire) -> bool {
