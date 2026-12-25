@@ -34,3 +34,5 @@ jobs:
         run: python app/historial_prueba.py lyrk.exe
       - if: runner.os == 'Windows'
         run: python app/imagen_prueba.py lyrk.exe
+      - if: runner.os == 'Windows'
+        run: python app/archivos_prueba.py lyrk.exe
