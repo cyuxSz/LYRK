@@ -446,6 +446,7 @@ priv fn App.command(mut s: App, msg: Msg) {
             if s.list is .Past { s.first = 0; s.chosen = 0; s.then = .None; s.ask = .List }
         }
         .Version { id } => {
+            s.editing = 0
             s.then = .None
             s.chosen = if s.chosen == id { 0 } else { id }
             if s.chosen != 0 { s.ask = .Compare }
@@ -454,7 +455,8 @@ priv fn App.command(mut s: App, msg: Msg) {
             if older { if s.first + by < s.versions.len() { s.first += by } } else { s.first = if s.first > by { s.first - by } else { 0 } }
         }
         .Name { id } => { s.named = id; s.editing = NAMING }
-        .Past { what } => { s.ask = what }
+        // Lo que se escribía en una tarjeta es del lienzo de ahora: se termina antes de cambiarlo.
+        .Past { what } => { s.editing = 0; s.ask = what }
         .Go { id, w, h } => s.go(id, w, h)
         .Play { w, h } => {
             let from = taller.guion.start(s.doc)
