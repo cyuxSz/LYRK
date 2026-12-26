@@ -442,3 +442,38 @@ test "con el mismo lienzo en dos PC todo lo del otro cabe en una variante, con s
         assert title(to) == "Trabajo de alguien" && title("d/.variantes/a/De otro programa 2.json") == "Del otro, al final"
     }
 }
+
+/// Como `Entremetido`, en un disco que además no sabe esperar.
+priv layer SinEspera(path: str): std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn sync(_fd: std.os.Fd, _how: std.os.SyncMode) fails { std.sys.IoError } {
+        std.sys.Fs.write(path, std.bytes.of_str(text_of("Escrito por otro")))?
+        fail std.sys.io_of(std.os.EINVAL, path)
+    }
+    ..
+}
+
+test "en un disco de red tampoco se pisa lo de otro, ni la variante que alguien crea o cambia en ese momento" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.create_dir("d")?
+        let path = "d/a.json"
+        let to = "d/.variantes/a/De otro programa.json"
+        put(path, "Mío")?
+        let old = taller.inicio.see(path)
+        let none = ""
+        provide { SinEspera(path) } { assert taller.inicio.save(path, text_of("Mío, segunda parte"), mut none).len > 0 }
+        assert title(path) == "Escrito por otro" && std.sys.Fs.list("d")?.len() == 2
+        // La otra PC toma el mismo nombre justo al crearla: lo de cada una queda en la suya.
+        let seen = taller.inicio.see(path)
+        put(path, "Del otro, primera vez")?
+        let apart = taller.inicio.Apart {}
+        provide { Entremetido(to) } { assert std.text.contains(taller.inicio.before_save(path, seen, mut apart)?, "«De otro programa 2»") }
+        assert title(to) == "Escrito por otro" && title("d/.variantes/a/De otro programa 2.json") == "Del otro, primera vez"
+        // Una variante que ya estaba y dice lo mismo no se vuelve la de esta sesión: después no se cambia.
+        put(path, "Escrito por otro")?
+        let fresh = taller.inicio.Apart {}
+        assert std.text.contains(taller.inicio.before_save(path, old, mut fresh)?, "«De otro programa»")
+        put(path, "Del otro, después")?
+        assert std.text.contains(taller.inicio.before_save(path, seen, mut fresh)?, "«De otro programa 3»") && title(to) == "Escrito por otro"
+    }
+}

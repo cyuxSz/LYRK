@@ -27,19 +27,30 @@ pub fn fecha(path: str) -> Fecha needs { std.sys.Fs } {
 
 priv fn quitar(tmp: std.path.OsPath) needs { std.sys.Fs } { try { std.sys.Fs.remove_os(tmp)? } catch { _ => {} } }
 
-/// Pone `datos` en `path` y espera a que estén en el disco antes de reemplazar lo que había: si se va la luz queda lo de antes o lo
-/// nuevo, nunca un archivo vacío. Un disco que no sabe esperar, como algunos de red, guarda como antes.
-/// Lo último antes de reemplazar es ver que `path` siga como en `era`; si no, no lo toca y devuelve `false`.
-priv fn escribir(path: str, datos: [u8], era: Fecha) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Deja `datos` en un archivo aparte junto a `path`, listo para reemplazarlo. `false` si el disco no supo esperar a tenerlos.
+priv fn preparar(path: str, datos: [u8], esperar: bool) -> (std.path.OsPath, bool) needs { std.sys.Fs } fails { std.sys.IoError } {
     let f = std.sys.AtomicFile.create(path, 420u32)?
     try { f.write_all(datos)? } catch {
         std.sys.IoError { kind, path: donde } => { f.abort(); fail std.sys.io(kind, donde) }
     }
     let (tmp, fd) = f.into_parts()
-    let quedo = try { std.sys.Fs.sync(fd, .Stable)?; true } catch { _ => false }
+    let quedo = true
+    if esperar { try { std.sys.Fs.sync(fd, .Stable)? } catch { _ => { quedo = false } } }
     try { std.sys.Fs.close(move fd)? } catch { e => { quitar(tmp); fail std.sys.io(e.kind, path) } }
+    (tmp, quedo)
+}
+
+/// Pone `datos` en `path` y espera a que estén en el disco antes de reemplazar lo que había: si se va la luz queda lo de antes o lo
+/// nuevo, nunca un archivo vacío. Un disco que no sabe esperar, como algunos de red, se escribe otra vez sin esperar.
+/// Lo último antes de reemplazar es ver que `path` siga como en `era`; si no, no lo toca y devuelve `false`.
+pub fn reemplazar(path: str, datos: [u8], era: Fecha) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (tmp, quedo) = preparar(path, datos, true)?
+    if !quedo {
+        quitar(tmp)
+        let (otro, _) = preparar(path, datos, false)?
+        tmp = otro
+    }
     if fecha(path) != era { quitar(tmp); return false }
-    if !quedo { quitar(tmp); std.sys.Fs.write_atomic(path, datos)?; return true }
     try { std.sys.Fs.rename_os(tmp, std.path.OsPath.from_str(path))? } catch { e => { quitar(tmp); fail std.sys.io(e.kind, path) } }
     // Ya se reemplazó; esto solo confirma la carpeta.
     let dir = try { std.text.rsplit_once(path, "/")?.before.clone() } catch { _ => "." }
@@ -52,7 +63,7 @@ priv fn escribir(path: str, datos: [u8], era: Fecha) -> bool needs { std.sys.Fs 
 /// Devuelve `false`, sin tocar `path`, si ya no está como en `era`: otro programa lo acaba de cambiar.
 pub fn guardar(path: str, datos: [u8], era: Fecha, sirve: [u8] -> bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     if leer_bueno(path, sirve)? is .Some(antes) { std.sys.Fs.write_atomic("$path.bak", antes.view_of())? }
-    escribir(path, datos, era)?
+    reemplazar(path, datos, era)?
 }
 
 /// El archivo si sirve; si no, su copia; si ninguno, `None`. Falla si alguno existe y no se pudo leer.
