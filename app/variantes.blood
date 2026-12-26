@@ -97,8 +97,8 @@ pub fn create(path: str, name: str, doc: taller.modelo.Doc) -> str needs { std.s
     ""
 }
 
-/// Una variante borrada: cómo se llamaba y la carpeta donde quedó.
-pub struct Dropped { pub name: str, pub place: str }
+/// Una variante borrada: cómo se llamaba, la carpeta donde quedó y de qué lienzo principal es.
+pub struct Dropped { pub name: str, pub place: str, pub main: str }
 
 /// Mueve lo que haya; si no hay nada en `from`, no hace nada.
 priv fn shift(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } { if std.sys.Fs.exists(from)? { std.sys.Fs.rename(from, to)? } }
@@ -120,21 +120,41 @@ pub fn drop(path: str, name: str) -> Dropped needs { std.sys.Fs } fails { std.sy
         if std.sys.Fs.exists(place)? { continue }
         std.sys.Fs.make_dir_all(place)?
         move_all(parts(path, name, place))?
-        return Dropped { name: name.clone(), place }
+        return Dropped { name: name.clone(), place, main: main_of(path) }
     }
     fail std.sys.io(std.sys.IoKind.Exists, path)
 }
 
-/// Trae de vuelta una variante borrada, con su historial. Devuelve por qué no se pudo, o vacío. Nunca pisa otra con ese nombre.
-pub fn bring_back(path: str, d: Dropped) -> str needs { std.sys.Fs } {
-    try {
-        let to = file(path, d.name)
-        if std.sys.Fs.exists(to)? || std.sys.Fs.exists("$to.bak")? || std.sys.Fs.exists(taller.pasado.folder(to))? { return "ya hay otra variante con ese nombre" }
+/// Si en su carpeta sigue habiendo algo que traer. Cuando no se puede saber, cuenta como que sí.
+pub fn kept(d: Dropped) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists("${d.place}/lienzo.json")? || std.sys.Fs.exists("${d.place}/lienzo.json.bak")? } catch { _ => true }
+}
+
+/// La última que se borró del lienzo de `path`.
+pub fn last_dropped(list: Vec<Dropped>, path: str) -> Option<Dropped> {
+    let main = std.text.ascii_lower_str(main_of(path))
+    let k = list.len()
+    while k > 0 {
+        k -= 1
+        if std.text.ascii_lower_str(list[k].main) == main { return .Some(list[k].clone()) }
+    }
+    .None
+}
+
+/// Trae de vuelta una variante borrada, con su historial, y devuelve su nombre. Nunca pisa otra: si ya hay una que se llama igual, o
+/// queda su historial, vuelve con un número.
+pub fn bring_back(d: Dropped) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !kept(d) { fail std.sys.io(std.sys.IoKind.NotFound, d.place) }
+    for n in 1..1000u64 {
+        let name = if n == 1 { d.name.clone() } else { "${d.name} $n" }
+        let to = file(d.main, name)
+        if std.sys.Fs.exists(to)? || std.sys.Fs.exists("$to.bak")? || std.sys.Fs.exists(taller.pasado.folder(to))? { continue }
         let back: Vec<(str, str)> = []
-        for (at, kept) in parts(path, d.name, d.place) { back.push((kept.clone(), at.clone())) }
+        for (at, kept) in parts(d.main, name, d.place) { back.push((kept.clone(), at.clone())) }
         move_all(back)?
-        ""
-    } catch { e => taller.guardado.motivo(e) }
+        return name
+    }
+    fail std.sys.io(std.sys.IoKind.Exists, d.place)
 }
 
 /// Todo o nada: si uno no se deja mover, los demás vuelven a su lugar.

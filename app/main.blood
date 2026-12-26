@@ -3,6 +3,8 @@ namespace taller
 /// Nodos que caben sin que Blood reserve más: unas 400 tarjetas legibles a la vez.
 const NODES: u64 = 4096
 const MAX_TEXT: u64 = 131072
+/// Después de borrar una variante, lo que tarda en poder borrarse otra.
+const AGAIN: u64 = 600000000
 
 extern service Desktop {
     priv fn prepare() -> i32 = "taller_prepare";
@@ -83,6 +85,11 @@ priv fn load_past(past: taller.pasado.Past, mut s: taller.vista.App) needs { std
     s.variants = names.clone()
     if trouble.len > 0 { s.warning = trouble.clone() }
     s.variant = taller.variantes.name_of(past.path)
+    // Las que ya volvieron, o que alguien quitó del disco, no se ofrecen más.
+    let still: Vec<taller.variantes.Dropped> = []
+    for d in s.dropped { if taller.variantes.kept(d) { still.push(d.clone()) } }
+    s.dropped = move still
+    s.gone = if taller.variantes.last_dropped(s.dropped, past.path) is .Some(d) { d.name.clone() } else { "" }
     if s.by_variant && s.first > s.variants.len() { s.first = 0 }
     s.stale = true
 }
@@ -111,19 +118,20 @@ priv fn past_ask(ask: taller.vista.Ask, mut past: taller.pasado.Past, mut s: tal
             } catch { e => { why = "No se pudo leer $name: ${taller.guardado.motivo(e)}." } }
         }
         .Drop => {
+            // Al borrar, la siguiente sube a ese lugar: el segundo toque de un doble clic la borraría también.
+            if std.sys.Clock.now() - s.dropped_at < AGAIN { return }
             try {
                 s.dropped.push(taller.variantes.drop(past.path, s.target)?)
                 s.told = "Se borró «${s.target}»."
+                s.dropped_at = std.sys.Clock.now()
             } catch { e => { why = "No se pudo borrar «${s.target}»: ${taller.guardado.motivo(e)}." } }
         }
         .Back => {
-            if s.dropped.len() > 0 {
-                let last = s.dropped.len() - 1
-                let failed = taller.variantes.bring_back(past.path, s.dropped[last])
-                if failed.len > 0 { why = "No se pudo traer de vuelta «${s.dropped[last].name}»: $failed." } else {
-                    s.told = "Volvió «${s.dropped[last].name}», con su historial."
-                    s.dropped.truncate(last)
-                }
+            if taller.variantes.last_dropped(s.dropped, past.path) is .Some(d) {
+                try {
+                    let name = taller.variantes.bring_back(d)?
+                    s.told = if name == d.name { "Volvió «$name», con su historial." } else { "Volvió con su historial como «$name», porque ya hay otra «${d.name}»." }
+                } catch { e => { why = "No se pudo traer de vuelta «${d.name}»: ${taller.guardado.motivo(e)}." } }
             }
         }
         _ => {}
@@ -415,6 +423,7 @@ pub fn main() -> u8 {
         let dir = "$home/Documents/LYRK"
         try { std.sys.Fs.create_dir(dir)? } catch { _ => {} }
         let opened = taller.inicio.open(taller.inicio.first("$home/Documents"), dir)
+        let seen = opened.seen.clone()
         if opened.warning.len > 0 { alert(opened.warning) }
         if opened.path.len == 0 { return 0u8 }
         let path = opened.path.clone()
@@ -424,7 +433,7 @@ pub fn main() -> u8 {
         app.name = taller.variantes.title(path)
         let past = taller.pasado.Past.new(path, app.doc)
         if opened.aside { app.recent = "$dir/ultimo.txt" }
-        past.disk = taller.inicio.see(path)
+        past.disk = move seen
         // Cuándo se leyó por última vez el campo abierto.
         let peeked = std.sys.Clock.now()
         let room = std.Vec.filled<u8>(MAX_TEXT, 0u8)
@@ -492,12 +501,13 @@ pub fn main() -> u8 {
                             // También al crear: si ahí ya hay un archivo que no se deja leer, no se pisa.
                             let next = try { if ask is .New { Option<taller.inicio.Opened>.Some(taller.inicio.start_new(to)?) } else { taller.inicio.open_doc(to)? } } catch { e => { locked = taller.guardado.motivo(e); .None } }
                             if move next is .Some(o) {
+                                let seen = o.seen.clone()
                                 if o.warning.len > 0 { alert(o.warning) }
                                 tell(mut app)
                                 past.close(app.doc)
                                 drop_pictures(mut r, mut app)
                                 let (theme, back, face) = (app.theme, app.back, app.font)
-                                let dropped = if ask is .Switch { app.dropped } else { [] }
+                                let dropped = app.dropped
                                 app = taller.vista.App.new(move o.doc)
                                 app.theme = theme
                                 app.back = back
@@ -507,7 +517,7 @@ pub fn main() -> u8 {
                                 app.maker = maker
                                 path = move to
                                 past = taller.pasado.Past.new(path, app.doc)
-                                past.disk = taller.inicio.see(path)
+                                past.disk = move seen
                                 if ask is .New { let _ = save(mut past, mut app) }
                                 // Para ir y volver entre variantes sin abrir la lista cada vez.
                                 if ask is .Switch { app.list = .Past; app.by_variant = true; load_past(past, mut app) }

@@ -149,11 +149,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
 
         # Una versión dañada no estorba.
         Path(lienzo.parent, ".historial/lienzo/2.version").write_bytes(b"roto")
+        habia = guardadas(), lienzo.read_bytes()
         p, h = abrir(casa)
         tocar(h, *HISTORIAL)
         foto(h, "5-danada")
         cerrar(p, h)
-        comprueba(guardadas() == [1, 2, 3] and len(titulos()) == 4, "con una dañada abre y no toca nada")
+        comprueba((guardadas(), lienzo.read_bytes()) == habia, "con una dañada abre y no toca nada")
     finally:
         if p.poll() is None:
             p.kill()

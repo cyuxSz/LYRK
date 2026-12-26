@@ -136,18 +136,44 @@ test "una variante borrada sale de la lista y vuelve igual, con su copia y su hi
         let text = std.sys.Fs.read(at)?
         let d = taller.variantes.drop(MAIN, "Triste")?
         assert taller.variantes.list(MAIN).0.len() == 0 && versiones.listar(taller.pasado.folder(at))?.versiones.len() == 0
-        // Otra con el mismo nombre empieza de cero, y mientras exista no se pisa.
+        // Otra con el mismo nombre empieza de cero.
         assert taller.variantes.create(MAIN, "Triste", doc("Nueva")) == ""
-        assert taller.variantes.bring_back(MAIN, d) != "" && read(at)? == "Nueva"
         let other = taller.variantes.drop(MAIN, "Triste")?
         assert other.place != d.place
         // Si algo no se deja mover no cambia nada.
-        provide { SinHistorial } { assert taller.variantes.bring_back(MAIN, d) != "" }
-        assert taller.variantes.list(MAIN).0.len() == 0 && std.sys.Fs.exists("${d.place}/lienzo.json")?
-        assert taller.variantes.bring_back(MAIN, d) == "" && taller.variantes.list(MAIN).0 == ["Triste"]
+        provide { SinHistorial } { assert back(d) == "" }
+        assert taller.variantes.list(MAIN).0.len() == 0 && taller.variantes.kept(d)
+        assert back(d) == "Triste" && taller.variantes.list(MAIN).0 == ["Triste"]
         assert std.sys.Fs.read(at)? == text && std.sys.Fs.exists("$at.bak")? && versiones.listar(taller.pasado.folder(at))?.versiones.len() == 2
-        assert !std.sys.Fs.exists("${d.place}/lienzo.json")?
+        // Ya volvió: pedirla otra vez no dice que volvió de nuevo.
+        assert !taller.variantes.kept(d) && back(d) == ""
+        // La otra no la pisa ni se queda atorada: vuelve con un número.
+        assert back(other) == "Triste 2" && read(taller.variantes.file(MAIN, "Triste 2"))? == "Nueva" && std.sys.Fs.read(at)? == text
+        // Un historial sin su lienzo también cuenta: no se mezcla con el de la que vuelve.
+        let last = taller.variantes.drop(MAIN, "Triste 2")?
+        std.sys.Fs.make_dir_all(taller.pasado.folder(taller.variantes.file(MAIN, "Triste 2")))?
+        assert back(last) == "Triste 2 2"
         assert (try { let _ = taller.variantes.drop(MAIN, "No está")?; true } catch { _ => false }) == false
+    }
+}
+
+/// El nombre con el que volvió, o vacío si no se pudo.
+priv fn back(d: taller.variantes.Dropped) -> str needs { std.sys.Fs } { try { taller.variantes.bring_back(d)? } catch { _ => "" } }
+
+test "al pasar a otro lienzo solo se ofrecen las suyas, y al volver siguen ahí" {
+    provide { std.sys.MemFs } {
+        let other = "d/LYRK/otro.json"
+        let list: Vec<taller.variantes.Dropped> = []
+        for (path, name) in [(MAIN, "Triste"), (MAIN, "Alegre"), (other, "Largo")] {
+            assert taller.variantes.create(path, name, doc(name)) == ""
+            list.push(taller.variantes.drop(path, name)?)
+        }
+        // También desde una de sus variantes.
+        for (path, name) in [(MAIN, "Alegre"), (taller.variantes.file(MAIN, "Fin"), "Alegre"), (other, "Largo"), ("d/LYRK/nuevo.json", "")] {
+            let found = if taller.variantes.last_dropped(list, path) is .Some(d) { d.name.clone() } else { "" }
+            assert found == name
+        }
+        assert back(list[0]) == "Triste" && taller.variantes.list(MAIN).0 == ["Triste"] && taller.variantes.list(other).0.len() == 0
     }
 }
 

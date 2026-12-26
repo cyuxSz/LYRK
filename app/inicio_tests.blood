@@ -495,3 +495,21 @@ test "una variante que no se deja leer no impide guardar el lienzo" {
         assert title("d/.variantes/a/De otro programa.json") == "Del otro, primera vez"
     }
 }
+
+test "lo que otro programa cambia entre abrir un lienzo y guardarlo no se pisa" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.create_dir("d")?
+        let none = ""
+        for n in 0..3u64 {
+            let path = "d/$n.json"
+            put(path, "Mío")?
+            let seen = if n == 0 { taller.inicio.open(path, "d").seen.clone() } else if n == 1 { if taller.inicio.open_doc(path)? is .Some(o) { o.seen.clone() } else { taller.inicio.Seen {} } } else { taller.inicio.start_new(path)?.seen.clone() }
+            // Por ejemplo, con un aviso todavía en pantalla.
+            put(path, "Escrito por otro")?
+            let p = taller.pasado.Past.new(path, doc_of("Mío"))
+            p.disk = move seen
+            assert p.save_apart(doc_of("Mío, segunda parte"), mut none).0 == ""
+            assert title(path) == "Mío, segunda parte" && title("d/.variantes/$n/De otro programa.json") == "Escrito por otro"
+        }
+    }
+}
