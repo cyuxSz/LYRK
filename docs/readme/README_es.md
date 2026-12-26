@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="../assets/banner.png" alt="LYRK, un lienzo para planear tu juego, con una captura real de sus tarjetas" width="960" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/banner-dark.png" />
+  <img src="../assets/banner.png" alt="LYRK, escrito con cuatro tarjetas de historia unidas por un cable" width="960" />
+</picture>
 
 # LYRK
 
@@ -28,6 +31,8 @@ Escribe tu historia en tarjetas. Únelas con cables. Unity lee ese mismo archivo
 ---
 
 ## Por qué LYRK
+
+<img src="../assets/logo.png" alt="Logo de LYRK: una ventana con forma de L y un atardecer dentro" width="130" align="right" />
 
 La historia de un juego empieza en notas, y luego alguien la copia a mano en el motor. Con cada cambio hay que copiarla otra vez.
 

@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="LYRK, a canvas to plan your game, with a real capture of its cards" width="960" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png" />
+  <img src="docs/assets/banner.png" alt="LYRK, spelled with four story cards joined by a cable" width="960" />
+</picture>
 
 # LYRK
 
@@ -28,6 +31,8 @@ Write your story as cards. Join them with cables. Unity reads the same file and 
 ---
 
 ## Why LYRK
+
+<img src="docs/assets/logo.png" alt="LYRK logo: a window shaped like an L with a sunset inside" width="130" align="right" />
 
 A game story starts in notes, and then someone copies it into the engine by hand. Every change has to be copied again.
 
