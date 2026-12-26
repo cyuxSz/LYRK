@@ -18,6 +18,10 @@ pub struct Past {
     before: Option<Vec<u8>> = .None
     /// Cómo quedó el archivo del lienzo, para notar si otro programa lo cambia.
     pub disk: taller.inicio.Seen = taller.inicio.Seen {}
+    /// Dónde se pone lo que cambie otro programa.
+    apart: taller.inicio.Apart = taller.inicio.Apart {}
+    /// Lo que hay que avisar de eso cuando por fin se guarde.
+    note: str = ""
     /// Por qué no se pudo guardar la última; vacío si se pudo.
     pub problem: str = ""
 }
@@ -64,6 +68,12 @@ priv fn store(path: str, doc: taller.modelo.Doc, b: [u8], name: str) -> str need
     } catch { std.sys.IoError { kind, path: donde } => taller.guardado.motivo(std.sys.io(kind, donde)), f => motive(f) }
 }
 
+/// Guarda `b`, que es lo que tiene el lienzo `path`, en su historial. Devuelve por qué no se pudo, o vacío.
+pub fn keep_file(path: str, b: [u8]) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let doc = try { taller.modelo.from_json(std.text.from_utf8_lossy(b))? } catch { _ => return "no es un lienzo" }
+    store(path, doc, b, "")
+}
+
 /// Guarda una versión de cómo está ahora; `name` puede ir vacío. Devuelve por qué no se pudo, o vacío.
 pub fn Past.keep(mut p: Past, doc: taller.modelo.Doc, name: str) -> str needs { std.sys.Fs, std.sys.Clock } {
     let text = doc.to_json()
@@ -101,9 +111,28 @@ priv fn Past.begin(mut p: Past) needs { std.sys.Fs, std.sys.Clock } {
 
 /// Guarda el lienzo y, si ya toca, una versión. Devuelve por qué no se pudo guardar el lienzo, o vacío.
 pub fn Past.save(mut p: Past, doc: taller.modelo.Doc, mut recent: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    p.save_over(doc, taller.guardado.fecha(p.path), mut recent)
+}
+
+/// Guarda sin pisar lo que haya cambiado otro programa: antes lo aparta. Devuelve por qué no se pudo, o vacío, y lo que hay que avisar
+/// si sí se pudo.
+pub fn Past.save_apart(mut p: Past, doc: taller.modelo.Doc, mut recent: str) -> (str, str) needs { std.sys.Fs, std.sys.Clock } {
+    // Si justo entonces lo vuelve a cambiar, se empieza de nuevo.
+    for _ in 0..5u64 {
+        // Va antes de revisar: lo que cambie después se nota al reemplazar.
+        let was = taller.guardado.fecha(p.path)
+        try { let more = taller.inicio.before_save(p.path, p.disk, mut p.apart)?; if more.len > 0 { p.note = more } } catch { e => return (taller.guardado.motivo(e), "") }
+        let why = p.save_over(doc, was, mut recent)
+        if why.len == 0 { let note = p.note.clone(); p.note = ""; return ("", note) }
+        if why != taller.inicio.CHANGED { return (why, "") }
+    }
+    (taller.inicio.CHANGED, "")
+}
+
+priv fn Past.save_over(mut p: Past, doc: taller.modelo.Doc, was: taller.guardado.Fecha, mut recent: str) -> str needs { std.sys.Fs, std.sys.Clock } {
     p.begin()
     let text = doc.to_json()
-    let why = taller.inicio.save(p.path, text, mut recent)
+    let why = taller.inicio.save_over(p.path, text, was, mut recent)
     if why.len == 0 { p.disk = taller.inicio.wrote(p.path, text) }
     if why.len == 0 && doc.rev != p.rev && std.sys.Clock.now() - p.at >= EVERY { let _ = p.keep_text(doc, text, "") }
     why

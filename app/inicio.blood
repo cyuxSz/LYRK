@@ -73,11 +73,17 @@ pub fn open(path: str, dir: str) -> Start needs { std.sys.Fs } {
     }
 }
 
+/// Lo que devuelve guardar cuando otro programa cambió el archivo en ese momento. No se guardó nada: hay que apartar lo suyo y repetir.
+pub const CHANGED: str = "otro programa lo está cambiando"
+
 /// Guarda y devuelve por qué no se pudo, o vacío. `recent` es el `ultimo.txt` que falta apuntar a `path`: se hace con el
 /// primer guardado bueno, para que lo escrito en un lienzo aparte se vuelva a abrir solo.
-pub fn save(path: str, text: str, mut recent: str) -> str needs { std.sys.Fs } {
+pub fn save(path: str, text: str, mut recent: str) -> str needs { std.sys.Fs } { save_over(path, text, taller.guardado.fecha(path), mut recent) }
+
+/// Lo mismo, pero solo si el archivo sigue como en `was`.
+pub fn save_over(path: str, text: str, was: taller.guardado.Fecha, mut recent: str) -> str needs { std.sys.Fs } {
     let bytes = std.bytes.of_str(text)
-    try { taller.guardado.guardar(path, bytes.view_of(), readable)? } catch { e => return taller.guardado.motivo(e) }
+    try { if !taller.guardado.guardar(path, bytes.view_of(), was, readable)? { return CHANGED } } catch { e => return taller.guardado.motivo(e) }
     if recent.len > 0 {
         let to = std.bytes.of_str(path)
         try { std.sys.Fs.write_atomic(recent, to.view_of())?; recent = "" } catch { _ => {} }
@@ -127,9 +133,14 @@ pub fn wrote(path: str, text: str) -> Seen needs { std.sys.Fs } {
 
 priv fn folder(path: str) -> str { try { std.text.rsplit_once(path, "/")?.before.clone() } catch { _ => "." } }
 
+/// La variante donde esta sesión puso lo último de otro programa, y su huella.
+pub struct Apart { name: str = "", mark: str = "" }
+
 /// Va antes de guardar en `path`. Si otro programa cambió el lienzo desde `seen`, lo suyo queda como una variante, porque guardar encima
 /// lo borraría. Si la carpeta ya no está, la crea otra vez. Devuelve lo que hay que avisar, o vacío. Si falla, no se debe guardar.
-pub fn before_save(path: str, seen: Seen) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Con el mismo lienzo abierto en dos PC esto pasa en cada guardado: lo nuevo del otro va a la misma variante, y lo que ella tenía pasa a
+/// su historial. Solo se avisa la primera vez.
+pub fn before_save(path: str, seen: Seen, mut apart: Apart) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     if !std.sys.Fs.exists(path)? {
         let dir = folder(path)
         if std.sys.Fs.exists(dir)? { return "" }
@@ -146,6 +157,18 @@ pub fn before_save(path: str, seen: Seen) -> str needs { std.sys.Fs } fails { st
         let to = set_aside(path, b.view_of(), "danado")?
         return "Otro programa cambió tu lienzo mientras lo tenías abierto y lo que dejó no se puede abrir. Lo tuyo ya se guardó. Lo que dejó está en:\n$to"
     }
+    if apart.name.len > 0 {
+        let to = taller.variantes.file(path, apart.name)
+        // Si alguien más la cambió, ya es trabajo suyo: se usa otra.
+        if taller.guardado.leer(to)? is .Some(old) { if versiones.huella(old.view_of()) == apart.mark {
+            if old.view_of() == b.view_of() { return "" }
+            if taller.pasado.keep_file(to, old.view_of()).len == 0 {
+                std.sys.Fs.write_atomic(to, b.view_of())?
+                apart.mark = versiones.huella(b.view_of())
+                return ""
+            }
+        } }
+    }
     for n in 1..1000u64 {
         let name = if n == 1 { "De otro programa" } else { "De otro programa $n" }
         let to = taller.variantes.file(path, name)
@@ -153,10 +176,11 @@ pub fn before_save(path: str, seen: Seen) -> str needs { std.sys.Fs } fails { st
         if std.text.ascii_lower_str(to) == std.text.ascii_lower_str(path) { continue }
         let done = "Otro programa cambió tu lienzo mientras lo tenías abierto. Lo tuyo ya se guardó, y lo que cambió el otro quedó como la variante «$name». Está en Historial, en Variantes."
         // Si el guardado falló después de apartarlo, no se aparta dos veces.
-        if taller.guardado.leer(to)? is .Some(old) { if old.view_of() == b.view_of() { return done } else { continue } }
+        if taller.guardado.leer(to)? is .Some(old) { if old.view_of() == b.view_of() { apart = Apart { name: name.clone(), mark: versiones.huella(b.view_of()) }; return done } else { continue } }
         if std.sys.Fs.exists("$to.bak")? { continue }
         std.sys.Fs.make_dir_all(folder(to))?
         std.sys.Fs.write_atomic(to, b.view_of())?
+        apart = Apart { name: name.clone(), mark: versiones.huella(b.view_of()) }
         return done
     }
     fail std.sys.io(std.sys.IoKind.Exists, path)
