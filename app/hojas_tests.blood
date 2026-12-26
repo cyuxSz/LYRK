@@ -130,6 +130,55 @@ test "un documento en UTF-8 no se confunde con otra cosa" {
     assert text.len == 262143 && std.text.ends_with(text, "ñ")
 }
 
+/// Este disco solo deja leer el principio del archivo.
+priv layer SoloInicio(limit: u64): std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { fail std.sys.io_of(std.os.EACCES, path) }
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        if at + len > limit { fail std.sys.io_of(std.os.EACCES, "") }
+        std.sys.Fs.read_at(fd, at, len, mut into)?
+    }
+    ..
+}
+
+test "solo se lee el principio del documento y no se parte una letra de cuatro bytes" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        let bytes = std.Vec.filled<u8>(262143, 97u8)
+        bytes.push_bytes(std.bytes.of_str("😀fin").view_of())
+        std.sys.Fs.write("d/a.txt", bytes)?
+        provide { SoloInicio(262147) } {
+            let .Some(p) = taller.hojas.paper("d/a.txt")? else { assert false; return }
+            assert p.text.len == 262143 && std.text.ends_with(p.text, "a")
+        }
+        provide { SoloInicio(0) } {
+            let denied = try { let _ = taller.hojas.paper("d/a.txt")?; false } catch {
+                std.sys.IoError { kind: std.sys.IoKind.Denied, path } => path == "d/a.txt",
+                _ => false,
+            }
+            assert denied
+        }
+    }
+}
+
+test "el corte de UTF-16 respeta los dos órdenes de bytes y los pares de un emoji" {
+    for little in [true, false] {
+        let bytes: Vec<u8> = []
+        for (unit, count) in [(0xfeffu16, 1u64), (97u16, 131070u64), (0xd83du16, 1u64), (0xde00u16, 1u64)] {
+            for _ in 0..count {
+                if little { bytes.push_u16_le(unit) } else { bytes.push_u16_be(unit) }
+            }
+        }
+        assert told(bytes) == std.text.repeat("a", 131070)
+    }
+    // El emoji cabe justo. El primer byte de la letra que sigue parece una continuación de UTF-8.
+    let full: Vec<u8> = [255u8, 254u8]
+    for _ in 0..131069u64 { full.push_u16_le(97u16) }
+    for c in [0xd83du16, 0xde00u16, 0x00a1u16] { full.push_u16_le(c) }
+    let text = told(full)
+    assert text.len == 131073 && std.text.ends_with(text, "😀")
+}
+
 test "leer y traer un documento no cambia sus bytes" {
     provide { std.sys.MemFs } {
         for d in ["d", "x"] { std.sys.Fs.make_dir_all(d)? }
@@ -164,6 +213,10 @@ test "un cuadro que duraría siglos no cierra la app" {
 /// Un disco donde otro programa tiene abiertos los archivos que terminan en `end`.
 priv layer Abierto(end: str): std.sys.Fs needs { std.sys.Fs } {
     fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if std.text.ends_with(path, end) { fail std.sys.io_of(std.os.EACCES, path) }
+        std.sys.Fs.open(path, how)?
+    }
     fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
         if std.text.ends_with(path, end) { fail std.sys.io_of(std.os.EACCES, path) }
         std.sys.Fs.read(path)?

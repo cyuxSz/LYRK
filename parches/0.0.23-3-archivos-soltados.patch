@@ -143,11 +143,11 @@ index 7934dae..6042994 100644
 +    DragFinish(drop);
 +    if (!ok || !all) { free(all); return; }
 +    AcquireSRWLockExclusive(&s->mu);
-+    // A full queue means nobody is reading: forget the oldest so later drops still arrive.
++    // A full queue rejects the new drop, so every pending event keeps its own paths.
 +    if (s->drop_n == MAX_DROPS) {
-+        free(s->drops[0]);
-+        s->drop_n--;
-+        memmove(&s->drops[0], &s->drops[1], s->drop_n * sizeof(s->drops[0]));
++        ReleaseSRWLockExclusive(&s->mu);
++        free(all);
++        return;
 +    }
 +    s->drops[s->drop_n++] = all;
 +    ReleaseSRWLockExclusive(&s->mu);
@@ -236,7 +236,7 @@ index df21607..ba0c20f 100644
  #define __UIA_OtherConstants_MODULE_DEFINED__
  #include <uiautomationcore.h>
  #include <math.h>
-@@ -807,6 +809,81 @@ static bool test_native_window(void) {
+@@ -807,6 +809,91 @@ static bool test_native_window(void) {
      return ok;
  }
  
@@ -285,17 +285,27 @@ index df21607..ba0c20f 100644
 +    drop_ok &= blood_ui_dropped_files(h, buf, sizeof(buf)) == 8uLL && memcmp(buf, "D:\\c.txt", 8u) == 0;
 +    drop_ok &= blood_ui_dropped_files(h, buf, sizeof(buf)) == 0uLL;
 +
-+    // Nine unread drops: the oldest is forgotten and the newest survives.
++    // The ninth unread drop does not fit. The first eight arrive in order, each at its own point.
 +    for (int i = 0; i < 9; i++) {
 +        wchar_t name[] = L"E:\\0\0";
 +        name[3] = (wchar_t)(L'0' + i);
++        pt.x = (LONG)lround((50.0 + i * 10.0) * es);
 +        HGLOBAL d = make_hdrop(name, sizeof(name) / sizeof(name[0]), pt);
 +        drop_ok &= d != NULL;
 +        if (d) (void)SendMessageW(hw, WM_DROPFILES, (WPARAM)d, 0);
 +    }
-+    drop_ok &= blood_ui_dropped_files(h, buf, sizeof(buf)) == 4uLL && memcmp(buf, "E:\\1", 4u) == 0;
-+    while (blood_ui_dropped_files(h, buf, sizeof(buf)) != 0uLL) { }
-+    while (blood_ui_poll(h, 0uLL, evs, 32uLL) != 0uLL) { }
++    drops = 0u;
++    while ((n = blood_ui_poll(h, 0uLL, evs, 32uLL)) != 0uLL) {
++        for (uint64_t e = 0uLL; e < n; e++) {
++            if (evs[e].kind != UI_EV_FILE_DROP) continue;
++            char expected[] = "E:\\0";
++            expected[3] = (char)('0' + drops);
++            drop_ok &= evs[e].mods == 1u && abs(evs[e].a - (50 + (int)drops * 10) * 16) <= 16;
++            drop_ok &= blood_ui_dropped_files(h, buf, sizeof(buf)) == 4uLL && memcmp(buf, expected, 4u) == 0;
++            drops++;
++        }
++    }
++    drop_ok &= drops == 8u && blood_ui_dropped_files(h, buf, sizeof(buf)) == 0uLL;
 +    LPARAM at = MAKELPARAM((WORD)lround(40.0 * es), (WORD)lround(24.0 * es));
 +    // A drop whose event does not fit in a full inbox leaves no batch behind.
 +    for (int i = 0; i < 600; i++) (void)SendMessageW(hw, WM_LBUTTONDOWN, MK_LBUTTON, at);
@@ -318,7 +328,7 @@ index df21607..ba0c20f 100644
  // 3. C23 UI Automation provider COM verification
  // -----------------------------------------------------------------------------
  static bool test_uia_provider_com(void) {
-@@ -2072,6 +2149,7 @@ int main(void) {
+@@ -2072,6 +2159,7 @@ int main(void) {
      ok &= test_pointer_leave_and_wheel();
      ok &= test_mouse_buttons();
      ok &= test_native_window();
