@@ -301,6 +301,33 @@ test "si la carpeta ya no está se crea otra vez y se avisa una sola vez" {
     }
 }
 
+test "si otra ventana está apartando archivos se respetan sus reservas y se pueden volver a usar" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("d")?
+        let path = "d/a.json"
+        std.sys.Fs.write(path, std.bytes.of_str("roto"))?
+        let t = std.sys.Fs.lock_path("d/apartados")?
+        let busy = try { let _ = taller.inicio.start_new(path)?; false } catch { e => e.kind is .WouldBlock }
+        t.release()
+        assert busy && !std.sys.Fs.exists("$path.danado")?
+        let _ = taller.inicio.start_new(path)?
+        assert raw("$path.danado") == "roto"
+        let r = std.sys.Fs.lock_path("d/rescates")?
+        let rescued = taller.inicio.rescue("d", path, "uno")
+        r.release()
+        assert rescued == ""
+        assert taller.inicio.rescue("d", path, "dos") == "d/a rescatado.json"
+        let seen = taller.inicio.see(path)
+        put(path, "De otra ventana")?
+        std.sys.Fs.make_dir_all("d/.variantes/a")?
+        let v = std.sys.Fs.lock_path("d/.variantes/a/turno")?
+        let held = try { let _ = before(path, seen)?; false } catch { e => e.kind is .WouldBlock }
+        v.release()
+        assert held && taller.variantes.list(path).0.len() == 0
+        assert before(path, seen)?.len > 0 && title("d/.variantes/a/De otro programa.json") == "De otra ventana"
+    }
+}
+
 test "al cerrar sin poder guardar queda una copia que no pisa nada" {
     provide { std.sys.MemFs } {
         let path = "usb/juego.json"
@@ -327,6 +354,31 @@ test "un cambio de otro programa justo después de guardar también se nota" {
         put(path, "Escrito por otro")?
         for seen in [taller.inicio.wrote(path, mine), blind] { assert std.text.contains(before(path, seen)?, "«De otro programa»") }
         assert title("d/.variantes/a/De otro programa.json") == "Escrito por otro"
+    }
+}
+
+priv layer FallaAlEsperar(code: i32): std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn sync(_fd: std.os.Fd, _how: std.os.SyncMode) fails { std.sys.IoError } { fail std.sys.io_of(code, "") }
+    ..
+}
+
+test "si el disco falla al confirmar los datos se conserva el lienzo y se quita el temporal" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("d")?
+        let path = "d/a.json"
+        put(path, "Uno")?
+        let none = ""
+        for code in [std.os.EIO, std.os.ENOSPC] {
+            provide { FallaAlEsperar(code) } {
+                assert taller.inicio.save(path, text_of("Dos"), mut none) == taller.guardado.motivo(std.sys.io_of(code, path))
+            }
+            assert title(path) == "Uno" && title("$path.bak") == "Uno" && std.sys.Fs.list("d")?.len() == 2
+        }
+        for code in [std.os.ENOTSUP, std.os.ENOSYS] {
+            provide { FallaAlEsperar(code) } { assert taller.inicio.save(path, text_of("Dos"), mut none) == "" }
+            assert title(path) == "Dos"
+        }
     }
 }
 
@@ -377,6 +429,17 @@ priv layer Entremetido(path: str): std.sys.Fs needs { std.sys.Fs } {
         std.sys.Fs.write(path, std.bytes.of_str(text_of("Escrito por otro")))?
     }
     ..
+}
+
+test "si aparece la copia mientras se crea una variante se respeta el nombre" {
+    provide { std.sys.MemFs } {
+        let path = "d/a.json"
+        let to = taller.variantes.file(path, "Final")
+        provide { Entremetido("$to.bak") } {
+            assert taller.variantes.create(path, "Final", doc_of("Mío")) == "ya hay una variante con ese nombre"
+        }
+        assert !std.sys.Fs.exists(to)? && title("$to.bak") == "Escrito por otro"
+    }
 }
 
 test "lo que otro programa guarda a mitad de un guardado de la app no se pisa" {
@@ -510,6 +573,32 @@ test "lo que otro programa cambia entre abrir un lienzo y guardarlo no se pisa" 
             p.disk = move seen
             assert p.save_apart(doc_of("Mío, segunda parte"), mut none).0 == ""
             assert title(path) == "Mío, segunda parte" && title("d/.variantes/$n/De otro programa.json") == "Escrito por otro"
+        }
+    }
+}
+
+/// Un disco que no sabe dar turnos.
+priv layer SinTurnos: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn lock(_fd: std.os.Fd, _how: std.os.FlockMode) fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOTSUP, "") }
+    ..
+}
+
+test "en un disco que no sabe dar turnos se aparta, se rescata y se guarda igual" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        provide { SinTurnos } {
+            std.sys.Fs.create_dir("d")?
+            let path = "d/a.json"
+            put(path, "Mío")?
+            let seen = taller.inicio.see(path)
+            put(path, "Del otro programa")?
+            assert std.text.contains(before(path, seen)?, "«De otro programa»")
+            assert taller.variantes.create(path, "Otra", doc_of("Otra")) == ""
+            let none = ""
+            assert taller.inicio.save(taller.variantes.file(path, "Otra"), text_of("Otra, después"), mut none) == ""
+            assert taller.inicio.rescue("d/r", path, text_of("Mío")).len > 0
+            let gone = taller.variantes.drop(path, "Otra")?
+            assert taller.variantes.bring_back(gone)? == "Otra"
         }
     }
 }

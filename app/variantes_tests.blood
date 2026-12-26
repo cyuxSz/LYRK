@@ -22,6 +22,32 @@ test "de la ruta de una variante sale su principal, y al revés" {
     assert taller.variantes.main_of("lienzo.json") == "lienzo.json"
 }
 
+test "volver al principal conserva las mayúsculas de la extensión y las carpetas anteriores" {
+    for ext in ["JSON", "JsOn", "json.json"] {
+        let path = "d/historia.$ext"
+        let folder = if ext == "json.json" { "historia.json" } else { "historia.$ext" }
+        let v = "d/.variantes/$folder/Final.json"
+        assert taller.variantes.file(path, "Final") == v && taller.variantes.file(v, "") == path
+        assert taller.variantes.file(v, "Otra") == "d/.variantes/$folder/Otra.json"
+    }
+}
+
+test "crear una variante solo pide abrirla si no hay otra acción pendiente" {
+    provide { std.sys.MemFs } {
+        let s = taller.vista.App.new(doc("Pueblo"))
+        for ask in [taller.vista.Ask.Quit, taller.vista.Ask.Open, taller.vista.Ask.New, taller.vista.Ask.Switch, taller.vista.Ask.None] {
+            s.ask = ask
+            s.target = "Anterior"
+            s.finish_name("Otra")
+            assert taller.create_variant(MAIN, mut s) == ""
+            if ask is .None { assert s.ask is .Switch && s.target == "Otra" }
+            else { assert s.ask == ask && s.target == "Anterior" }
+            assert read(taller.variantes.file(MAIN, "Otra"))? == "Pueblo"
+            let _ = taller.variantes.drop(MAIN, "Otra")?
+        }
+    }
+}
+
 test "dos variantes y el principal avanzan sin mezclarse, cada uno con su historial" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         std.sys.Fs.make_dir_all("d/LYRK")?
@@ -120,6 +146,49 @@ priv layer SinLista: std.sys.Fs needs { std.sys.Fs } {
     fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
     fn list(path: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } { fail std.sys.io_of(std.os.EACCES, path) }
     ..
+}
+
+test "mientras otra ventana mueve variantes no se puede tomar su nombre" {
+    provide { std.sys.MemFs } {
+        assert taller.variantes.create(MAIN, "Final", doc("Antes")) == ""
+        let d = taller.variantes.drop(MAIN, "Final")?
+        let t = std.sys.Fs.lock_path("d/LYRK/.variantes/lienzo/turno")?
+        let failed = taller.variantes.create(MAIN, "Final", doc("Nueva"))
+        let returned = back(d)
+        t.release()
+        assert failed != "" && returned == "" && taller.variantes.kept(d)
+        assert taller.variantes.create(MAIN, "Final", doc("Nueva")) == ""
+        assert back(d) == "Final 2"
+        assert read(taller.variantes.file(MAIN, "Final"))? == "Nueva" && read(taller.variantes.file(MAIN, "Final 2"))? == "Antes"
+    }
+}
+
+/// Falla al mover el historial y al intentar devolver el lienzo.
+priv layer SinRegreso: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if std.text.ends_with(to, "/historial") { fail std.sys.io_of(std.os.EACCES, from) }
+        if std.text.ends_with(from, "/lienzo.json") { fail std.sys.io_of(std.os.EIO, from) }
+        std.sys.Fs.rename(from, to)?
+    }
+    ..
+}
+
+test "si no se puede devolver la variante se avisa dónde quedó el lienzo sin copia" {
+    provide { std.sys.MemFs } {
+        assert taller.variantes.create(MAIN, "Final", doc("Pueblo")) == ""
+        let at = taller.variantes.file(MAIN, "Final")
+        std.sys.Fs.make_dir_all(taller.pasado.folder(at))?
+        let saved = ""
+        provide { SinRegreso } {
+            try { let _ = taller.variantes.drop(MAIN, "Final")? } catch {
+                taller.variantes.Pending { path, kind } => { saved = path.clone(); assert kind == std.sys.io_of(std.os.EIO, path).kind }
+                std.sys.IoError { .. } => { assert false }
+            }
+        }
+        assert saved == "d/LYRK/.variantes/lienzo/.borradas/Final/lienzo.json" && read(saved)? == "Pueblo"
+        assert !std.sys.Fs.exists(at)? && std.sys.Fs.exists(taller.pasado.folder(at))?
+    }
 }
 
 test "una variante borrada sale de la lista y vuelve igual, con su copia y su historial" {

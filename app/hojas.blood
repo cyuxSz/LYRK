@@ -168,17 +168,25 @@ pub fn bring(dir: str, from: str) -> str needs { std.sys.Fs } fails { std.sys.Io
     let file = try { std.text.rsplit_once(from, "/")?.after.clone() } catch { _ => from.clone() }
     let (name, ext) = try { let p = std.text.rsplit_once(file, ".")?; (p.before.clone(), p.after.clone()) } catch { _ => (file.clone(), "png") }
     std.sys.Fs.make_dir_all("$dir/recursos")?
+    // El recurso y sus cuadros se apartan juntos, hasta terminar de copiar los dos.
+    let t = taller.guardado.turno("$dir/recursos")?
+    defer taller.guardado.soltar(move t)
     for n in 1..1000u64 {
         let to = if n == 1 { "recursos/$name.$ext" } else { "recursos/$name $n.$ext" }
+        let side = beside("$dir/$to")
         let old = taller.guardado.leer("$dir/$to")?
-        let old_json = taller.guardado.leer(beside("$dir/$to"))?
+        let old_json = taller.guardado.leer(side)?
         if old is .None && old_json is .None {
             // Primero el JSON: la hoja nunca se ve sin sus cuadros.
-            if json is .Some(j) { std.sys.Fs.write_atomic(beside("$dir/$to"), j.view_of())? }
+            let own: Option<std.sys.FileId> = .None
+            if json is .Some(j) {
+                std.sys.Fs.write_atomic(side, j.view_of())?
+                own = try { std.sys.Fs.stat(side)?.file_id() } catch { _ => .None }
+            }
             try { std.sys.Fs.write_atomic("$dir/$to", png.view_of())? } catch {
                 std.sys.IoError { kind, path } => {
-                    // Suelto, ese JSON apartaría el nombre para siempre.
-                    if json is .Some(_) { try { std.sys.Fs.remove(beside("$dir/$to"))? } catch { _ => {} } }
+                    // Solo se quita el mismo archivo, si nadie lo editó.
+                    try { if own is .Some(_) && std.sys.Fs.stat(side)?.file_id() == own && same(taller.guardado.leer(side)?, json) { std.sys.Fs.remove(side)? } } catch { _ => {} }
                     fail std.sys.io(kind, path)
                 }
             }

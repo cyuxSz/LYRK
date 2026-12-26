@@ -124,14 +124,20 @@ priv fn past_ask(ask: taller.vista.Ask, mut past: taller.pasado.Past, mut s: tal
                 s.dropped.push(taller.variantes.drop(past.path, s.target)?)
                 s.told = "Se borró «${s.target}»."
                 s.dropped_at = std.sys.Clock.now()
-            } catch { e => { why = "No se pudo borrar «${s.target}»: ${taller.guardado.motivo(e)}." } }
+            } catch {
+                taller.variantes.Pending { path, kind } => { why = "No se pudo devolver todo a su sitio: ${taller.guardado.motivo(std.sys.io(kind, path))}. Quedó aquí:\n$path" }
+                e => { why = "No se pudo borrar «${s.target}»: ${taller.guardado.motivo(e)}." }
+            }
         }
         .Back => {
             if taller.variantes.last_dropped(s.dropped, past.path) is .Some(d) {
                 try {
                     let name = taller.variantes.bring_back(d)?
                     s.told = if name == d.name { "Volvió «$name», con su historial." } else { "Volvió con su historial como «$name», porque ya hay otra «${d.name}»." }
-                } catch { e => { why = "No se pudo traer de vuelta «${d.name}»: ${taller.guardado.motivo(e)}." } }
+                } catch {
+                    taller.variantes.Pending { path, kind } => { why = "No se pudo devolver todo a su sitio: ${taller.guardado.motivo(std.sys.io(kind, path))}. Quedó aquí:\n$path" }
+                    e => { why = "No se pudo traer de vuelta «${d.name}»: ${taller.guardado.motivo(e)}." }
+                }
             }
         }
         _ => {}
@@ -141,16 +147,21 @@ priv fn past_ask(ask: taller.vista.Ask, mut past: taller.pasado.Past, mut s: tal
     if why.len > 0 { alert(why) }
 }
 
+/// Al confirmar el nombre se abre la variante, salvo que ya se haya pedido otra cosa.
+pub fn create_variant(path: str, mut s: taller.vista.App) -> str needs { std.sys.Fs } {
+    let name = s.label.clone()
+    s.label = ""
+    let failed = taller.variantes.create(path, name, s.doc)
+    if failed.len == 0 && s.ask is .None { s.target = name; s.ask = .Switch }
+    failed
+}
+
 /// Guarda el nombre que se acaba de escribir. Va aparte de lo que se pidió: cerrar la ventana a media palabra no lo pierde.
 priv fn name_past(mut past: taller.pasado.Past, mut s: taller.vista.App) needs { std.sys.Fs, std.sys.Clock, Desktop } {
     if s.label.len == 0 { return }
     if s.named == taller.vista.VARIANT {
-        let name = s.label.clone()
-        s.label = ""
-        let failed = taller.variantes.create(past.path, name, s.doc)
-        if failed.len > 0 { alert("No se pudo crear la variante: $failed."); return }
-        s.target = name
-        s.ask = .Switch
+        let failed = create_variant(past.path, mut s)
+        if failed.len > 0 { alert("No se pudo crear la variante: $failed.") }
         return
     }
     let why = if s.named == 0 { past.keep(s.doc, s.label) } else { past.name(s.named, s.label) }

@@ -12,7 +12,13 @@ pub fn main_of(path: str) -> str {
     try {
         let file = std.text.rsplit_once(path, "/")?
         let canvas = std.text.rsplit_once(file.before, "/")?
-        if std.text.ends_with("${canvas.before}/", DIR) { return "${canvas.before[0..canvas.before.len + 1 - DIR.len]}/${canvas.after}.json" }
+        if std.text.ends_with("${canvas.before}/", DIR) {
+            // Solo la extensión exacta «.json» se quita al crear la carpeta.
+            let name = canvas.after.clone()
+            let full = !std.text.ends_with(name, ".json") && std.text.ends_with(std.text.ascii_lower_str(name), ".json")
+            let ext = if full { "" } else { ".json" }
+            return "${canvas.before[0..canvas.before.len + 1 - DIR.len]}/$name$ext"
+        }
     } catch { _ => {} }
     path.clone()
 }
@@ -82,6 +88,13 @@ pub fn reject(name: str) -> str {
     ""
 }
 
+/// Una ventana a la vez elige nombres y mueve variantes con sus copias e historiales.
+pub fn reserve(path: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = folder(path)
+    std.sys.Fs.make_dir_all(dir)?
+    taller.guardado.turno("$dir/turno")?
+}
+
 /// Crea una variante con ese contenido. Devuelve por qué no se pudo, o vacío. Nunca pisa una que ya existe.
 pub fn create(path: str, name: str, doc: taller.modelo.Doc) -> str needs { std.sys.Fs } {
     let why = reject(name)
@@ -89,10 +102,9 @@ pub fn create(path: str, name: str, doc: taller.modelo.Doc) -> str needs { std.s
     let to = file(path, name)
     let bytes = std.bytes.of_str(doc.to_json())
     try {
-        // Su copia también cuenta: puede ser lo único que quede de una anterior.
-        if taller.guardado.leer(to)? is .Some(_) || taller.guardado.leer("$to.bak")? is .Some(_) { return "ya hay una variante con ese nombre" }
-        std.sys.Fs.make_dir_all(folder(path))?
-        std.sys.Fs.write_atomic(to, bytes.view_of())?
+        let t = reserve(path)?
+        defer taller.guardado.soltar(move t)
+        if !taller.guardado.nueva(to, bytes.view_of())? { return "ya hay una variante con ese nombre" }
     } catch { e => return taller.guardado.motivo(e) }
     ""
 }
@@ -100,8 +112,14 @@ pub fn create(path: str, name: str, doc: taller.modelo.Doc) -> str needs { std.s
 /// Una variante borrada: cómo se llamaba, la carpeta donde quedó y de qué lienzo principal es.
 pub struct Dropped { pub name: str, pub place: str, pub main: str }
 
-/// Mueve lo que haya; si no hay nada en `from`, no hace nada.
-priv fn shift(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } { if std.sys.Fs.exists(from)? { std.sys.Fs.rename(from, to)? } }
+/// Lo que no se pudo devolver a su sitio.
+@derive(Show)
+pub struct Pending { pub path: str, pub kind: std.sys.IoKind }
+
+priv fn shift(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(to)? { fail std.sys.io(std.sys.IoKind.Exists, to) }
+    std.sys.Fs.rename(from, to)?
+}
 
 /// El lienzo de una variante, su copia y su historial, con el lugar de cada uno en `place`. El lienzo va primero: si se corta a la
 /// mitad queda la copia y la variante se sigue viendo.
@@ -110,15 +128,21 @@ priv fn parts(path: str, name: str, place: str) -> Vec<(str, str)> {
     [(at.clone(), "$place/lienzo.json"), ("$at.bak", "$place/lienzo.json.bak"), (taller.pasado.folder(at), "$place/historial")]
 }
 
-/// Quita una variante de la lista. Nada se borra del disco: queda en `.borradas/`. Falla sin cambiar nada si no se puede mover.
-pub fn drop(path: str, name: str) -> Dropped needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Quita una variante de la lista. Nada se borra del disco: queda en `.borradas/`.
+pub fn drop(path: str, name: str) -> Dropped needs { std.sys.Fs } fails { std.sys.IoError, Pending } {
+    let t = reserve(path)?
+    defer taller.guardado.soltar(move t)
     let at = file(path, name)
     // Quizá ya la borró otra ventana.
     if !std.sys.Fs.exists(at)? && !std.sys.Fs.exists("$at.bak")? { fail std.sys.io(std.sys.IoKind.NotFound, at) }
+    let dir = "${folder(path)}/.borradas"
+    std.sys.Fs.make_dir_all(dir)?
     for n in 1..1000u64 {
-        let place = "${folder(path)}/.borradas/${if n == 1 { name.clone() } else { "$name $n" }}"
-        if std.sys.Fs.exists(place)? { continue }
-        std.sys.Fs.make_dir_all(place)?
+        let place = "$dir/${if n == 1 { name.clone() } else { "$name $n" }}"
+        try { std.sys.Fs.create_dir(place)? } catch {
+            std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => continue,
+            std.sys.IoError { kind, path: donde } => fail std.sys.io(kind, donde),
+        }
         move_all(parts(path, name, place))?
         return Dropped { name: name.clone(), place, main: main_of(path) }
     }
@@ -143,7 +167,9 @@ pub fn last_dropped(list: Vec<Dropped>, path: str) -> Option<Dropped> {
 
 /// Trae de vuelta una variante borrada, con su historial, y devuelve su nombre. Nunca pisa otra: si ya hay una que se llama igual, o
 /// queda su historial, vuelve con un número.
-pub fn bring_back(d: Dropped) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn bring_back(d: Dropped) -> str needs { std.sys.Fs } fails { std.sys.IoError, Pending } {
+    let t = reserve(d.main)?
+    defer taller.guardado.soltar(move t)
     if !kept(d) { fail std.sys.io(std.sys.IoKind.NotFound, d.place) }
     for n in 1..1000u64 {
         let name = if n == 1 { d.name.clone() } else { "${d.name} $n" }
@@ -151,18 +177,33 @@ pub fn bring_back(d: Dropped) -> str needs { std.sys.Fs } fails { std.sys.IoErro
         if std.sys.Fs.exists(to)? || std.sys.Fs.exists("$to.bak")? || std.sys.Fs.exists(taller.pasado.folder(to))? { continue }
         let back: Vec<(str, str)> = []
         for (at, kept) in parts(d.main, name, d.place) { back.push((kept.clone(), at.clone())) }
-        move_all(back)?
+        try { move_all(back)? } catch {
+            std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => continue,
+            std.sys.IoError { kind, path } => fail std.sys.io(kind, path),
+            Pending { path, kind } => fail Pending { path: path.clone(), kind },
+        }
         return name
     }
     fail std.sys.io(std.sys.IoKind.Exists, d.place)
 }
 
-/// Todo o nada: si uno no se deja mover, los demás vuelven a su lugar.
-priv fn move_all(list: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
-    for i in 0..list.len() {
-        try { shift(list[i].0, list[i].1)? } catch {
+/// Si algo falla, devuelve solo lo que se movió y avisa si quedó algo fuera.
+priv fn move_all(list: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError, Pending } {
+    let moved: Vec<(str, str)> = []
+    for (from, to) in list {
+        try {
+            if !std.sys.Fs.exists(from)? { continue }
+            shift(from, to)?
+            moved.push((to.clone(), from.clone()))
+        } catch {
             std.sys.IoError { kind, path: donde } => {
-                for k in 0..i { try { shift(list[k].1, list[k].0)? } catch { _ => {} } }
+                let pending: Option<Pending> = .None
+                for (at, back) in moved {
+                    try { shift(at, back)? } catch {
+                        std.sys.IoError { kind: why, .. } => { if pending is .None { pending = .Some(Pending { path: at.clone(), kind: why }) } }
+                    }
+                }
+                if pending is .Some(p) { fail Pending { path: p.path.clone(), kind: p.kind } }
                 fail std.sys.io(kind, donde)
             }
         }

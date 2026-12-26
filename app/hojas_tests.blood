@@ -191,6 +191,43 @@ test "un archivo abierto por otro programa no es uno dañado ni uno que falta" {
     }
 }
 
+test "otra ventana no puede tomar la imagen ni el JSON hasta que termine la importación" {
+    provide { std.sys.MemFs } {
+        for d in ["d", "x"] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.Fs.write("x/a.png", png(16, 6, 4, 100))?
+        std.sys.Fs.write("x/a.json", std.bytes.of_str(JSON))?
+        let t = std.sys.Fs.lock_path("d/recursos")?
+        let busy = try { let _ = taller.hojas.bring("d", "x/a.png")?; false } catch { e => e.kind is .WouldBlock }
+        t.release()
+        assert busy && !std.sys.Fs.exists("d/recursos/a.json")? && !std.sys.Fs.exists("d/recursos/a.png")?
+        assert taller.hojas.bring("d", "x/a.png")? == "recursos/a.png"
+    }
+}
+
+/// Otro programa cambia los cuadros mientras falla la copia de la imagen.
+priv layer OtrosCuadros: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        if std.text.ends_with(to.display_safe(), ".png") {
+            std.sys.Fs.write("d/recursos/a.json", std.bytes.of_str("otros"))?
+            fail std.sys.io_of(std.os.EACCES, to.display_safe())
+        }
+        std.sys.Fs.rename_os(from, to)?
+    }
+    ..
+}
+
+test "al fallar la imagen no se quitan los cuadros que cambió otro programa" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("x")?
+        std.sys.Fs.write("x/a.png", png(16, 6, 4, 100))?
+        std.sys.Fs.write("x/a.json", std.bytes.of_str(JSON))?
+        provide { OtrosCuadros } { assert (try { let _ = taller.hojas.bring("d", "x/a.png")?; true } catch { _ => false }) == false }
+        assert std.sys.Fs.read("d/recursos/a.json")? == std.bytes.of_str("otros")
+        assert taller.hojas.bring("d", "x/a.png")? == "recursos/a 2.png"
+    }
+}
+
 /// Un disco donde las PNG no se dejan escribir.
 priv layer SinPng: std.sys.Fs needs { std.sys.Fs } {
     fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
