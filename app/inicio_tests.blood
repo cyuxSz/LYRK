@@ -602,3 +602,35 @@ test "en un disco que no sabe dar turnos se aparta, se rescata y se guarda igual
         }
     }
 }
+
+test "sin turnos en el disco hay historial, y todo lo del otro cabe en una variante" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        provide { SinTurnos } {
+            std.sys.Fs.create_dir("d")?
+            let path = "d/a.json"
+            put(path, "Mío")?
+            let p = taller.pasado.Past.new(path, doc_of("Mío"))
+            p.disk = taller.inicio.see(path)
+            let none = ""
+            for n in 1..5u64 {
+                put(path, "Del otro, número $n")?
+                assert p.save_apart(doc_of("Mío, número $n"), mut none).0 == ""
+            }
+            assert p.keep(doc_of("Mío, al final"), "Con nombre") == ""
+            assert versiones.listar(taller.pasado.folder(path))?.versiones[0].nombre == "Con nombre"
+            assert taller.variantes.list(path).0 == ["De otro programa"]
+        }
+    }
+}
+
+test "un archivo apartado que otro programa tiene ocupado no impide apartar el siguiente" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("d")?
+        put("d/a.json", "Mío")?
+        let seen = taller.inicio.see("d/a.json")
+        std.sys.Fs.write("d/a.json", std.bytes.of_str("a medias"))?
+        std.sys.Fs.write("d/a.json.danado", std.bytes.of_str("de antes"))?
+        provide { Bloqueado("a.json.danado") } { assert std.text.contains(before("d/a.json", seen)?, "a.json.danado2") }
+        assert raw("d/a.json.danado2") == "a medias" && raw("d/a.json.danado") == "de antes"
+    }
+}

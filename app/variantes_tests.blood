@@ -355,3 +355,30 @@ test "la variante abierta se reconoce aunque su nombre se haya escrito con otras
     taller.vista.update(mut s, .Drop { n: 1 })
     assert s.ask is .Drop && s.target == "Alegre"
 }
+
+/// El primer movimiento sale bien y ahí se corta todo, como al apagarse la PC.
+priv layer UnSoloMovimiento: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if std.sys.Fs.exists("cortado")? { fail std.sys.io_of(std.os.EIO, from) }
+        std.sys.Fs.rename(from, to)?
+        std.sys.Fs.write("cortado", std.bytes.of_str("x"))?
+    }
+    ..
+}
+
+test "si borrar una variante se corta a la mitad, se sigue abriendo con lo último que tenía" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.make_dir_all("d/LYRK")?
+        let none = ""
+        let base = doc("Antes")
+        assert taller.variantes.create(MAIN, "Final", base) == ""
+        let at = taller.variantes.file(MAIN, "Final")
+        let p = taller.pasado.Past.new(at, base)
+        let _ = base.add(0, 0, 0.0, 0.0, "Lo último")
+        assert p.save(base, mut none) == ""
+        p.close(base)
+        provide { UnSoloMovimiento } { assert (try { let _ = taller.variantes.drop(MAIN, "Final")?; true } catch { _ => false }) == false }
+        assert taller.variantes.list(MAIN).0 == ["Final"] && read(at)? == "Lo último"
+    }
+}
