@@ -25,10 +25,10 @@ priv fn escribir(path: str, datos: [u8]) needs { std.sys.Fs } fails { std.sys.Io
         std.sys.IoError { kind, path: donde } => { f.abort(); fail std.sys.io(kind, donde) }
     }
     try { f.commit_durable_staged(.Stable)? } catch {
-        .Sync { .. } => std.sys.Fs.write_atomic(path, datos)?,
+        std.sys.AtomicCommitError.Sync { .. } => std.sys.Fs.write_atomic(path, datos)?,
         // Ya se reemplazó; solo faltó confirmar la carpeta.
-        .SyncDir { .. } => {}
-        e => { let std.sys.IoError { kind, path: donde } = e.into_io_error(); fail std.sys.io(kind, donde) }
+        std.sys.AtomicCommitError.SyncDir { .. } => {}
+        e => { let why = e.into_io_error(); fail std.sys.io(why.kind, path) }
     }
 }
 
