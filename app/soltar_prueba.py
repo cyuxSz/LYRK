@@ -50,6 +50,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
         foto(h, "14-soltados")
         soltar(h, 700, 500, fuera / "otro.zip")
         aviso = espera("el aviso", lambda: ventana(p.pid, "#32770"))
+        time.sleep(0.5)
+        foto(h, "15-aviso")
         u.PostMessageW(aviso, CLOSE, 0, 0)
         espera("que se cierre el aviso", lambda: not ventana(p.pid, "#32770"))
         u.PostMessageW(h, CLOSE, 0, 0)

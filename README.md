@@ -8,7 +8,7 @@ y por ahora solo funciona en Windows.
 
 - **Tarjetas** de nota, personaje, diálogo y decisión, con colores, copiar, deshacer y rehacer.
 - **Tres temas:** constelación, jardín solar y esquema. Cambian el fondo, los colores y el dibujo de los
-  cables, y no modifican el archivo del lienzo.
+  cables, y no modifican el archivo del lienzo. Los avisos usan también sus colores y su letra.
 - **Letra propia:** Unbounded en los títulos y Nunito Sans en el resto. También trae Inter, Poppins, Montserrat, Literata y
   JetBrains Mono, sin instalar nada.
 - **Cables:** arrastra desde el punto del borde de una tarjeta para crear la siguiente.

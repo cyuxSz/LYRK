@@ -11,6 +11,7 @@ extern service Desktop {
     priv fn icon() = "taller_icon";
     priv fn window(what: i32) = "taller_window";
     priv fn maximized() -> i32 = "taller_maximized";
+    priv fn colors(panel: u32, text: u32, line: u32, hot: u32, accent: u32, mark: u32) = "taller_colors";
     priv fn front() -> i32 = "taller_front";
     priv fn reveal(path: [u8]) = "taller_reveal";
     priv fn aseprite(mut out: [u8]) -> u64 = "taller_aseprite";
@@ -408,9 +409,20 @@ priv fn load_back(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: ta
 /// Pone la letra elegida en la ventana y en el campo de escritura.
 priv fn load_font(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, dir: str, n: u64) needs { ui.WindowHost, Desktop } {
     for face in [taller.letra.TITLE, taller.letra.TEXT, taller.letra.STRONG] { r.font(face, taller.letra.file(dir, n, face)) }
+    write_font(dir, n)
+}
+
+/// La letra del campo de escritura y de los avisos.
+priv fn write_font(dir: str, n: u64) needs { Desktop } {
     let file = std.bytes.of_str(taller.letra.file(dir, n, taller.letra.TEXT))
     let family = std.bytes.of_str(taller.letra.family(n))
     Desktop.edit_font(file.view_of(), family.view_of())
+}
+
+/// Los colores del tema en los avisos y el borde de la ventana.
+priv fn dress(theme: u64) needs { Desktop } {
+    let t = taller.tema.look(theme)
+    Desktop.colors(t.panel, t.text, t.line, t.hot, t.accent, t.mark)
 }
 
 /// Lo elegido la última vez, guardado como una palabra en un archivo.
@@ -474,6 +486,14 @@ pub fn main() -> u8 {
         let home = std.text.replace(std.sys.Env.var("USERPROFILE") ?? ".", "\\", "/")
         let dir = "$home/Documents/LYRK"
         try { std.sys.Fs.create_dir(dir)? } catch { _ => {} }
+        // Antes de abrir: ya puede haber algo que avisar.
+        let room = std.Vec.filled<u8>(MAX_TEXT, 0u8)
+        let fonts_len = Desktop.fonts(mut room)
+        let fonts = std.text.from_utf8_lossy(room.view_of()[0..fonts_len])
+        let first_theme = taller.tema.find(choice("$dir/tema.txt"))
+        let font = taller.letra.find(choice("$dir/letra.txt"))
+        dress(first_theme)
+        write_font(fonts, font)
         let opened = taller.inicio.open(taller.inicio.first("$home/Documents"), dir)
         let seen = opened.seen.clone()
         if opened.warning.len > 0 { alert(opened.warning) }
@@ -488,7 +508,6 @@ pub fn main() -> u8 {
         past.disk = move seen
         // Cuándo se leyó por última vez el campo abierto.
         let peeked = std.sys.Clock.now()
-        let room = std.Vec.filled<u8>(MAX_TEXT, 0u8)
         let open: u64 = 0
         let first = true
         let left = false
@@ -497,11 +516,8 @@ pub fn main() -> u8 {
         let sheet_made = ""
         let maker = Desktop.maker() != 0
         app.maker = maker
-        app.theme = taller.tema.find(choice("$dir/tema.txt"))
-        app.font = taller.letra.find(choice("$dir/letra.txt"))
-        let fonts_len = Desktop.fonts(mut room)
-        let fonts = std.text.from_utf8_lossy(room.view_of()[0..fonts_len])
-        let font = app.font
+        app.theme = first_theme
+        app.font = font
         load_font(mut r, fonts, font)
         // Tema cuyo fondo ya está en la GPU.
         let shown = taller.tema.COUNT
@@ -651,6 +667,7 @@ pub fn main() -> u8 {
             turn_solids(mut r, mut app)
             if app.theme != shown {
                 load_back(mut r, mut app)
+                dress(app.theme)
                 if shown < taller.tema.COUNT { keep("$dir/tema.txt", taller.tema.key(app.theme)) }
                 shown = app.theme
             }

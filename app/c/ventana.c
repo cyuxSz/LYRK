@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
+#include <dwmapi.h>
 #include <stdint.h>
 #include <math.h>
 #include <stdio.h>
@@ -29,6 +30,25 @@ static int g_falta;    // Hay cambios sin guardar.
 static int g_aviso;    // Está abierto el aviso de que no se pudo guardar.
 
 int32_t taller_make_state(void);
+
+// Colores del tema para los avisos y el borde de la ventana: panel, texto, borde, botón, botón principal y adorno.
+static COLORREF g_tema[6] = { RGB(0x1d, 0x21, 0x42), RGB(0xee, 0xf0, 0xfb), RGB(0x3a, 0x40, 0x72), RGB(0x2e, 0x35, 0x63), RGB(0x9f, 0xc3, 0xff), RGB(0xff, 0xd5, 0x8a) };
+enum { PANEL, TINTA, RAYA, SUAVE, ACENTO, ADORNO };
+
+static COLORREF bgr(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
+
+// Esquinas redondas y borde del tema. Windows 11 las pone rectas solo al maximizar o acomodar; antes de él no hace nada.
+static void redondear(HWND h) {
+    int redonda = 2;   // DWMWCP_ROUND
+    DwmSetWindowAttribute(h, 33, &redonda, sizeof redonda);         // DWMWA_WINDOW_CORNER_PREFERENCE
+    DwmSetWindowAttribute(h, 34, &g_tema[RAYA], sizeof g_tema[RAYA]);   // DWMWA_BORDER_COLOR
+}
+
+void taller_colors(uint32_t panel, uint32_t tinta, uint32_t raya, uint32_t suave, uint32_t acento, uint32_t adorno) {
+    const uint32_t c[6] = { panel, tinta, raya, suave, acento, adorno };
+    for (int i = 0; i < 6; i++) g_tema[i] = bgr(c[i]);
+    if (g_win) redondear(g_win);
+}
 
 static double escala(HWND h) { UINT d = GetDpiForWindow(h); return d >= 48 ? d / 96.0 : 1.0; }
 
@@ -141,6 +161,7 @@ static LRESULT CALLBACK marco(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             PostMessageW(h, WM_CLOSE, 0, 0);
             return FALSE;
         }
+        case WM_SHOWWINDOW: if (wp) redondear(h); break;
         case WM_DROPFILES: recibir(h, (HDROP)wp); return 0;
         case WM_NCDESTROY: g_win = NULL; break;
     }
@@ -194,11 +215,191 @@ void taller_window(int32_t que) {
 /// Lo que hay sin guardar, para contestar a Windows cuando va a apagarse.
 void taller_pending(int32_t hay) { g_falta = hay; }
 
+// ---- Avisos: un diálogo de Windows, con su teclado, dibujado con el tema y la letra de la app. ----
+
+static struct {
+    const wchar_t *texto;
+    int n, principal, ids[3];
+    RECT botones[3], marca, cuerpo;
+    SIZE todo;
+    HFONT letra;
+    HBRUSH fondo;
+    HWND sobre;       // Botón que tiene el ratón encima.
+    WNDPROC boton;
+    double k;
+} g_av;
+
+// Un rectángulo redondo sin escalones: se dibuja cuatro veces más grande y se reduce.
+static void pastilla(HDC dc, RECT r, int radio, COLORREF fondo, COLORREF borde) {
+    int w = (r.right - r.left) * 4, h = (r.bottom - r.top) * 4, g = (int)lround(1.5 * g_av.k) * 4;
+    HDC m = CreateCompatibleDC(dc);
+    HBITMAP b = CreateCompatibleBitmap(dc, w, h);
+    HGDIOBJ antes = SelectObject(m, b);
+    FillRect(m, &(RECT){ 0, 0, w, h }, g_av.fondo);
+    HBRUSH de = CreateSolidBrush(borde), dentro = CreateSolidBrush(fondo);
+    HGDIOBJ pincel = SelectObject(m, de), pluma = SelectObject(m, GetStockObject(NULL_PEN));
+    RoundRect(m, 0, 0, w + 1, h + 1, radio * 8, radio * 8);
+    SelectObject(m, dentro);
+    RoundRect(m, g, g, w - g + 1, h - g + 1, radio * 8 - g * 2, radio * 8 - g * 2);
+    SetStretchBltMode(dc, HALFTONE);
+    SetBrushOrgEx(dc, 0, 0, NULL);
+    StretchBlt(dc, r.left, r.top, w / 4, h / 4, m, 0, 0, w, h, SRCCOPY);
+    SelectObject(m, pincel);
+    SelectObject(m, pluma);
+    SelectObject(m, antes);
+    DeleteObject(de);
+    DeleteObject(dentro);
+    DeleteObject(b);
+    DeleteDC(m);
+}
+
+static void copiar(HWND h) {
+    size_t n = (wcslen(g_av.texto) + 1) * sizeof(wchar_t);
+    HGLOBAL m = GlobalAlloc(GMEM_MOVEABLE, n);
+    void *a = m ? GlobalLock(m) : NULL;
+    if (!a) { if (m) GlobalFree(m); return; }
+    memcpy(a, g_av.texto, n);
+    GlobalUnlock(m);
+    if (!OpenClipboard(h)) { GlobalFree(m); return; }
+    EmptyClipboard();
+    if (!SetClipboardData(CF_UNICODETEXT, m)) GlobalFree(m);
+    CloseClipboard();
+}
+
+static LRESULT CALLBACK boton(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == WM_MOUSEMOVE && g_av.sobre != h) {
+        g_av.sobre = h;
+        TrackMouseEvent(&(TRACKMOUSEEVENT){ sizeof(TRACKMOUSEEVENT), TME_LEAVE, h, 0 });
+        InvalidateRect(h, NULL, FALSE);
+    }
+    if (m == WM_MOUSELEAVE) { g_av.sobre = NULL; InvalidateRect(h, NULL, FALSE); }
+    // Como en los avisos de Windows, Ctrl+C copia el texto; muchos llevan una ruta.
+    if (m == WM_KEYDOWN && wp == 'C' && GetKeyState(VK_CONTROL) < 0) copiar(h);
+    return CallWindowProcW(g_av.boton, h, m, wp, lp);
+}
+
+static const wchar_t *rotulo(int id) { return id == IDYES ? L"&Sí" : id == IDNO ? L"&No" : id == IDCANCEL ? L"&Cancelar" : L"&Aceptar"; }
+
+static INT_PTR CALLBACK aviso(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+        case WM_INITDIALOG: {
+            HINSTANCE yo = GetModuleHandleW(NULL);
+            RECT c = g_av.cuerpo, r = g_av.marca;
+            SetWindowTextW(h, L"Lyrk");
+            CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, r.left, r.top, r.right - r.left, r.bottom - r.top, h, NULL, yo, NULL);
+            HWND t = CreateWindowExW(0, L"STATIC", g_av.texto, WS_CHILD | WS_VISIBLE | SS_NOPREFIX | SS_EDITCONTROL, c.left, c.top, c.right - c.left, c.bottom - c.top, h, NULL, yo, NULL);
+            SendMessageW(t, WM_SETFONT, (WPARAM)g_av.letra, 0);
+            for (int i = 0; i < g_av.n; i++) {
+                r = g_av.botones[i];
+                HWND b = CreateWindowExW(0, L"BUTTON", rotulo(g_av.ids[i]), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW | BS_NOTIFY, r.left, r.top, r.right - r.left, r.bottom - r.top, h, (HMENU)(INT_PTR)g_av.ids[i], yo, NULL);
+                g_av.boton = (WNDPROC)SetWindowLongPtrW(b, GWLP_WNDPROC, (LONG_PTR)boton);
+            }
+            // Al centro de la app, sin salirse de la pantalla.
+            RECT de;
+            MONITORINFO mi = { .cbSize = sizeof mi };
+            GetMonitorInfoW(MonitorFromWindow(g_win ? g_win : h, MONITOR_DEFAULTTONEAREST), &mi);
+            if (!g_win || IsIconic(g_win) || !GetWindowRect(g_win, &de)) de = mi.rcWork;
+            LONG x = (de.left + de.right - g_av.todo.cx) / 2, y = (de.top + de.bottom - g_av.todo.cy) / 2;
+            if (x > mi.rcWork.right - g_av.todo.cx) x = mi.rcWork.right - g_av.todo.cx;
+            if (y > mi.rcWork.bottom - g_av.todo.cy) y = mi.rcWork.bottom - g_av.todo.cy;
+            if (x < mi.rcWork.left) x = mi.rcWork.left;
+            if (y < mi.rcWork.top) y = mi.rcWork.top;
+            SetWindowPos(h, NULL, x, y, g_av.todo.cx, g_av.todo.cy, SWP_NOZORDER);
+            redondear(h);
+            SendMessageW(h, DM_SETDEFID, (WPARAM)g_av.principal, 0);
+            SetFocus(GetDlgItem(h, g_av.principal));
+            return FALSE;
+        }
+        case WM_CTLCOLORDLG: case WM_CTLCOLORSTATIC:
+            SetTextColor((HDC)wp, g_tema[TINTA]);
+            SetBkColor((HDC)wp, g_tema[PANEL]);
+            return (INT_PTR)g_av.fondo;
+        case WM_DRAWITEM: {
+            DRAWITEMSTRUCT *d = (DRAWITEMSTRUCT *)lp;
+            bool marca = d->CtlType == ODT_STATIC, uno = !marca && (int)d->CtlID == g_av.principal, encima = d->hwndItem == g_av.sobre;
+            COLORREF fondo = g_tema[marca ? ADORNO : uno ? ACENTO : SUAVE], tinta = g_tema[marca || uno ? PANEL : TINTA];
+            COLORREF borde = marca ? fondo : d->itemState & ODS_FOCUS ? g_tema[uno ? TINTA : ACENTO] : encima ? g_tema[ACENTO] : uno ? fondo : g_tema[RAYA];
+            RECT r = d->rcItem;
+            pastilla(d->hDC, r, marca ? (r.bottom - r.top) / 2 : (int)lround(8 * g_av.k), fondo, borde);
+            wchar_t t[16] = L"!";
+            if (!marca) GetWindowTextW(d->hwndItem, t, 16);
+            if (d->itemState & ODS_SELECTED) OffsetRect(&r, 0, 1);
+            HGDIOBJ antes = SelectObject(d->hDC, g_av.letra);
+            SetBkMode(d->hDC, TRANSPARENT);
+            SetTextColor(d->hDC, tinta);
+            DrawTextW(d->hDC, t, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_HIDEPREFIX);
+            SelectObject(d->hDC, antes);
+            return TRUE;
+        }
+        // Sin barra de título, se mueve desde cualquier parte.
+        case WM_NCHITTEST: SetWindowLongPtrW(h, DWLP_MSGRESULT, HTCAPTION); return TRUE;
+        case WM_CLOSE: SendMessageW(h, WM_COMMAND, IDCANCEL, 0); return TRUE;
+        case WM_COMMAND: {
+            int id = LOWORD(wp);
+            // Enter elige el botón al que se llegó con el teclado.
+            if (HIWORD(wp) == BN_SETFOCUS) { SendMessageW(h, DM_SETDEFID, (WPARAM)id, 0); return TRUE; }
+            if (HIWORD(wp) != BN_CLICKED) return FALSE;
+            // Con un solo botón, Escape también es «Aceptar». Entre «Sí» y «No» no hay cómo salir sin contestar.
+            if (g_av.n == 1 && id == IDCANCEL) id = IDOK;
+            for (int i = 0; i < g_av.n; i++) if (g_av.ids[i] == id) EndDialog(h, id);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/// Muestra el aviso y espera. Acepta los tipos de MessageBox y contesta lo mismo que él.
+static int avisar(const wchar_t *texto, UINT tipo) {
+    memset(&g_av, 0, sizeof g_av);
+    g_av.texto = texto;
+    double k = g_av.k = g_win ? escala(g_win) : GetDpiForSystem() / 96.0;
+    UINT clase = tipo & MB_TYPEMASK;
+    if (clase == MB_OK) g_av.ids[g_av.n++] = IDOK;
+    else { g_av.ids[g_av.n++] = IDYES; g_av.ids[g_av.n++] = IDNO; }
+    if (clase == MB_YESNOCANCEL) g_av.ids[g_av.n++] = IDCANCEL;
+    g_av.principal = g_av.ids[(tipo & MB_DEFMASK) == MB_DEFBUTTON2 ? 1 : 0];
+    g_av.letra = CreateFontW(-(int)lround(15 * k), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, g_familia);
+    g_av.fondo = CreateSolidBrush(g_tema[PANEL]);
+
+    // Lo largo se hace más ancho antes que más alto, y los botones siempre caben en la pantalla.
+    int aire = (int)lround(24 * k), marca = (int)lround(32 * k), bw = (int)lround(104 * k), bh = (int)lround(36 * k), hueco = (int)lround(10 * k);
+    MONITORINFO mi = { .cbSize = sizeof mi };
+    GetMonitorInfoW(MonitorFromWindow(g_win, MONITOR_DEFAULTTOPRIMARY), &mi);
+    int tope = mi.rcWork.bottom - mi.rcWork.top - aire * 3 - bh, ancho_t = 0, alto_t = 0;
+    HDC dc = GetDC(NULL);
+    HGDIOBJ antes = SelectObject(dc, g_av.letra);
+    for (int vuelta = 0; vuelta < 2; vuelta++) {
+        RECT r = { 0, 0, (LONG)lround((vuelta ? 680 : 400) * k), 0 };
+        ancho_t = r.right;
+        DrawTextW(dc, texto, -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+        alto_t = r.bottom;
+        if (alto_t <= 360 * k) break;
+    }
+    SelectObject(dc, antes);
+    ReleaseDC(NULL, dc);
+    if (alto_t > tope) alto_t = tope;
+    int alto = alto_t > marca ? alto_t : marca, x = aire + marca + (int)lround(16 * k);
+    g_av.marca = (RECT){ aire, aire, aire + marca, aire + marca };
+    g_av.cuerpo = (RECT){ x, aire + (alto - alto_t) / 2, x + ancho_t, aire + (alto - alto_t) / 2 + alto_t };
+    g_av.todo = (SIZE){ x + ancho_t + aire, aire * 3 + alto + bh };
+    for (int i = 0; i < g_av.n; i++) {
+        int bx = g_av.todo.cx - aire - (g_av.n - i) * bw - (g_av.n - 1 - i) * hueco;
+        g_av.botones[i] = (RECT){ bx, aire * 2 + alto, bx + bw, aire * 2 + alto + bh };
+    }
+    alignas(4) static const struct { DLGTEMPLATE t; WORD menu, clase, titulo; } plantilla = { .t = { .style = WS_POPUP | WS_CLIPCHILDREN } };
+    MessageBeep(MB_ICONWARNING);
+    INT_PTR r = DialogBoxIndirectParamW(GetModuleHandleW(NULL), &plantilla.t, g_win, aviso, 0);
+    DeleteObject(g_av.letra);
+    DeleteObject(g_av.fondo);
+    // Si no se pudo mostrar, el de Windows.
+    return r > 0 ? (int)r : MessageBoxW(g_win, texto, L"Lyrk", tipo | MB_ICONWARNING);
+}
+
 static int mensaje(const uint8_t *texto, uint64_t largo, UINT tipo) {
     wchar_t w[4096];
     int n = largo < 4096 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, w, 4095) : 0;
     w[n] = 0;
-    return MessageBoxW(g_win, w, L"Lyrk", tipo | MB_ICONWARNING);
+    return avisar(w, tipo);
 }
 
 void taller_alert(const uint8_t *texto, uint64_t largo) { mensaje(texto, largo, MB_OK); }
@@ -281,8 +482,6 @@ static void quitar(void) {
     if (g_letra) DeleteObject(g_letra);
     g_caja = g_edit = NULL; g_fondo = NULL; g_letra = NULL;
 }
-
-static COLORREF bgr(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
 
 /// Abre el campo sobre la tarjeta. Medidas en puntos de la ventana y colores 0xRRGGBB. Con `centrado` 2 es un solo renglón: Enter termina.
 /// Devuelve 1 si se abrió, 0 si no y -1 si el texto no cabe.
