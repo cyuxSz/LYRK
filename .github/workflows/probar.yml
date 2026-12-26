@@ -41,3 +41,5 @@ jobs:
         run: python app/trabajo_prueba.py lyrk.exe
       - if: runner.os == 'Windows' && !cancelled()
         run: python app/personaje_prueba.py lyrk.exe
+      - if: runner.os == 'Windows' && !cancelled()
+        run: python app/largo_prueba.py lyrk.exe

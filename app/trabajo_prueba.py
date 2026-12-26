@@ -142,15 +142,16 @@ def sin_poder_guardar(casa, lienzo):
             p.wait()
 
 
-malas = 0
-for prueba in (a_media_frase, otro_programa, sin_carpeta, sin_poder_guardar):
-    print("--", prueba.__name__, flush=True)
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
-        lienzo = Path(casa, "Documents", "LYRK", "lienzo.json")
-        lienzo.parent.mkdir(parents=True)
-        try:
-            prueba(casa, lienzo)
-        except SystemExit as e:
-            print(e, flush=True)
-            malas += 1
-sys.exit(1 if malas else 0)
+if __name__ == "__main__":
+    malas = 0
+    for prueba in (a_media_frase, otro_programa, sin_carpeta, sin_poder_guardar):
+        print("--", prueba.__name__, flush=True)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
+            lienzo = Path(casa, "Documents", "LYRK", "lienzo.json")
+            lienzo.parent.mkdir(parents=True)
+            try:
+                prueba(casa, lienzo)
+            except SystemExit as e:
+                print(e, flush=True)
+                malas += 1
+    sys.exit(1 if malas else 0)

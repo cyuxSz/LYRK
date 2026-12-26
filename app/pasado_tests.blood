@@ -85,6 +85,30 @@ test "se guarda cómo estaba, una cada diez minutos y otra al cerrar" {
     }
 }
 
+test "un texto a medias que se borró no queda como la última versión" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let d = doc()
+        put(d)?
+        let p = taller.pasado.Past.new(PATH, d)
+        let none = ""
+        d.restyle([1], .None, .Some(5))
+        std.sys.Clock.Test.advance(std.time.seconds(600))
+        let old = d.cards[1].clone()
+        d.cards[1] = taller.modelo.Card { title: "A medias", ..old.clone() }
+        assert p.save(d, mut none) == ""
+        p.unsettle()
+        d.cards[1] = move old
+        assert p.save(d, mut none) == ""
+        p.close(d)
+        let n = p.rows().0.len()
+        assert taller.pasado.read(PATH, p.rows().0[0].id)?.to_json() == d.to_json()
+        // Si ya estaba igual, no se repite.
+        p.unsettle()
+        p.close(d)
+        assert p.rows().0.len() == n
+    }
+}
+
 test "el nombre se pone, se cambia y se quita" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         let d = doc()

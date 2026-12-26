@@ -32,13 +32,13 @@ extern service Desktop {
 priv fn save(mut past: taller.pasado.Past, mut s: taller.vista.App) -> str needs { std.sys.Fs, std.sys.Clock, Desktop } {
     let note = ""
     let why = ""
-    try { note = taller.inicio.before_save(past.path, s.disk)? } catch { e => { why = taller.guardado.motivo(e) } }
+    try { note = taller.inicio.before_save(past.path, past.disk)? } catch { e => { why = taller.guardado.motivo(e) } }
     if why.len == 0 {
         let old = s.lend()
         why = past.save(s.doc, mut s.recent)
+        if old is .Some(_) { past.unsettle() }
         s.give_back(move old)
     }
-    if why.len == 0 { s.disk = taller.inicio.see(past.path) }
     s.saved(why.len == 0)
     if why.len == 0 && note.len > 0 { s.notice = if s.notice.len == 0 { move note } else { "${s.notice}\n\n$note" } }
     why
@@ -64,7 +64,7 @@ priv fn leave(mut past: taller.pasado.Past, mut s: taller.vista.App, dir: str, b
         })
     if done && s.doc.rev == s.saved_rev { past.close(s.doc) } else if done {
         let to = taller.inicio.rescue(dir, path, s.doc.to_json())
-        alert(if to.len > 0 { "Tu lienzo no se pudo guardar en su sitio. Quedó una copia completa en:\n$to" } else { "Tampoco se pudo dejar una copia en:\n$dir" })
+        alert(if to.len > 0 { "Tu lienzo no se pudo guardar en su sitio. Quedó una copia de sus tarjetas y cables en:\n$to\n\nLas imágenes y los documentos siguen en la carpeta de tu lienzo." } else { "Tampoco se pudo dejar una copia en:\n$dir" })
     }
     if done { tell(mut s) }
     done
@@ -406,7 +406,7 @@ pub fn main() -> u8 {
         app.name = taller.variantes.title(path)
         let past = taller.pasado.Past.new(path, app.doc)
         if opened.aside { app.recent = "$dir/ultimo.txt" }
-        app.disk = taller.inicio.see(path)
+        past.disk = taller.inicio.see(path)
         // Cuándo se leyó por última vez el campo abierto.
         let peeked = std.sys.Clock.now()
         let room = std.Vec.filled<u8>(MAX_TEXT, 0u8)
@@ -487,7 +487,7 @@ pub fn main() -> u8 {
                                 app.maker = maker
                                 path = move to
                                 past = taller.pasado.Past.new(path, app.doc)
-                                app.disk = taller.inicio.see(path)
+                                past.disk = taller.inicio.see(path)
                                 if ask is .New { let _ = save(mut past, mut app) }
                                 // Para ir y volver entre variantes sin abrir la lista cada vez.
                                 if ask is .Switch { app.list = .Past; app.by_variant = true; load_past(past, mut app) }

@@ -16,6 +16,8 @@ pub struct Past {
     begun: bool = false
     /// Cómo estaba, mientras el historial no confirme que lo tiene.
     before: Option<Vec<u8>> = .None
+    /// Cómo quedó el archivo del lienzo, para notar si otro programa lo cambia.
+    pub disk: taller.inicio.Seen = taller.inicio.Seen {}
     /// Por qué no se pudo guardar la última; vacío si se pudo.
     pub problem: str = ""
 }
@@ -102,9 +104,14 @@ pub fn Past.save(mut p: Past, doc: taller.modelo.Doc, mut recent: str) -> str ne
     p.begin()
     let text = doc.to_json()
     let why = taller.inicio.save(p.path, text, mut recent)
+    if why.len == 0 { p.disk = taller.inicio.wrote(p.path, text) }
     if why.len == 0 && doc.rev != p.rev && std.sys.Clock.now() - p.at >= EVERY { let _ = p.keep_text(doc, text, "") }
     why
 }
+
+/// Lo último que se guardó llevaba un texto a medio escribir, que puede terminar en nada. Al cerrar se compara otra vez con la última
+/// versión; si es igual no se repite.
+pub fn Past.unsettle(mut p: Past) { p.rev = 18446744073709551615 }
 
 /// Cambia el nombre de una versión; vacío se lo quita. Devuelve por qué no se pudo, o vacío.
 pub fn Past.name(p: Past, id: u64, name: str) -> str needs { std.sys.Fs } {
