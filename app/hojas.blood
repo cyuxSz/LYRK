@@ -162,7 +162,13 @@ pub fn bring(dir: str, from: str) -> str needs { std.sys.Fs } fails { std.sys.Io
         if old is .None && old_json is .None {
             // Primero el JSON: la hoja nunca se ve sin sus cuadros.
             if json is .Some(j) { std.sys.Fs.write_atomic(beside("$dir/$to"), j.view_of())? }
-            std.sys.Fs.write_atomic("$dir/$to", png.view_of())?
+            try { std.sys.Fs.write_atomic("$dir/$to", png.view_of())? } catch {
+                std.sys.IoError { kind, path } => {
+                    // Suelto, ese JSON apartaría el nombre para siempre.
+                    if json is .Some(_) { try { std.sys.Fs.remove(beside("$dir/$to"))? } catch { _ => {} } }
+                    fail std.sys.io(kind, path)
+                }
+            }
             return to
         }
         if same(old, .Some(png.clone())) && same(old_json, json.clone()) { return to }

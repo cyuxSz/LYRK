@@ -106,6 +106,27 @@ test "un cuadro que duraría siglos no cierra la app" {
     }
 }
 
+/// Un disco donde las PNG no se dejan escribir.
+priv layer SinPng: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        if std.text.ends_with(to.display_safe(), ".png") { fail std.sys.io_of(std.os.EACCES, to.display_safe()) }
+        std.sys.Fs.rename_os(from, to)?
+    }
+    ..
+}
+
+test "si una imagen no se copia no deja su JSON suelto" {
+    provide { std.sys.MemFs } {
+        for d in ["d", "x"] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.Fs.write("x/a.png", png(16, 6, 4, 100))?
+        std.sys.Fs.write("x/a.json", std.bytes.of_str(JSON))?
+        provide { SinPng } { assert (try { let _ = taller.hojas.bring("d", "x/a.png")?; true } catch { _ => false }) == false }
+        assert taller.guardado.leer("d/recursos/a.json")? is .None
+        assert taller.hojas.bring("d", "x/a.png")? == "recursos/a.png"
+    }
+}
+
 priv fn app() -> taller.vista.App {
     let d = taller.modelo.Doc.new()
     let _ = d.add(0, 0, 0.0, 0.0, "Héroe")
