@@ -19,6 +19,16 @@ pub fn reserve(dir: str, who: str) -> str needs { std.sys.Fs } fails { std.sys.I
     fail std.sys.io(std.sys.IoKind.Exists, "$dir/personajes/$who")
 }
 
+/// Con qué nombre se guarda una acción nueva en la carpeta `who`: `action` o, si ya hay una, con el primer número libre, como
+/// `caminar2`. La que estaba puede tener retoques a mano, así que nunca se reemplaza.
+pub fn vacant(who: str, action: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    for n in 1..1000u64 {
+        let name = if n == 1 { action.clone() } else { "$action$n" }
+        if !std.sys.Fs.exists("$who/$name.png")? && !std.sys.Fs.exists("$who/$name.json")? { return name }
+    }
+    fail std.sys.io(std.sys.IoKind.Exists, "$who/$action.png")
+}
+
 struct Copy { name: str, bytes: Vec<u8> }
 
 /// La hoja, su JSON y las demás acciones de su carpeta: las que tienen imagen y JSON.
@@ -45,8 +55,9 @@ priv fn same(to: str, files: Vec<Copy>) -> bool needs { std.sys.Fs } {
 }
 
 /// Copia la hoja `from` y las demás acciones de su carpeta junto al lienzo. Devuelve su ruta desde `dir`.
-/// Si falla a la mitad no deja nada: la carpeta era nueva.
-pub fn adopt(dir: str, from: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Si falla a la mitad no deja nada: la carpeta era nueva. `busy` es la carpeta que está llenando el generador, o vacío: aunque aún
+/// no tenga nada no se usa, porque él escribiría encima.
+pub fn adopt(dir: str, from: str, busy: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.text.starts_with(from, "$dir/personajes/") { return from["$dir/".len..from.len].clone() }
     let (src, file) = try { let p = std.text.rsplit_once(from, "/")?; (p.before.clone(), p.after.clone()) } catch { _ => (".", from.clone()) }
     let stem = try { std.text.rsplit_once(file, ".")?.before.clone() } catch { _ => file.clone() }
@@ -58,6 +69,7 @@ pub fn adopt(dir: str, from: str) -> str needs { std.sys.Fs } fails { std.sys.Io
         let name = numbered(who, n)
         let to = "$dir/personajes/$name"
         if free(to) {
+            if std.text.ascii_lower_str(name) == std.text.ascii_lower_str(busy) { continue }
             std.sys.Fs.make_dir_all(to)?
             try { for f in files { std.sys.Fs.write_atomic("$to/${f.name}", f.bytes.view_of())? } } catch {
                 std.sys.IoError { kind, path } => {

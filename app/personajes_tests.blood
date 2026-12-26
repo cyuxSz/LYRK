@@ -8,15 +8,15 @@ test "dos hojas con el mismo nombre quedan en carpetas distintas" {
         for d in ["d", "x", "y", "z/ana"] { std.sys.Fs.make_dir_all(d)? }
         put("x/ana.png", "una")?
         put("y/ana.png", "otra")?
-        assert taller.personajes.adopt("d", "x/ana.png")? == "personajes/ana/ana.png"
-        assert taller.personajes.adopt("d", "y/ana.png")? == "personajes/ana-2/ana.png"
+        assert taller.personajes.adopt("d", "x/ana.png", "")? == "personajes/ana/ana.png"
+        assert taller.personajes.adopt("d", "y/ana.png", "")? == "personajes/ana-2/ana.png"
         assert raw("d/personajes/ana/ana.png") == "una" && raw("d/personajes/ana-2/ana.png") == "otra"
         // Traer la misma otra vez no la repite, y la que ya está ahí se usa donde está.
-        assert taller.personajes.adopt("d", "y/ana.png")? == "personajes/ana-2/ana.png"
-        assert taller.personajes.adopt("d", "d/personajes/ana/ana.png")? == "personajes/ana/ana.png"
+        assert taller.personajes.adopt("d", "y/ana.png", "")? == "personajes/ana-2/ana.png"
+        assert taller.personajes.adopt("d", "d/personajes/ana/ana.png", "")? == "personajes/ana/ana.png"
         // Con JSON vienen todas sus acciones y manda el nombre de la carpeta.
         for f in ["espera.png", "espera.json", "caminar.png", "caminar.json", "caminar.crudo.jpg", "suelta.json"] { put("z/ana/$f", f)? }
-        assert taller.personajes.adopt("d", "z/ana/espera.png")? == "personajes/ana-3/espera.png"
+        assert taller.personajes.adopt("d", "z/ana/espera.png", "")? == "personajes/ana-3/espera.png"
         assert raw("d/personajes/ana-3/caminar.crudo.jpg") == "caminar.crudo.jpg" && raw("d/personajes/ana-3/espera.json") == "espera.json"
         assert raw("d/personajes/ana-3/suelta.json") == ""
     }
@@ -30,6 +30,32 @@ test "un personaje nuevo no usa la carpeta de una hoja propia" {
         put("d/personajes/ana/espera.png", "mía")?
         assert taller.personajes.reserve("d", "ana")? == "ana-2" && taller.personajes.reserve("d", "luis")? == "luis"
         provide { Cerrada } { assert taller.personajes.reserve("d", "luis")? == "luis-2" }
+    }
+}
+
+test "una hoja no entra en la carpeta que está llenando el generador" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("x")?
+        put("x/Ana.png", "mía")?
+        let making = taller.personajes.reserve("d", "ana")?
+        // Aún está vacía, pero lo que ahí caiga lo va a reemplazar el generador.
+        assert making == "ana" && taller.personajes.adopt("d", "x/Ana.png", making)? == "personajes/Ana-2/Ana.png"
+        assert std.sys.Fs.list("d/personajes/ana")?.len() == 0
+    }
+}
+
+test "otra caminata no reemplaza la que ya estaba" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/ana")?
+        assert taller.personajes.vacant("d/ana", "caminar")? == "caminar"
+        // Lo que dejó un intento fallido no ocupa el nombre.
+        put("d/ana/caminar.crudo.jpg", "x")?
+        assert taller.personajes.vacant("d/ana", "caminar")? == "caminar"
+        put("d/ana/caminar.png", "retocada a mano")?
+        assert taller.personajes.vacant("d/ana", "caminar")? == "caminar2"
+        put("d/ana/caminar2.json", "{}")?
+        assert taller.personajes.vacant("d/ana", "caminar")? == "caminar3" && taller.personajes.vacant("d/ana", "espera")? == "espera"
+        assert raw("d/ana/caminar.png") == "retocada a mano"
     }
 }
 
@@ -55,7 +81,7 @@ test "si una hoja no se copia entera se dice y no queda a medias" {
         for d in ["d", "z/x"] { std.sys.Fs.make_dir_all(d)? }
         put("z/x/ana.png", "una")?
         put("z/x/ana.json", "{}")?
-        provide { SinJson } { assert (try { let _ = taller.personajes.adopt("d", "z/x/ana.png")?; true } catch { _ => false }) == false }
-        assert raw("d/personajes/x/ana.png") == "" && taller.personajes.adopt("d", "z/x/ana.png")? == "personajes/x/ana.png"
+        provide { SinJson } { assert (try { let _ = taller.personajes.adopt("d", "z/x/ana.png", "")?; true } catch { _ => false }) == false }
+        assert raw("d/personajes/x/ana.png") == "" && taller.personajes.adopt("d", "z/x/ana.png", "")? == "personajes/x/ana.png"
     }
 }

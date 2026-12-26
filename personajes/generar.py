@@ -20,9 +20,11 @@ def main():
     if o.referencia:
         shutil.copy(o.referencia, trabajo / "referencia.jpg")
         ref = f"Usa la imagen {trabajo / 'referencia.jpg'} como referencia y conserva exactamente el mismo personaje, ropa, colores, proporciones y tamaño de píxel. "
+    # «caminar2» es otra caminata: el número solo cambia el nombre de los archivos y el de la acción en el juego.
+    accion = o.accion.rstrip("0123456789")
     pedido = (f"Genera UNA sola imagen con tu herramienta de imágenes y espera a que termine antes de responder. {ref}"
               f"Imagen: hoja de sprites en pixel art, lienzo 16:9 equivalente a 256x144 píxeles ampliados. Personaje original: {o.descripcion or 'el de la referencia'}. "
-              f"Acción «{o.accion}»: {ACCIONES.get(o.accion, o.accion)}. Exactamente {o.cuadros} cuadros en una sola fila, separados, de cuerpo completo, vista lateral mirando a la derecha, "
+              f"Acción «{accion}»: {ACCIONES.get(accion, accion)}. Exactamente {o.cuadros} cuadros en una sola fila, separados, de cuerpo completo, vista lateral mirando a la derecha, "
               "todos del mismo tamaño y con los pies a la misma altura. Fondo liso magenta puro #FF00FF, sin sombras, sin texto, sin marcos y sin magenta en el personaje. "
               f"Después copia el resultado a {trabajo / 'salida.jpg'}. Responde solo con esa ruta. No hagas nada más.")
     try:
