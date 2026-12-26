@@ -10,6 +10,7 @@ from ventana_prueba import CHAR, KEYDOWN, abrir, comprueba, escribir, espera, u,
 CLOSE, MOVE, DOWN, UP = 0x10, 0x200, 0x201, 0x202
 HISTORIAL, GUARDAR = (435, 20), (520, 107)
 PRINCIPAL, VARIANTES = (520, 150), (516, 71)
+UNIR, BORRAR, TRAER = (631, 198), (689, 198), (520, 193)  # Con una sola variante.
 FILA = 150  # Centro de la primera versión; las demás van cada 48.
 VOLVER = (470, 295)  # Con dos versiones y una tarjeta de diferencia.
 
@@ -108,6 +109,26 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
         cerrar(p, h)
         comprueba(lienzo.read_bytes() == antes, "lo de la variante no toca el principal")
         comprueba(Path(lienzo.parent, "ultimo.txt").read_text("utf-8").endswith("LYRK/lienzo.json"), "vuelve al principal")
+
+        # Se une al principal, se borra y se trae de vuelta.
+        tenia, suyo = titulos(), variante.read_bytes()
+        p, h = abrir(casa)
+        tocar(h, *HISTORIAL)
+        tocar(h, *VARIANTES)
+        time.sleep(0.5)
+        tocar(h, *UNIR)
+        espera("que se una", lambda: any("Solo aquí" in t for t in titulos()))
+        comprueba(titulos()[:len(tenia)] == tenia and variante.read_bytes() == suyo, "unir solo agrega, y no toca la otra")
+        foto(h, "8-unida")
+        tocar(h, *BORRAR)
+        espera("que se borre", lambda: not variante.exists())
+        comprueba(Path(variante.parent, ".borradas/Final triste/lienzo.json").read_bytes() == suyo, "la borrada sigue en el disco")
+        time.sleep(0.5)
+        foto(h, "9-borrada")
+        tocar(h, *TRAER)
+        espera("que vuelva", variante.exists)
+        comprueba(variante.read_bytes() == suyo, "vuelve igual")
+        cerrar(p, h)
 
         # Una versión dañada no estorba.
         Path(lienzo.parent, ".historial/lienzo/2.version").write_bytes(b"roto")
