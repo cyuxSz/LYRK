@@ -33,6 +33,36 @@ def verdes(h):
     return {c: n for n, c in foto(h).getcolors(1 << 24) if c[0] == 0 and c[2] == 0 and c[1] > 60}
 
 
+def muchos():
+    """Ocho modelos piden más cuadros de los que guarda la ventana: seis giran y dos se quedan quietos, pero ninguno desaparece."""
+    lugares = [(x, y) for y in (120, 300) for x in (200, 440, 680, 920)]
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
+        lienzo = Path(casa, "Documents", "LYRK", "lienzo.json")
+        (lienzo.parent / "recursos").mkdir(parents=True)
+        for n in range(8):
+            (lienzo.parent / "recursos" / f"{n}.glb").write_bytes(cubo())
+        lienzo.write_text(json.dumps(dict(formato=2, siguiente=9, cables=[], tarjetas=[
+            dict(id=n + 1, shape=0, color=0, x=x, y=y, title=f"M{n}", body="", kind="nota", sheet=f"recursos/{n}.glb", needs=[], sets=[]) for n, (x, y) in enumerate(lugares)])), "utf-8")
+        p, h = abrir(casa)
+        try:
+            def tarjetas():
+                imagen = foto(h)
+                verde = lambda c: c[0] == 0 and c[2] == 0 and c[1] > 60
+                return [tuple(sorted((c, n) for n, c in imagen.crop((x, y, x + 110, y + 130)).getcolors(1 << 24) if verde(c))) for x, y in lugares]
+            espera("que giren seis", lambda: sum(a != b for a, b in zip(tarjetas(), time.sleep(0.5) or tarjetas())) >= 6)
+            vistas = [time.sleep(0.2) or tarjetas() for _ in range(20)]
+            foto(h, "13-muchos")
+            comprueba(all(sum(n for _, n in t) > 100 for v in vistas for t in v), "con ocho modelos ninguno desaparece")
+            comprueba(sum(len({v[n] for v in vistas}) > 3 for n in range(8)) == 6, "seis giran y dos se quedan quietos")
+            u.PostMessageW(h, CLOSE, 0, 0)
+            comprueba(p.wait(20) == 0, "cierra bien")
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+
+
+muchos()
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
     lienzo = Path(casa, "Documents", "LYRK", "lienzo.json")
     arte = lienzo.parent / "recursos"
