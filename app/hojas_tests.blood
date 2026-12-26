@@ -95,6 +95,17 @@ test "un documento se lee, se resume en su tarjeta y se trae con su extensión" 
     }
 }
 
+test "un cuadro que duraría siglos no cierra la app" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        std.sys.Fs.write("d/a.png", png(16, 6, 4, 100))?
+        std.sys.Fs.write("d/a.json", std.bytes.of_str("{\"cuadro\":{\"ancho\":4,\"alto\":6},\"acciones\":[{\"cuadros\":4,\"ms\":10000000000000000000}]}"))?
+        let .Some(s) = taller.hojas.load("d/a.png") else { assert false; return }
+        // Más de esto se sale de lo que el reloj sabe contar.
+        assert s.frames.len() == 4 && s.ms == 60000
+    }
+}
+
 priv fn app() -> taller.vista.App {
     let d = taller.modelo.Doc.new()
     let _ = d.add(0, 0, 0.0, 0.0, "Héroe")

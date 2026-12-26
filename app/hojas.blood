@@ -7,6 +7,8 @@ pub const MAX_SIDE: u64 = 480
 /// Los sprites chicos se agrandan hasta esta altura sin suavizar, para que los píxeles se vean nítidos.
 const NICE: u64 = 240
 const MAX_FRAMES: u64 = 32
+/// Lo más que dura un cuadro, en milisegundos. Un número enorme en el JSON se saldría de lo que el reloj sabe contar.
+const MAX_MS: u64 = 60000
 /// Lo que se lee de un documento. Uno más largo se corta aquí.
 const MAX_TEXT: u64 = 262144
 /// Bytes de un documento que se ven en su tarjeta.
@@ -102,7 +104,7 @@ pub fn load(path: str) -> Option<Strip> needs { std.sys.Fs } {
     if down > thin { down = thin }
     let frames: Vec<image.Image> = []
     for n in 0..count { frames.push(cut(full, (from + n) * w, w, h, up, down)) }
-    .Some(Strip { frames: move frames, ms: if ms < 40 { 40 } else { ms } })
+    .Some(Strip { frames: move frames, ms: if ms < 40 { 40 } else if ms > MAX_MS { MAX_MS } else { ms } })
 }
 
 /// Termina en .glb.
