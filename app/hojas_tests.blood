@@ -95,6 +95,13 @@ test "un documento se lee, se resume en su tarjeta y se trae con su extensión" 
     }
 }
 
+test "un documento sin espacios también se resume" {
+    let long = ""
+    for _ in 0..200u64 { long = "${long}ñandú" }
+    let cut = taller.hojas.peek(long)
+    assert std.text.starts_with(cut, "ñandúñandú") && std.text.ends_with(cut, "…") && cut.len > 200 && cut.len <= 250
+}
+
 test "un cuadro que duraría siglos no cierra la app" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("d")?

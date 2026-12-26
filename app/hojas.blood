@@ -134,7 +134,13 @@ pub fn peek(text: str) -> str {
         while std.text.starts_with(s, "#") { s = std.text.trim(s[1..s.len]) }
         if s.len == 0 { continue }
         for word in std.text.split(s, " ") {
-            if out.len + word.len > PEEK { return "$out…" }
+            if out.len + word.len > PEEK {
+                if out.len > 0 { return "$out…" }
+                // Un renglón sin espacios también enseña su principio, sin partir una letra.
+                let n = PEEK
+                while n > 0 && (word.byte(n) & 192u8) == 128u8 { n -= 1 }
+                return "${word[0..n]}…"
+            }
             out = if out.len == 0 || std.text.ends_with(out, "\n") { "$out$word" } else { "$out $word" }
         }
         out = "$out\n"
