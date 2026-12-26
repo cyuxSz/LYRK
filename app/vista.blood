@@ -513,6 +513,51 @@ priv fn App.place(mut s: App, kind: str, shape: u64, color: u64, x: f32, y: f32,
     s.editing = id
 }
 
+/// La tarjeta en ese punto de la ventana, si puede llevar el archivo. Un personaje solo lleva imágenes, y los óvalos y rombos solo texto.
+pub fn App.taker(s: App, x: f32, y: f32, image: bool) -> Option<u64> {
+    if y < BAR { return .None }
+    let (wx, wy) = s.cam.to_world(x, y)
+    let .Some(id) = s.doc.hit(wx, wy) else { return .None }
+    let .Some(i) = s.doc.find(id) else { return .None }
+    let fits = if s.doc.cards[i].kind == "personaje" { image } else { s.doc.cards[i].shape == 0 }
+    if fits { .Some(id) } else { .None }
+}
+
+/// Pone ese archivo en la tarjeta.
+pub fn App.put_in(mut s: App, id: u64, sheet: str) {
+    let .Some(i) = s.doc.find(id) else { return }
+    let old = s.doc.cards[i].clone()
+    s.doc.edit(taller.modelo.Card { sheet: sheet.clone(), ..old }, false)
+    s.arrived([id])
+}
+
+/// Una tarjeta nueva por archivo, con su nombre y su ruta, en filas desde ese punto de la ventana.
+pub fn App.put_files(mut s: App, x: f32, y: f32, files: Vec<(str, str)>) {
+    let columns: u64 = 1
+    while columns * columns < files.len() { columns += 1 }
+    let (left, top) = s.cam.to_world(x, if y < BAR { BAR } else { y })
+    left -= taller.modelo.CARD_W / 2.0
+    top -= taller.modelo.CARD_H / 2.0
+    // No justo encima de otra.
+    while s.doc.hit(left, top) is .Some(_) { left += 30.0; top += 30.0 }
+    let (shape, color) = taller.modelo.look("nota")
+    let cards: Vec<taller.modelo.Card> = []
+    for i in 0..files.len() {
+        cards.push(taller.modelo.Card {
+            id: 0, shape, color, title: files[i].0.clone(), body: "", sheet: files[i].1.clone()
+            x: left + (i % columns).to_f32() * (taller.modelo.CARD_W + 30.0), y: top + (i / columns).to_f32() * (taller.modelo.CARD_H + 30.0)
+        })
+    }
+    s.arrived(s.doc.create_all(cards))
+}
+
+priv fn App.arrived(mut s: App, ids: Vec<u64>) {
+    s.editing = 0
+    s.picked = ids.clone()
+    s.recheck()
+    s.stale = true
+}
+
 /// Suelta el cable: sobre una tarjeta conecta, en vacío crea la siguiente ya conectada.
 priv fn App.drop_wire(mut s: App, from: u64, x: f32, y: f32) {
     let (wx, wy) = s.cam.to_world(x, y)

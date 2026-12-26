@@ -208,6 +208,19 @@ pub fn Doc.create(mut d: Doc, move card: Card, from: u64) -> u64 {
     id
 }
 
+/// Agrega varias tarjetas con ids nuevos, en un solo paso.
+pub fn Doc.create_all(mut d: Doc, cards: Vec<Card>) -> Vec<u64> {
+    let c = Change {}
+    let made: Vec<u64> = []
+    for card in cards {
+        c.cards_after.push(Card { id: d.next, ..card.clone() })
+        made.push(d.next)
+        d.next += 1
+    }
+    if made.len() > 0 { d.apply(move c) }
+    made
+}
+
 /// El personaje que dice este diálogo: el que tiene un cable hacia él.
 pub fn Doc.speaker(d: Doc, id: u64) -> Option<u64> {
     if id >= d.voice.len() || d.voice[id] == 0 { return .None }
