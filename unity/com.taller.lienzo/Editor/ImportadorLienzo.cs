@@ -23,8 +23,8 @@ namespace Taller.Editor
                 if (string.IsNullOrEmpty(t.hoja) || !Sincronizar.RutaSegura(t.hoja)) continue;
                 string elegida = $"{carpeta}/{t.hoja}", suya = Path.GetDirectoryName(elegida).Replace('\\', '/');
                 Agregar(ctx, t, elegida);
-                // Cada personaje tiene su carpeta, con una hoja por acción.
-                if (suya == $"{carpeta}/personajes" || !Directory.Exists(suya)) continue;
+                // Cada personaje tiene su carpeta, con una hoja por acción. En las demás, como recursos/, hay hojas de otros.
+                if (!suya.StartsWith($"{carpeta}/personajes/") || !Directory.Exists(suya)) continue;
                 foreach (var f in Directory.GetFiles(suya, "*.png").Select(f => f.Replace('\\', '/')).OrderBy(f => f, StringComparer.Ordinal))
                     if (f != elegida) Agregar(ctx, t, f);
             }

@@ -26,6 +26,13 @@ namespace Taller.Editor
         static double siguiente;
         static string ultima;
         static readonly Dictionary<string, (DateTime, long)> vistos = new();
+        /// <summary>Las imágenes de cada lienzo que están fuera de personajes/, para no leerlo otra vez si no cambió.</summary>
+        static readonly Dictionary<string, ((DateTime, long) marca, List<string> hojas)> sueltas = new();
+
+#pragma warning disable 649 // Los llena JsonUtility.
+        [Serializable] class Guardado { public Ficha[] tarjetas; }
+        [Serializable] class Ficha { public string kind, sheet; }
+#pragma warning restore 649
 
         public static string Carpeta
         {
@@ -60,27 +67,41 @@ namespace Taller.Editor
             string destino = Destino, par = carpeta + "|" + destino;
             if (par != ultima) { vistos.Clear(); ultima = par; }
             var nuevos = new List<string>();
+            var lienzos = Directory.GetFiles(carpeta, "*.json");
             // Las hojas van antes: el lienzo las busca al importarse.
+            List<string> recortes = new(), imagenes = new();
             string hojas = Path.Combine(carpeta, "personajes");
             if (Directory.Exists(hojas))
             {
-                // Primero los JSON: un recorte nuevo obliga a importar otra vez su PNG.
-                foreach (var f in Directory.GetFiles(hojas, "*.json", SearchOption.AllDirectories))
-                {
-                    string a = ADestino(destino, carpeta, f);
-                    if (!Copiar(f, a)) continue;
-                    nuevos.Add(a);
-                    string png = Path.ChangeExtension(a, ".png");
-                    if (File.Exists(png)) nuevos.Add(png);
-                }
-                foreach (var f in Directory.GetFiles(hojas, "*.png", SearchOption.AllDirectories))
-                {
-                    string a = ADestino(destino, carpeta, f);
-                    if (Copiar(f, a) && !nuevos.Contains(a)) nuevos.Add(a);
-                }
+                recortes.AddRange(Directory.GetFiles(hojas, "*.json", SearchOption.AllDirectories));
+                imagenes.AddRange(Directory.GetFiles(hojas, "*.png", SearchOption.AllDirectories));
+            }
+            // Una tarjeta que ya tenía imagen y pasó a personaje la sigue usando donde estaba, casi siempre en recursos/.
+            var otras = new HashSet<string>();
+            foreach (var f in lienzos) otras.UnionWith(HojasSueltas(f));
+            foreach (var h in otras)
+            {
+                string png = $"{carpeta}/{h}", json = Path.ChangeExtension(png, ".json");
+                if (!File.Exists(png)) continue;
+                imagenes.Add(png);
+                if (File.Exists(json)) recortes.Add(json);
+            }
+            // Primero los JSON: un recorte nuevo obliga a importar otra vez su PNG.
+            foreach (var f in recortes)
+            {
+                string a = ADestino(destino, carpeta, f);
+                if (!Copiar(f, a)) continue;
+                nuevos.Add(a);
+                string png = Path.ChangeExtension(a, ".png");
+                if (File.Exists(png)) nuevos.Add(png);
+            }
+            foreach (var f in imagenes)
+            {
+                string a = ADestino(destino, carpeta, f);
+                if (Copiar(f, a) && !nuevos.Contains(a)) nuevos.Add(a);
             }
             bool cambiaronHojas = nuevos.Count > 0;
-            foreach (var f in Directory.GetFiles(carpeta, "*.json"))
+            foreach (var f in lienzos)
             {
                 string a = $"{destino}/{Path.GetFileNameWithoutExtension(f)}.taller";
                 // Una acción nueva no toca el JSON del lienzo, pero sí a sus personajes.
@@ -88,6 +109,27 @@ namespace Taller.Editor
             }
             foreach (var a in nuevos) AssetDatabase.ImportAsset(a, ImportAssetOptions.ForceUpdate);
             return nuevos.Count;
+        }
+
+        /// <summary>Las PNG de los personajes de un lienzo que no están en personajes/, relativas a su carpeta.</summary>
+        static List<string> HojasSueltas(string lienzo)
+        {
+            sueltas.TryGetValue(lienzo, out var antes);
+            try
+            {
+                var info = new FileInfo(lienzo);
+                var marca = (info.LastWriteTimeUtc, info.Length);
+                if (antes.hojas != null && antes.marca == marca) return antes.hojas;
+                var hojas = new List<string>();
+                var tarjetas = JsonUtility.FromJson<Guardado>(File.ReadAllText(lienzo))?.tarjetas;
+                foreach (var t in tarjetas ?? Array.Empty<Ficha>())
+                    if (t.kind == "personaje" && !string.IsNullOrEmpty(t.sheet) && RutaSegura(t.sheet) && !t.sheet.StartsWith("personajes/")
+                        && t.sheet.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) hojas.Add(t.sheet);
+                sueltas[lienzo] = (marca, hojas);
+                return hojas;
+            }
+            // Ocupado o dañado: se queda con las que ya tenía y se reintenta en la próxima vuelta.
+            catch (Exception e) when (e is IOException or ArgumentException) { return antes.hojas ?? new(); }
         }
 
         static string ADestino(string destino, string carpeta, string f) => $"{destino}/{Path.GetRelativePath(carpeta, f).Replace('\\', '/')}";

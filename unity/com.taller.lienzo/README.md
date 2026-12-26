@@ -35,4 +35,5 @@ ninguna, termina. `MostrarDialogo.cs` es un ejemplo completo.
 - `lienzo.json`: `formato`, `tarjetas` (`id`, `kind`, `title`, `body`, `x`, `y`, `sheet`, `needs`, `sets`…), `cables` (`a`, `b`) y `siguiente`.
   Con reglas el formato es 3; sin ellas sigue siendo 2, que también leen las versiones anteriores de este paquete.
 - `needs` y `sets`: listas de `v` (la variable), `op` y `n` (un número entero).
+- `recursos/<imagen>.png`: solo se traen las de tarjetas que son personajes, con su JSON si lo tienen. Cada una es una sola hoja, sin más acciones en su carpeta.
 - `personajes/<personaje>/<acción>.png` + `<acción>.json`: una fila de cuadros; `cuadro` es su tamaño y `ancla` los pies, medida desde abajo a la izquierda.

@@ -50,7 +50,7 @@ namespace Taller
         public List<Regla> cambios = new();
         /// <summary>Hoja de sprites relativa a la carpeta del lienzo. Solo en personajes.</summary>
         public string hoja;
-        /// <summary>La primera es la de la hoja elegida en LYRK; las demás están en su misma carpeta.</summary>
+        /// <summary>La primera es la de la hoja elegida en LYRK; las demás están en su misma carpeta, si es una de personajes/.</summary>
         public List<Accion> acciones = new();
 
         public Accion BuscarAccion(string nombre) => acciones.Find(a => a.nombre == nombre);
