@@ -13,7 +13,7 @@ pub fn read(text: str) -> Vec<Batch> {
     for line in std.text.split(text, "\n") {
         if line.len == 0 { continue }
         if !std.text.starts_with(line, "|") {
-            if out.len() > 0 { out[out.len() - 1].files.push(std.text.replace(line, "\\", "/")) }
+            if out.len() > 0 { out[out.len() - 1].files.push(std.text.replace(line, "\\", "/").clone()) }
             continue
         }
         let n: Vec<u64> = []

@@ -46,6 +46,9 @@ test "uno solo queda en la tarjeta donde se suelta, si puede llevarlo" {
         assert s.doc.cards.len() == 2 && s.doc.cards[0].sheet == "" && s.doc.cards[1].sheet == "recursos/b.txt"
         assert taller.soltar.take(mut s, batch(200.0, 240.0, ["x/a.png"]), "d", "a") == ""
         assert s.doc.cards.len() == 2 && s.doc.cards[0].sheet == "personajes/a 2/a.png"
+        // Una forma con lugar solo para texto no lo lleva.
+        let oval = s.doc.add(1, 0, 690.0, 235.0, "Óvalo")
+        assert s.taker(800.0, 300.0, true) is .None && s.doc.find(oval) is .Some(_)
         // En la barra de título no hay tarjetas.
         assert s.taker(300.0, 10.0, true) is .None
     }

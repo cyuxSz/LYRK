@@ -519,7 +519,7 @@ pub fn App.taker(s: App, x: f32, y: f32, image: bool) -> Option<u64> {
     let (wx, wy) = s.cam.to_world(x, y)
     let .Some(id) = s.doc.hit(wx, wy) else { return .None }
     let .Some(i) = s.doc.find(id) else { return .None }
-    let fits = if s.doc.cards[i].kind == "personaje" { image } else { s.doc.cards[i].shape < 2 }
+    let fits = if s.doc.cards[i].kind == "personaje" { image } else { s.doc.cards[i].shape == 0 }
     if fits { .Some(id) } else { .None }
 }
 
