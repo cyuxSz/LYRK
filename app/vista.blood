@@ -219,6 +219,8 @@ pub struct App {
     pub recent: str = ""
     /// Cómo quedó el archivo del lienzo, para notar si otro programa lo cambia.
     pub disk: taller.inicio.Seen = taller.inicio.Seen {}
+    /// Lo que hay que avisar de un guardado cuando ya no se esté escribiendo.
+    pub notice: str = ""
     /// Lo que va escrito en el campo abierto, que todavía no entra a su tarjeta, y si falta que llegue al disco.
     draft: Option<str> = .None
     draft_due: bool = false

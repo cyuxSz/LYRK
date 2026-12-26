@@ -76,6 +76,7 @@ def otro_programa(casa, lienzo):
         lienzo.write_text(json.dumps(ajeno), "utf-8")
         for texto in ("Segunda", "Tercera"):
             escribir(p.pid, h, texto)
+            comprueba(not ventana(p.pid, "#32770"), "ningún aviso interrumpe lo que se escribe")
             terminar(p)
             aceptar(p, 3)
             espera("que se guarde", lambda: texto in leer(lienzo))
