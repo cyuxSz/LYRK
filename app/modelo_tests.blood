@@ -12,6 +12,17 @@ priv fn trio() -> taller.modelo.Doc {
     d
 }
 
+test "volver a una versión y deshacer no libera los ids que ya usó" {
+    let d = trio()
+    let other = trio()
+    let id = other.add(0, 0, 0.0, 0.0, "Borrada")
+    other.remove([id])
+    other.remove([1])
+    d.replace(taller.modelo.from_json(other.to_json())?)
+    assert d.undo_step() && d.redo_step() && d.undo_step()
+    assert d.add(0, 0, 0.0, 0.0, "Nueva") == id + 1
+}
+
 test "borrar quita los cables y deshacer lo devuelve todo" {
     let d = trio()
     d.remove([2])

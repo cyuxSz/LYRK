@@ -44,6 +44,25 @@ test "un cuadrado se lee, se ve de su color y de canto casi desaparece" {
     assert covered(front) > 8000 && covered(side) < covered(front) / 4
 }
 
+/// Dos cuadrados juntos. Se dibujan primero todas las copias del izquierdo.
+priv fn adjacent(extra: u64) -> Vec<u8> {
+    let copies = std.text.repeat(",1", extra)
+    square("{\"children\":[2,1$copies]},{\"mesh\":0},{\"mesh\":0,\"translation\":[2,0,0]}")
+}
+
+test "solo un exceso de caras superpuestas corta el dibujo del cuadro" {
+    let .Some(pair) = taller.solido.read(adjacent(0).view_of()) else { assert false; return }
+    let .Some(few) = taller.solido.read(adjacent(10).view_of()) else { assert false; return }
+    let .Some(many) = taller.solido.read(adjacent(1000).view_of()) else { assert false; return }
+    let full = taller.solido.draw(pair, 0)
+    assert taller.solido.draw(few, 0).pixels == full.pixels
+    let cut = taller.solido.draw(many, 0)
+    let left = (80 * 160 + 45) * 4 + 3
+    let right = (80 * 160 + 115) * 4 + 3
+    assert full.pixels[left] == 255u8 && full.pixels[right] == 255u8
+    assert cut.pixels[left] == 255u8 && cut.pixels[right] == 0u8
+}
+
 test "el lugar de cada nodo cuenta, venga como matriz o por partes" {
     // Los hijos heredan: el mismo cuadrado, movido y al doble, se centra y se ve igual.
     let .Some(a) = taller.solido.read(square("{\"children\":[1],\"translation\":[50,0,0]},{\"mesh\":0,\"scale\":[2,2,2]}").view_of()) else { assert false; return }
