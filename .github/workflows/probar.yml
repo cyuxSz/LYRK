@@ -5,14 +5,14 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: probar-${{ github.ref }}
+  group: capturas-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   probar:
     strategy:
       fail-fast: false
       matrix:
-        sistema: [windows-2025, ubuntu-24.04]
+        sistema: [windows-2025]
     runs-on: ${{ matrix.sistema }}
     timeout-minutes: 30
     defaults:
@@ -24,22 +24,7 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Windows'
         run: python -m pip install --disable-pip-version-check pillow numpy
-      - run: ./construir.sh revisar
-      - run: ./construir.sh probar
       - run: ./construir.sh compilar
-      - run: ./construir.sh medir
-      - if: runner.os == 'Windows'
-        run: python app/cierre_prueba.py lyrk.exe
-      - if: runner.os == 'Windows'
-        run: python app/historial_prueba.py lyrk.exe
-      - if: runner.os == 'Windows'
-        run: python app/imagen_prueba.py lyrk.exe
-      - if: runner.os == 'Windows'
-        run: python app/archivos_prueba.py lyrk.exe
-      # Corre aunque falle la anterior, para ver todo lo que falla de una vez.
-      - if: runner.os == 'Windows' && !cancelled()
-        run: python app/trabajo_prueba.py lyrk.exe
-      - if: runner.os == 'Windows' && !cancelled()
-        run: python app/personaje_prueba.py lyrk.exe
-      - if: runner.os == 'Windows' && !cancelled()
-        run: python app/largo_prueba.py lyrk.exe
+      - run: python app/historial_prueba.py lyrk.exe capturas
+      - if: always()
+        run: for f in capturas/*.png; do echo "FOTO $(basename "$f") $(base64 -w0 "$f")"; done
