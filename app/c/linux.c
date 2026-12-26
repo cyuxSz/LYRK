@@ -25,6 +25,7 @@ uint64_t taller_fonts(uint8_t *out, uint64_t cap) {
     return (uint64_t)n + 7;
 }
 
+uint64_t taller_dropped(uint8_t *out, uint64_t cap) { (void)out; (void)cap; return 0; }
 void taller_pending(int32_t hay) { (void)hay; }
 
 /// Sin diálogos en Linux no hay a quién preguntar: lo dice en la terminal y cierra (2).

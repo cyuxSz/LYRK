@@ -43,6 +43,8 @@ y por ahora solo funciona en Windows.
   haya lugar.
 - **Documentos:** una tarjeta puede llevar un archivo `.md` o `.txt`; muestra el principio y se actualiza igual que las imágenes.
   Entiende UTF-8, UTF-16 con marca y Windows-1252, y nunca cambia el archivo.
+- **Soltar archivos:** arrastra PNG, GLB, MD o TXT desde el explorador. En un lugar vacío, cada uno crea su tarjeta; uno solo sobre una
+  tarjeta queda en ella. Se copian igual que al elegirlos, hasta 40 a la vez, y Ctrl+Z quita las tarjetas.
 - **Buscar:** Ctrl+F o la lupa. Busca en nombres, textos y documentos, sin importar mayúsculas ni acentos, y te lleva a la tarjeta.
 - **Personajes en pixel art:** crea sus hojas de sprites con Antigravity, usando tu propia sesión y tu propia cuota.
   Lyrk no lee ni guarda esa sesión. Si cierras la app mientras crea uno, antes pregunta si quieres esperarlo. Si pides otra caminata, la que había se queda igual y la nueva es `caminar2`, también en Unity.

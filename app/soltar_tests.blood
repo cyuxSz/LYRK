@@ -1,0 +1,66 @@
+namespace taller.soltar_tests
+
+priv fn batch(x: f32, y: f32, files: Vec<str>) -> taller.soltar.Batch { taller.soltar.Batch { x, y, total: files.len(), files: files.clone() } }
+
+/// Archivos en `x/` y una app con una nota con centro en (300, 300).
+priv fn ready(files: Vec<str>) -> taller.vista.App needs { std.sys.Fs } fails { std.sys.IoError } {
+    for d in ["d", "x"] { std.sys.Fs.make_dir_all(d)? }
+    for f in files { std.sys.Fs.write("x/$f", std.bytes.of_str("datos de $f"))? }
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let _ = s.doc.add(0, 0, 190.0, 235.0, "Nota")
+    s
+}
+
+test "lo que manda Windows se separa por lugar, con sus rutas" {
+    let b = taller.soltar.read("|10 20 2\nC:\\Mis cosas\\Año.png\nC:\\b.md\n|5 0 3\n\\\\red\\c.glb\n")
+    assert b.len() == 2 && b[0].files == ["C:/Mis cosas/Año.png", "C:/b.md"] && b[0].x == 10.0 && b[0].y == 20.0
+    assert b[1].files == ["//red/c.glb"] && b[1].total == 3 && taller.soltar.read("").len() == 0
+}
+
+test "varios archivos crean sus tarjetas sin encimarse, y deshacer las quita juntas" {
+    provide { std.sys.MemFs } {
+        let s = ready(["a.png", "a.json", "Ideas.MD", "casco.glb"])?
+        assert taller.soltar.take(mut s, batch(300.0, 300.0, ["x/a.png", "x/a.json", "x/Ideas.MD", "x/casco.glb"]), "d", "") == ""
+        assert s.doc.cards.len() == 4 && s.picked.len() == 3 && s.doc.cards[0].sheet == ""
+        assert s.doc.cards[1].title == "a" && s.doc.cards[1].sheet == "recursos/a.png" && s.doc.cards[2].sheet == "recursos/Ideas.MD" && s.doc.cards[3].sheet == "recursos/casco.glb"
+        assert std.sys.Fs.exists("d/recursos/a.json")?
+        for i in 1..4u64 { for k in 1..i {
+            let (a, b) = (s.doc.cards[i].clone(), s.doc.cards[k].clone())
+            assert std.f32.abs(a.x - b.x) >= taller.modelo.CARD_W || std.f32.abs(a.y - b.y) >= taller.modelo.CARD_H
+        } }
+        taller.vista.update(mut s, .Undo)
+        assert s.doc.cards.len() == 1
+    }
+}
+
+test "uno solo queda en la tarjeta donde se suelta, si puede llevarlo" {
+    provide { std.sys.MemFs } {
+        let s = ready(["a.png", "b.txt"])?
+        assert taller.soltar.take(mut s, batch(300.0, 300.0, ["x/b.txt"]), "d", "") == ""
+        assert s.doc.cards.len() == 1 && s.doc.cards[0].sheet == "recursos/b.txt" && s.doc.cards[0].title == "Nota"
+        taller.vista.update(mut s, .Undo)
+        assert s.doc.cards[0].sheet == ""
+        // Un personaje no lleva documentos, y sus hojas van a su carpeta.
+        s.doc.set_kind([s.doc.cards[0].id], "personaje")
+        assert taller.soltar.take(mut s, batch(300.0, 300.0, ["x/b.txt"]), "d", "") == ""
+        assert s.doc.cards.len() == 2 && s.doc.cards[0].sheet == "" && s.doc.cards[1].sheet == "recursos/b.txt"
+        assert taller.soltar.take(mut s, batch(200.0, 240.0, ["x/a.png"]), "d", "a") == ""
+        assert s.doc.cards.len() == 2 && s.doc.cards[0].sheet == "personajes/a 2/a.png"
+        // En la barra de título no hay tarjetas.
+        assert s.taker(300.0, 10.0, true) is .None
+    }
+}
+
+test "lo que no sirve, no está o no cabe se avisa, y lo demás entra" {
+    provide { std.sys.MemFs } {
+        let s = ready(["a.png", "b.zip"])?
+        let note = taller.soltar.take(mut s, batch(900.0, 300.0, ["x/a.png", "x/no.png", "x/b.zip", "x"]), "d", "")
+        assert std.text.contains(note, "«no.png»") && std.text.contains(note, "2 archivos no se agregaron") && s.doc.cards.len() == 2
+        let rev = s.doc.rev
+        assert taller.soltar.take(mut s, batch(900.0, 300.0, ["x/b.zip"]), "d", "").len > 0 && s.doc.rev == rev
+        let many: Vec<str> = []
+        for _ in 0..taller.soltar.MOST + 2 { many.push("x/a.png") }
+        assert std.text.contains(taller.soltar.take(mut s, batch(900.0, 700.0, many), "d", ""), "2 archivos quedaron fuera")
+        assert s.doc.cards.len() == 2 + taller.soltar.MOST
+    }
+}

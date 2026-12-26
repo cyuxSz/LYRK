@@ -16,6 +16,7 @@ extern service Desktop {
     priv fn alert(text: [u8]) = "taller_alert";
     priv fn ask(text: [u8], back: i32) -> i32 = "taller_ask";
     priv fn ask_making(text: [u8]) -> i32 = "taller_ask_making";
+    priv fn dropped(mut out: [u8]) -> u64 = "taller_dropped";
     priv fn pending(any: i32) = "taller_pending";
     priv fn maker() -> i32 = "taller_maker";
     priv fn make(desc: [u8], dir: [u8], action: [u8], reference: [u8]) -> i32 = "taller_make";
@@ -394,6 +395,18 @@ priv fn keep(path: str, word: str) needs { std.sys.Fs } {
     try { std.sys.Fs.write_atomic(path, bytes.view_of())? } catch { _ => {} }
 }
 
+/// Recoge los archivos que se soltaron en la ventana.
+priv fn take_dropped(mut s: taller.vista.App, dir: str, busy: str, mut room: Vec<u8>) needs { std.sys.Fs, Desktop } {
+    // A medio arrastre cambiarían las tarjetas que se están moviendo; siguen ahí para la siguiente vuelta.
+    if !(s.drag is .None) { return }
+    let n = Desktop.dropped(mut room)
+    if n == 0 { return }
+    for b in taller.soltar.read(std.text.from_utf8_lossy(room.view_of()[0..n])) {
+        let note = taller.soltar.take(mut s, b, dir, busy)
+        if note.len > 0 { s.notice = if s.notice.len == 0 { move note } else { "${s.notice}\n\n$note" } }
+    }
+}
+
 /// Pasa el texto entre la tarjeta y el campo de Windows. Devuelve la tarjeta que tiene el campo abierto.
 priv fn sync_text(mut s: taller.vista.App, open: u64, mut room: Vec<u8>) -> u64 needs { Desktop } {
     if open != 0 {
@@ -487,6 +500,7 @@ pub fn main() -> u8 {
                 app.typing(std.text.from_utf8_lossy(room.view_of()[0..n]))
             }
             app.front = Desktop.front() != 0
+            take_dropped(mut app, home_of(path), if app.work.len > 0 { file_name(folder(sheet_made)) } else { "" }, mut room)
             if app.look { app.look = false; refresh_pictures(mut r, mut app, home_of(path)) }
             let ask = app.ask
             app.ask = .None

@@ -4,6 +4,8 @@
 #include <shellapi.h>
 #include <stdint.h>
 #include <math.h>
+#include <stdio.h>
+#include <string.h>
 #include <wchar.h>
 
 #define BARRA 40   // Alto de la barra de título en puntos; igual que BAR en vista.blood.
@@ -20,6 +22,8 @@ static COLORREF g_color_fondo, g_color_texto;
 static HFONT g_letra;
 static wchar_t g_familia[LF_FACESIZE] = L"Segoe UI", g_archivo[MAX_PATH];
 static wchar_t g_texto[MAX_TEXTO + 1];  // Cada letra puede ser un salto de línea, que Windows guarda como dos.
+static char g_soltado[131072];  // Lo que se soltó y falta recoger. Cabe en el espacio que da MAX_TEXT en main.blood.
+static uint64_t g_soltado_n;
 static int g_estado;   // 0 cerrado, 1 escribiendo, 2 terminado y sin recoger.
 static int g_falta;    // Hay cambios sin guardar.
 static int g_aviso;    // Está abierto el aviso de que no se pudo guardar.
@@ -51,6 +55,39 @@ static int zona(HWND h, LPARAM lp) {
     if (desde > BOTON * 3 * k) return HTCAPTION;
     // Decir «maximizar» hace que Windows 11 muestre su menú de acomodo.
     return desde > BOTON * k && desde <= BOTON * 2 * k ? HTMAXBUTTON : HTCLIENT;
+}
+
+// Anota «|x y total» y una ruta por renglón. `soltar.blood` avisa de las que no quepan.
+static void recibir(HWND h, HDROP d) {
+    static wchar_t ruta[32768];
+    POINT p = { 0 };
+    DragQueryPoint(d, &p);
+    double k = escala(h);
+    UINT total = DragQueryFileW(d, 0xFFFFFFFFu, NULL, 0);
+    char cabeza[64];
+    int c = snprintf(cabeza, sizeof cabeza, "|%d %d %u\n", p.x > 0 ? (int)(p.x / k) : 0, p.y > 0 ? (int)(p.y / k) : 0, total);
+    if (g_soltado_n + (uint64_t)c <= sizeof g_soltado) {
+        memcpy(g_soltado + g_soltado_n, cabeza, (size_t)c);
+        g_soltado_n += (uint64_t)c;
+        for (UINT i = 0; i < total; i++) {
+            int n = (int)DragQueryFileW(d, i, ruta, 32768), libre = (int)(sizeof g_soltado - g_soltado_n) - 1;
+            int b = n > 0 && libre > 0 ? WideCharToMultiByte(CP_UTF8, 0, ruta, n, g_soltado + g_soltado_n, libre, NULL, NULL) : 0;
+            if (b <= 0) continue;
+            g_soltado_n += (uint64_t)b;
+            g_soltado[g_soltado_n++] = '\n';
+        }
+    }
+    DragFinish(d);
+    // Con la app quieta, Blood solo da otra vuelta si llega un evento.
+    PostMessageW(h, WM_MOUSEMOVE, 0, MAKELPARAM(p.x, p.y));
+}
+
+/// Entrega lo que se soltó desde la última vez, en UTF-8.
+uint64_t taller_dropped(uint8_t *out, uint64_t cap) {
+    uint64_t n = g_soltado_n <= cap ? g_soltado_n : 0;
+    memcpy(out, g_soltado, n);
+    if (n) g_soltado_n = 0;
+    return n;
 }
 
 static LRESULT CALLBACK marco(HWND h, UINT m, WPARAM wp, LPARAM lp) {
@@ -104,6 +141,7 @@ static LRESULT CALLBACK marco(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             PostMessageW(h, WM_CLOSE, 0, 0);
             return FALSE;
         }
+        case WM_DROPFILES: recibir(h, (HDROP)wp); return 0;
         case WM_NCDESTROY: g_win = NULL; break;
     }
     return CallWindowProcW(g_win_proc, h, m, wp, lp);
