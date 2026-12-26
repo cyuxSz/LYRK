@@ -111,6 +111,10 @@ pub enum Msg {
     Tab { variants: bool }
     /// Abre una variante por su lugar en la lista, desde 1; 0 es el principal.
     Into { n: u64 }
+    /// Suma al lienzo abierto lo que tiene esa variante.
+    Join { n: u64 }
+    /// Quita esa variante de la lista; se puede traer de vuelta.
+    Drop { n: u64 }
     /// Lo que se hace con la versión marcada; deja la lista abierta.
     Past { what: Ask }
     Tick
@@ -118,7 +122,7 @@ pub enum Msg {
 
 /// Lo que solo puede hacer Windows o el disco; `main` lo recoge después de cada vuelta.
 @derive(Copy, Eq, Show)
-pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, Reveal, List, Compare, Restore, Unname, Switch, Paper }
+pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, Reveal, List, Compare, Restore, Unname, Switch, Paper, Join, Drop, Back }
 
 /// Lista abierta debajo de su botón.
 @derive(Copy, Eq, Show)
@@ -207,6 +211,9 @@ pub struct App {
     pub variants: Vec<str> = []
     pub variant: str = ""
     pub target: str = ""
+    /// Las que se borraron desde que se abrió la app, para traerlas de vuelta, y qué pasó con lo último que se pidió.
+    pub dropped: Vec<taller.variantes.Dropped> = []
+    pub told: str = ""
     /// Fondo del tema ya subido a la GPU; vacío si no se pudo.
     pub back: ui.ImageId = ui.ImageId.none()
     pub ask: Ask = .None
@@ -454,6 +461,18 @@ pub fn App.restore(mut s: App) {
     s.stale = true
 }
 
+/// Suma lo de otra variante. Lo nuevo queda seleccionado, y es un solo paso de deshacer.
+pub fn App.join(mut s: App, other: taller.modelo.Doc) {
+    let name = if s.target.len == 0 { "el principal" } else { "«${s.target}»" }
+    let (made, wires) = s.doc.join(other)
+    if made.len() + wires == 0 { s.told = "Aquí ya está todo lo que tiene $name."; s.stale = true; return }
+    let what = if made.len() == 0 { count(wires, "cable", "cables") } else if wires == 0 { count(made.len(), "tarjeta", "tarjetas") } else { "${count(made.len(), "tarjeta", "tarjetas")} y ${count(wires, "cable", "cables")}" }
+    s.told = "Se agregó de $name: $what. Ctrl+Z lo deshace."
+    if made.len() > 0 { s.picked = move made }
+    s.recheck()
+    s.stale = true
+}
+
 pub fn App.edit_text(s: App, i: u64) -> str {
     let out = if s.doc.cards[i].body.len == 0 { s.doc.cards[i].title.clone() } else { "${s.doc.cards[i].title}\n${s.doc.cards[i].body}" }
     for r in s.doc.cards[i].needs { out = "$out\n[${r.need_text()}]" }
@@ -659,12 +678,20 @@ priv fn App.command(mut s: App, msg: Msg) {
                 s.doc.edit(taller.modelo.Card { sheet: "", ..old }, false)
             } }
         }
-        .Tab { variants } => { s.editing = 0; s.by_variant = variants; s.first = 0; s.chosen = 0; s.then = .None; s.ask = .List }
+        .Tab { variants } => { s.editing = 0; s.by_variant = variants; s.told = ""; s.first = 0; s.chosen = 0; s.then = .None; s.ask = .List }
         // Lo que se escribía en una tarjeta es del lienzo de ahora: se termina antes de cambiarlo.
         .Into { n } => {
             s.editing = 0
             let name = if n == 0 { "" } else if n <= s.variants.len() { s.variants[n - 1].clone() } else { return }
             if name != s.variant { s.target = move name; s.ask = .Switch }
+        }
+        .Join { n } | .Drop { n } => {
+            s.editing = 0
+            let name = if n == 0 { "" } else if n <= s.variants.len() { s.variants[n - 1].clone() } else { return }
+            // La abierta no se une consigo misma ni se borra, y el principal nunca se borra.
+            if name == s.variant || (n == 0 && msg is .Drop { .. }) { return }
+            s.target = move name
+            s.ask = if msg is .Drop { .. } { .Drop } else { .Join }
         }
         .Past { what } => { s.editing = 0; s.ask = what }
         .Go { id, w, h } => s.go(id, w, h)
@@ -1476,6 +1503,8 @@ priv fn draw_past(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
                 }
             }
             if s.chosen != 0 && s.then is .Some(_) { draw_since(mut v, s, w, h, items) }
+            if s.by_variant && s.dropped.len() > 0 { choice(mut v, t, "traer", "Traer de vuelta «${s.dropped[s.dropped.len() - 1].name}»", REVIEW_W, false, .Past { what: .Back }) }
+            if s.by_variant && s.told.len > 0 { v.text_box("hecho", s.told, .Fixed(REVIEW_W), .Hug, small) }
             if s.warning.len > 0 { v.text_box("aviso", s.warning, .Fixed(REVIEW_W), .Hug, warn) }
         }
         v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
@@ -1537,19 +1566,30 @@ priv fn draw_variant(mut v: ui.View<Msg>, s: App, k: u64) {
     let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.muted) })
     v.stack("variante${k}", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0) }) { mut v =>
         v.button_box("b", "", .Fixed(REVIEW_W), .Fixed(44.0), back, .Into { n: k })
-        v.col("i", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0), justify: .Center, gap: 2.0, pad: .xy(9.0, 0.0) }) { mut v =>
+        v.col("i", ui.Box { w: .Fixed(if open { REVIEW_W } else { REVIEW_W - 120.0 }), h: .Fixed(44.0), justify: .Center, gap: 2.0, pad: .xy(9.0, 0.0) }) { mut v =>
             v.text_box("t", if k == 0 { "Principal" } else { name.clone() }, .Fill, .Fixed(18.0), head)
             v.text_box("q", if open { "Abierta" } else if k == 0 { "Volver al lienzo principal" } else { "Abrir esta variante" }, .Fill, .Fixed(17.0), small)
+        }
+        if !open {
+            v.row("hacer", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0), align: .Center, gap: 4.0, pad: .xy(6.0, 0.0) }) { mut v =>
+                v.space()
+                small_turn(mut v, t, "unir", "Unir", .Join { n: k })
+                if k > 0 { small_turn(mut v, t, "borrar", "Borrar", .Drop { n: k }) }
+            }
         }
     }
 }
 
-priv fn turn(mut v: ui.View<Msg>, t: taller.tema.Look, key: str, label: str, lit: bool, msg: Msg) {
+priv fn small_turn(mut v: ui.View<Msg>, t: taller.tema.Look, key: str, label: str, msg: Msg) { turn_wide(mut v, t, key, label, 54.0, false, msg) }
+
+priv fn turn(mut v: ui.View<Msg>, t: taller.tema.Look, key: str, label: str, lit: bool, msg: Msg) { turn_wide(mut v, t, key, label, 86.0, lit, msg) }
+
+priv fn turn_wide(mut v: ui.View<Msg>, t: taller.tema.Look, key: str, label: str, wide: f32, lit: bool, msg: Msg) {
     let back = v.style(ui.Style { bg: if lit { rgb(t.on) } else { fade(t.hot, 0.0) }, hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 6.0 })
     let name = v.style(ui.Style { font: ui.Font.aligned(12.0, taller.letra.TEXT, .Center), color: rgb(t.text) })
-    v.stack(key, ui.Box { w: .Fixed(86.0), h: .Fixed(26.0) }) { mut v =>
-        v.button_box("b", "", .Fixed(86.0), .Fixed(26.0), back, msg)
-        v.col("i", ui.Box { w: .Fixed(86.0), h: .Fixed(26.0), justify: .Center }) { mut v => v.text_box("t", label, .Fill, .Hug, name) }
+    v.stack(key, ui.Box { w: .Fixed(wide), h: .Fixed(26.0) }) { mut v =>
+        v.button_box("b", "", .Fixed(wide), .Fixed(26.0), back, msg)
+        v.col("i", ui.Box { w: .Fixed(wide), h: .Fixed(26.0), justify: .Center }) { mut v => v.text_box("t", label, .Fill, .Hug, name) }
     }
 }
 

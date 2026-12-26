@@ -83,6 +83,7 @@ priv fn load_past(past: taller.pasado.Past, mut s: taller.vista.App) needs { std
     s.variants = names.clone()
     if trouble.len > 0 { s.warning = trouble.clone() }
     s.variant = taller.variantes.name_of(past.path)
+    if s.by_variant && s.first > s.variants.len() { s.first = 0 }
     s.stale = true
 }
 
@@ -102,6 +103,28 @@ priv fn past_ask(ask: taller.vista.Ask, mut past: taller.pasado.Past, mut s: tal
         .Unname => {
             why = past.name(s.chosen, "")
             if why.len > 0 { why = "No se pudo quitar el nombre: $why." }
+        }
+        .Join => {
+            let name = if s.target.len == 0 { "el lienzo principal" } else { "«${s.target}»" }
+            try {
+                if taller.inicio.read_doc(taller.variantes.file(past.path, s.target))? is .Some(other) { s.join(other) } else { why = "No se pudo unir $name: está dañado o ya no está." }
+            } catch { e => { why = "No se pudo leer $name: ${taller.guardado.motivo(e)}." } }
+        }
+        .Drop => {
+            try {
+                s.dropped.push(taller.variantes.drop(past.path, s.target)?)
+                s.told = "Se borró «${s.target}»."
+            } catch { e => { why = "No se pudo borrar «${s.target}»: ${taller.guardado.motivo(e)}." } }
+        }
+        .Back => {
+            if s.dropped.len() > 0 {
+                let last = s.dropped.len() - 1
+                let failed = taller.variantes.bring_back(past.path, s.dropped[last])
+                if failed.len > 0 { why = "No se pudo traer de vuelta «${s.dropped[last].name}»: $failed." } else {
+                    s.told = "Volvió «${s.dropped[last].name}», con su historial."
+                    s.dropped.truncate(last)
+                }
+            }
         }
         _ => {}
     }
@@ -455,7 +478,7 @@ pub fn main() -> u8 {
                 // Al final de la vuelta, cuando ya no puede haber más cambios.
                 .Quit => {}
                 .Save => { let _ = save(mut past, mut app) }
-                .List | .Compare | .Restore | .Unname => past_ask(ask, mut past, mut app)
+                .List | .Compare | .Restore | .Unname | .Join | .Drop | .Back => past_ask(ask, mut past, mut app)
                 .New | .Open | .Switch => {
                     let to = if ask is .Switch { taller.variantes.file(path, app.target) } else if ask is .New { pick_new(if home_of(path) == "$home/Documents/Taller" { dir.clone() } else { home_of(path) }) } else { pick("Abrir lienzo", home_of(path), "json", "") }
                     if to.len > 0 && app.work.len > 0 {
@@ -474,9 +497,11 @@ pub fn main() -> u8 {
                                 past.close(app.doc)
                                 drop_pictures(mut r, mut app)
                                 let (theme, back, face) = (app.theme, app.back, app.font)
+                                let dropped = if ask is .Switch { app.dropped } else { [] }
                                 app = taller.vista.App.new(move o.doc)
                                 app.theme = theme
                                 app.back = back
+                                app.dropped = move dropped
                                 app.font = face
                                 app.name = taller.variantes.title(to)
                                 app.maker = maker

@@ -96,3 +96,52 @@ pub fn create(path: str, name: str, doc: taller.modelo.Doc) -> str needs { std.s
     } catch { e => return taller.guardado.motivo(e) }
     ""
 }
+
+/// Una variante borrada: cómo se llamaba y la carpeta donde quedó.
+pub struct Dropped { pub name: str, pub place: str }
+
+/// Mueve lo que haya; si no hay nada en `from`, no hace nada.
+priv fn shift(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } { if std.sys.Fs.exists(from)? { std.sys.Fs.rename(from, to)? } }
+
+/// El lienzo de una variante, su copia y su historial, con el lugar de cada uno en `place`. El lienzo va primero: si se corta a la
+/// mitad queda la copia y la variante se sigue viendo.
+priv fn parts(path: str, name: str, place: str) -> Vec<(str, str)> {
+    let at = file(path, name)
+    [(at.clone(), "$place/lienzo.json"), ("$at.bak", "$place/lienzo.json.bak"), (taller.pasado.folder(at), "$place/historial")]
+}
+
+/// Quita una variante de la lista. Nada se borra del disco: queda en `.borradas/`. Falla sin cambiar nada si no se puede mover.
+pub fn drop(path: str, name: str) -> Dropped needs { std.sys.Fs } fails { std.sys.IoError } {
+    for n in 1..1000u64 {
+        let place = "${folder(path)}/.borradas/${if n == 1 { name.clone() } else { "$name $n" }}"
+        if std.sys.Fs.exists(place)? { continue }
+        std.sys.Fs.make_dir_all(place)?
+        move_all(parts(path, name, place))?
+        return Dropped { name: name.clone(), place }
+    }
+    fail std.sys.io(std.sys.IoKind.Exists, path)
+}
+
+/// Trae de vuelta una variante borrada, con su historial. Devuelve por qué no se pudo, o vacío. Nunca pisa otra con ese nombre.
+pub fn bring_back(path: str, d: Dropped) -> str needs { std.sys.Fs } {
+    try {
+        let to = file(path, d.name)
+        if std.sys.Fs.exists(to)? || std.sys.Fs.exists("$to.bak")? || std.sys.Fs.exists(taller.pasado.folder(to))? { return "ya hay otra variante con ese nombre" }
+        let back: Vec<(str, str)> = []
+        for (at, kept) in parts(path, d.name, d.place) { back.push((kept.clone(), at.clone())) }
+        move_all(back)?
+        ""
+    } catch { e => taller.guardado.motivo(e) }
+}
+
+/// Todo o nada: si uno no se deja mover, los demás vuelven a su lugar.
+priv fn move_all(list: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for i in 0..list.len() {
+        try { shift(list[i].0, list[i].1)? } catch {
+            std.sys.IoError { kind, path: donde } => {
+                for k in 0..i { try { shift(list[k].1, list[k].0)? } catch { _ => {} } }
+                fail std.sys.io(kind, donde)
+            }
+        }
+    }
+}
