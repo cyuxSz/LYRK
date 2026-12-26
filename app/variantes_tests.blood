@@ -163,18 +163,18 @@ test "mientras otra ventana mueve variantes no se puede tomar su nombre" {
     }
 }
 
-/// Falla al mover el historial y al intentar devolver el lienzo.
+/// Falla al mover el lienzo y al intentar devolver el historial.
 priv layer SinRegreso: std.sys.Fs needs { std.sys.Fs } {
     fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
     fn rename(from: str, to: str) fails { std.sys.IoError } {
-        if std.text.ends_with(to, "/historial") { fail std.sys.io_of(std.os.EACCES, from) }
-        if std.text.ends_with(from, "/lienzo.json") { fail std.sys.io_of(std.os.EIO, from) }
+        if std.text.ends_with(from, "/Final.json") { fail std.sys.io_of(std.os.EACCES, from) }
+        if std.text.ends_with(from, "/historial") { fail std.sys.io_of(std.os.EIO, from) }
         std.sys.Fs.rename(from, to)?
     }
     ..
 }
 
-test "si no se puede devolver la variante se avisa dónde quedó el lienzo sin copia" {
+test "si borrar falla y no se puede devolver todo, el lienzo sigue en su sitio y se avisa dónde quedó lo demás" {
     provide { std.sys.MemFs } {
         assert taller.variantes.create(MAIN, "Final", doc("Pueblo")) == ""
         let at = taller.variantes.file(MAIN, "Final")
@@ -186,8 +186,8 @@ test "si no se puede devolver la variante se avisa dónde quedó el lienzo sin c
                 std.sys.IoError { .. } => { assert false }
             }
         }
-        assert saved == "d/LYRK/.variantes/lienzo/.borradas/Final/lienzo.json" && read(saved)? == "Pueblo"
-        assert !std.sys.Fs.exists(at)? && std.sys.Fs.exists(taller.pasado.folder(at))?
+        assert saved == "d/LYRK/.variantes/lienzo/.borradas/Final/historial" && std.sys.Fs.exists(saved)?
+        assert read(at)? == "Pueblo" && taller.variantes.list(MAIN).0 == ["Final"]
     }
 }
 
