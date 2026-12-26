@@ -8,13 +8,16 @@ using UnityEngine;
 namespace Taller.Editor
 {
     /// <summary>
-    /// Trae a Assets/LYRK (o a Assets/Taller, si el proyecto ya la usaba) los lienzos y hojas de la carpeta de LYRK cada vez que cambian.
+    /// Trae los lienzos y hojas de la carpeta de LYRK al destino del proyecto cada vez que cambian.
     /// Solo copia hacia Unity: nunca escribe en la carpeta de la app.
     /// </summary>
     [InitializeOnLoad]
     public static class Sincronizar
     {
-        /// <summary>Si el proyecto ya tenía lienzos en Assets/Taller se siguen actualizando ahí: las escenas apuntan a esos archivos.</summary>
+        /// <summary>
+        /// Solo se usa Assets/Taller si contiene archivos .taller y Assets/LYRK no contiene ninguno.
+        /// En cuanto hay uno en Assets/LYRK, las escenas que apuntan a Assets/Taller dejan de recibir actualizaciones.
+        /// </summary>
         public static string Destino => DestinoEn("Assets");
 
         public static string DestinoEn(string assets) =>
