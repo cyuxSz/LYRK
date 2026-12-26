@@ -34,7 +34,7 @@ y por ahora solo funciona en Windows.
   programa, la tarjeta se actualiza sola en un segundo. Al elegir una de otra carpeta se copia a `recursos/`; «Ver archivo» muestra
   la que hay que editar.
 - **Modelos 3D:** un `.glb` gira dentro de su tarjeta, con la forma y el color de sus materiales. No muestra texturas ni animaciones,
-  ni abre mallas comprimidas.
+  ni abre mallas comprimidas. Entre imágenes y modelos caben 240 cuadros a la vez, unos seis modelos; los demás se ven quietos.
 - **Documentos:** una tarjeta puede llevar un archivo `.md` o `.txt`; muestra el principio y se actualiza igual que las imágenes.
 - **Buscar:** Ctrl+F o la lupa. Busca en nombres, textos y documentos, sin importar mayúsculas ni acentos, y te lleva a la tarjeta.
 - **Personajes en pixel art:** crea sus hojas de sprites con Antigravity, usando tu propia sesión y tu propia cuota.

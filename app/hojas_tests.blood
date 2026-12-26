@@ -200,6 +200,25 @@ test "cada cuadro dura lo suyo y al final vuelve a empezar" {
     assert s.pictures[0].at == 0
 }
 
+test "las imágenes que no caben en la ventana se quedan en su primer cuadro" {
+    let s = app()
+    assert s.room("otra.png") == 237 && s.room("recursos/a.png") == 240
+    // Un modelo que apenas va en el primero ya cuenta entero.
+    let .Some(m) = taller.solido.read(taller.solido_tests.square("{\"mesh\":0}").view_of()) else { assert false; return }
+    s.pictures.push(taller.vista.Picture { path: "b.glb", image: ui.ImageId.none(), w: 160.0, h: 160.0, ms: 100, frames: [ui.ImageId.none()], solid: .Some(move m) })
+    assert s.room("otra.png") == 201
+    assert taller.vista.share(36, 201) == 36 && taller.vista.share(36, 20) == 1 && taller.vista.share(1, 1) == 1 && taller.vista.share(4, 0) == 0
+}
+
+test "se sueltan las imágenes que ya no lleva ninguna tarjeta" {
+    let s = app()
+    for path in ["b.png", "c.png"] { s.pictures.push(taller.vista.Picture { path: path.clone(), image: ui.ImageId.none(), w: 1.0, h: 1.0 }) }
+    assert s.unused() == [2, 1]
+    s.picked = [1]
+    taller.vista.update(mut s, .Bare)
+    assert s.unused() == [2, 1, 0]
+}
+
 test "quitar la imagen se deshace" {
     let s = app()
     s.picked = [1]

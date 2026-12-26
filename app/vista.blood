@@ -42,6 +42,9 @@ pub const NAMING: u64 = 4000000000
 pub const VARIANT: u64 = 4000000001
 /// En `App.named`, lo que se escribe es lo que se busca.
 const SEEK: u64 = 4000000002
+/// Cuadros que se tienen en la GPU a la vez, entre todas las tarjetas. Blood guarda 256 imágenes por ventana, contando el fondo,
+/// y las que pasan de ahí no se ven.
+const MAX_IMAGES: u64 = 240
 /// Alto de las pestañas del historial, con su separación.
 const TABS: f32 = 34.0
 /// Cómo se escriben las reglas; se ve mientras se escribe en un diálogo o una decisión.
@@ -237,6 +240,29 @@ pub fn App.moving(s: App) -> u64 {
         if s.picture(c.sheet) is .Some(i) { if s.pictures[i].lively() { return ms } }
     }
     0
+}
+
+/// Cuadros que caben para esa imagen sin contar los suyos. A un modelo que se está dibujando ya se le cuentan los que le faltan.
+pub fn App.room(s: App, path: str) -> u64 {
+    let used: u64 = 0
+    for p in s.pictures { if p.path != path { used += if p.solid is .Some(_) { taller.solido.FRAMES } else { p.frames.len() } } }
+    if used < MAX_IMAGES { MAX_IMAGES - used } else { 0 }
+}
+
+/// De `n` cuadros, cuántos se suben: todos o, si no caben, solo el primero.
+pub fn share(n: u64, room: u64) -> u64 { if n <= room { n } else if room > 0 { 1 } else { 0 } }
+
+/// Lugar en `pictures` de las que ya no lleva ninguna tarjeta, de la última a la primera.
+pub fn App.unused(s: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i = s.pictures.len()
+    while i > 0 {
+        i -= 1
+        let used = false
+        for c in s.doc.cards { if c.sheet == s.pictures[i].path { used = true; break } }
+        if !used { out.push(i) }
+    }
+    out
 }
 
 /// Tiene varios cuadros y ya están todos.

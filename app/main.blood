@@ -178,17 +178,17 @@ priv fn start(s: taller.vista.App, i: u64, dir: str, walk: bool) -> str needs { 
     "personajes/$who/$action.png"
 }
 
-/// Lee el archivo de una tarjeta y lo pone en `p`.
+/// Lee el archivo de una tarjeta y lo pone en `p`. `room` son los cuadros que caben sin quitarle lugar a las demás.
 /// `false` si no se pudo: entonces lo que se veía no cambia.
-priv fn show_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p: taller.vista.Picture, dir: str) -> bool needs { std.sys.Fs, ui.WindowHost } {
+priv fn show_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p: taller.vista.Picture, dir: str, room: u64) -> bool needs { std.sys.Fs, ui.WindowHost } {
     // Antes de leer: si cambia mientras tanto, se vuelve a leer.
     p.stamp = taller.hojas.stamp("$dir/${p.path}")
     // Si otro programa lo tiene abierto, soltarlo no cambia su fecha: hay que volver a intentar.
-    try { read_picture(mut r, mut p, "$dir/${p.path}")? } catch { _ => { p.stamp = taller.hojas.AGAIN; false } }
+    try { read_picture(mut r, mut p, "$dir/${p.path}", room)? } catch { _ => { p.stamp = taller.hojas.AGAIN; false } }
 }
 
 /// Sube los cuadros de una imagen y suelta los que tenía.
-priv fn read_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p: taller.vista.Picture, file: str) -> bool needs { std.sys.Fs, ui.WindowHost } fails { std.sys.IoError } {
+priv fn read_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p: taller.vista.Picture, file: str, room: u64) -> bool needs { std.sys.Fs, ui.WindowHost } fails { std.sys.IoError } {
     if taller.hojas.is_paper(p.path) {
         let .Some(d) = taller.hojas.paper(file)? else { return false }
         p.peek = taller.hojas.peek(d.text)
@@ -204,11 +204,15 @@ priv fn read_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p:
         if taller.hojas.is_solid(p.path) && p.frames.len() == 0 { p.peek = "No se pudo mostrar este modelo: está dañado, comprimido o es demasiado grande." }
         return false
     }
+    let all = if solid is .Some(_) { taller.solido.FRAMES } else { strip.frames.len() }
+    let fit = taller.vista.share(all, room)
+    if fit == 0 { return false }
     p.peek = ""
     let ids: Vec<ui.ImageId> = []
     let _ = r.with_window(ui.app.MAIN) { mut win =>
-        for f in strip.frames { ids.push(win.upload_image(f.pixels.view_of(), f.w.to_u64(), f.h.to_u64())) }
+        // Primero se sueltan: los de antes y los nuevos podrían no caber juntos.
         for id in p.frames { win.release_image(id) }
+        for n in 0..strip.frames.len() { if n < fit { ids.push(win.upload_image(strip.frames[n].pixels.view_of(), strip.frames[n].w.to_u64(), strip.frames[n].h.to_u64())) } }
     }
     if ids.len() == 0 { return false }
     p.w = strip.frames[0].w.to_f32()
@@ -216,7 +220,8 @@ priv fn read_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p:
     p.ms = strip.ms
     p.image = ids[0]
     p.frames = move ids
-    p.solid = move solid
+    // Si los demás no caben, el modelo se queda quieto.
+    if fit < all { p.solid = .None } else { p.solid = move solid }
     p.restart()
     true
 }
@@ -224,10 +229,15 @@ priv fn read_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p:
 priv fn load_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App, dir: str) needs { std.sys.Fs, ui.WindowHost } {
     let want: Vec<str> = []
     for c in s.doc.cards { if c.sheet.len > 0 && s.picture(c.sheet) is .None { want.push(c.sheet.clone()) } }
+    // Antes de traer otras, se sueltan las que ya no lleva ninguna tarjeta.
+    if want.len() > 0 { for i in s.unused() {
+        let _ = r.with_window(ui.app.MAIN) { mut win => for id in s.pictures[i].frames { win.release_image(id) } }
+        try { let _ = s.pictures.swap_remove(i)? } catch { _ => {} }
+    } }
     for path in want {
         if s.picture(path) is .Some(_) { continue }
         let p = taller.vista.Picture { path: path.clone(), image: ui.ImageId.none(), w: 1.0, h: 1.0 }
-        let _ = show_picture(mut r, mut p, dir)
+        let _ = show_picture(mut r, mut p, dir, s.room(path))
         s.pictures.push(move p)
         s.stale = true
         if s.list is .Find && taller.hojas.is_paper(path) { s.seek() }
@@ -256,7 +266,8 @@ priv fn turn_solids(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: 
 priv fn refresh_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App, dir: str) needs { std.sys.Fs, ui.WindowHost } {
     for i in 0..s.pictures.len() {
         if taller.hojas.stamp("$dir/${s.pictures[i].path}") == s.pictures[i].stamp { continue }
-        if show_picture(mut r, mut s.pictures[i], dir) { s.stale = true; if s.list is .Find { s.seek() } }
+        let room = s.room(s.pictures[i].path)
+        if show_picture(mut r, mut s.pictures[i], dir, room) { s.stale = true; if s.list is .Find { s.seek() } }
     }
 }
 
