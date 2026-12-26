@@ -13,6 +13,8 @@ extern service Desktop {
     priv fn maximized() -> i32 = "taller_maximized";
     priv fn front() -> i32 = "taller_front";
     priv fn reveal(path: [u8]) = "taller_reveal";
+    priv fn aseprite(mut out: [u8]) -> u64 = "taller_aseprite";
+    priv fn paint(program: [u8], path: [u8]) -> i32 = "taller_paint";
     priv fn alert(text: [u8]) = "taller_alert";
     priv fn ask(text: [u8], back: i32) -> i32 = "taller_ask";
     priv fn ask_making(text: [u8]) -> i32 = "taller_ask_making";
@@ -195,6 +197,32 @@ priv fn pick(title: str, dir: str, ext: str, other: str) -> str needs { ui.deskt
         } }
     } catch { _ => alert("No se pudo mostrar la ventana de archivos.") }
     ""
+}
+
+/// Dónde está Aseprite: donde se eligió, donde se instala o donde diga la persona, y eso se recuerda en `dir`. Vacío si cancela.
+priv fn painter(dir: str, mut room: Vec<u8>) -> str needs { std.sys.Fs, ui.desktop.Host, Desktop } {
+    let known = taller.pintor.chosen(dir)
+    if known.len > 0 { return known }
+    let n = Desktop.aseprite(mut room)
+    if n > 0 { return std.text.from_utf8_lossy(room.view_of()[0..n]).clone() }
+    alert("No se encontró Aseprite en esta PC.\n\nSi lo tienes en otra carpeta, elige su Aseprite.exe en la ventana que sigue. Solo se pregunta una vez.")
+    let path = pick("Elegir Aseprite.exe", dir, "exe", "")
+    if path.len == 0 { return "" }
+    if !taller.pintor.is_it(path) { alert("Ese programa no es Aseprite.exe."); return "" }
+    keep("$dir/aseprite.txt", path)
+    path
+}
+
+/// Abre en Aseprite la imagen de la tarjeta seleccionada. Al guardarla ahí, la tarjeta se actualiza sola.
+priv fn paint(s: taller.vista.App, home: str, dir: str, mut room: Vec<u8>) needs { std.sys.Fs, ui.desktop.Host, Desktop } {
+    if s.picked.len() != 1 { return }
+    let .Some(i) = s.doc.find(s.picked[0]) else { return }
+    let file = "$home/${s.doc.cards[i].sheet}"
+    if !(try { std.sys.Fs.exists(file)? } catch { _ => false }) { alert("La imagen ya no está en:\n$file"); return }
+    let program = painter(dir, mut room)
+    if program.len == 0 { return }
+    let (a, b) = (std.bytes.of_str(program), std.bytes.of_str(file))
+    if Desktop.paint(a.view_of(), b.view_of()) == 0 { alert("No se pudo abrir Aseprite:\n$program") }
 }
 
 /// Pide dónde crear un lienzo.
@@ -569,6 +597,7 @@ pub fn main() -> u8 {
                         }
                     }
                 }
+                .Paint => paint(app, home_of(path), dir, mut room)
                 .Stop => { let _ = Desktop.make_end(mut room); app.work = ""; app.stale = true }
                 .Reveal => {
                     if app.picked.len() == 1 { if app.doc.find(app.picked[0]) is .Some(i) {

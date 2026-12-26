@@ -122,7 +122,7 @@ pub enum Msg {
 
 /// Lo que solo puede hacer Windows o el disco; `main` lo recoge después de cada vuelta.
 @derive(Copy, Eq, Show)
-pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, Reveal, List, Compare, Restore, Unname, Switch, Paper, Join, Drop, Back }
+pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, Reveal, List, Compare, Restore, Unname, Switch, Paper, Join, Drop, Back, Paint }
 
 /// Lista abierta debajo de su botón.
 @derive(Copy, Eq, Show)
@@ -1017,7 +1017,7 @@ priv fn figure(mut c: ui.canvas.Ctx, shape: u64, w: f32, h: f32, fill: u32, edge
 }
 
 @derive(Copy, Eq)
-enum Icon { Lens, Page, Person, Bubble, Plus, Minus, Undo, Redo, Frame, Hide, Max, Restore, Close, Shape { n: u64 } }
+enum Icon { Lens, Page, Brush, Person, Bubble, Plus, Minus, Undo, Redo, Frame, Hide, Max, Restore, Close, Shape { n: u64 } }
 
 /// Iconos de 16 por 16 hechos con trazos.
 priv fn glyph(mut c: ui.canvas.Ctx, icon: Icon, hex: u32) {
@@ -1025,6 +1025,7 @@ priv fn glyph(mut c: ui.canvas.Ctx, icon: Icon, hex: u32) {
     let thin = ui.canvas.StrokeStyle { width: 1.0, ink: ink(hex) }
     match icon {
         .Lens => { c.ring(.new(7.0, 7.0), 4.5, 0.0, 6.2831853, 1.0, st); c.line(.new(10.5, 10.5), .new(14.0, 14.0), st) }
+        .Brush => { c.line(.new(13.5, 2.5), .new(6.5, 9.5), st); c.tri_solid(.new(2.0, 14.0), .new(4.0, 8.5), .new(7.5, 12.0), ink(hex), 0u32) }
         .Page => {
             for k in [[3.0f32, 2.0, 13.0, 2.0], [13.0, 2.0, 13.0, 14.0], [13.0, 14.0, 3.0, 14.0], [3.0, 14.0, 3.0, 2.0], [6.0, 6.0, 10.0, 6.0], [6.0, 9.0, 10.0, 9.0]] {
                 c.line(.new(k[0], k[1]), .new(k[2], k[3]), st)
@@ -1802,10 +1803,12 @@ priv fn draw_kinds(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
     // Los óvalos y rombos solo tienen lugar para texto.
     let room = false
     let bare = true
+    let image = false
     if s.picked.len() == 1 { if s.doc.find(s.picked[0]) is .Some(i) {
         hero = s.doc.cards[i].kind == "personaje"
         room = s.doc.cards[i].shape == 0
         bare = s.doc.cards[i].sheet.len == 0
+        image = taller.soltar.is_image(s.doc.cards[i].sheet)
     } }
     v.col("lado", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Start, pad: .xy(16.0, 0.0) }) { mut v =>
         v.col("tipos", ui.Box { w: .Hug, h: .Hug, gap: 4.0, pad: .xy(8.0, 8.0), style: panel }) { mut v =>
@@ -1816,6 +1819,7 @@ priv fn draw_kinds(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
             if room && !hero { entry(mut v, t, "papel", .Page, t.text, "Documento", .Window { what: .Paper }) }
             if !bare {
                 entry(mut v, t, "archivo", .Max, t.text, "Ver archivo", .Window { what: .Reveal })
+                if image { entry(mut v, t, "pintar", .Brush, t.text, "Aseprite", .Window { what: .Paint }) }
                 entry(mut v, t, "quitar", .Close, t.text, "Quitarlo", .Bare)
             }
             if hero {

@@ -402,6 +402,37 @@ void taller_edit_font(const uint8_t *archivo, uint64_t an, const uint8_t *famili
     }
 }
 
+/// Dónde está Aseprite, con `/`: su instalador o Steam. 0 si no está.
+uint64_t taller_aseprite(uint8_t *out, uint64_t cap) {
+    static const wchar_t *const steam = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App 431730";
+    wchar_t dir[MAX_PATH], ruta[MAX_PATH];
+    for (int i = 0; i < 3; i++) {
+        if (i == 0) {
+            DWORD n = GetEnvironmentVariableW(L"ProgramFiles", dir, MAX_PATH);
+            if (!n || n >= MAX_PATH) continue;
+        } else {
+            DWORD b = sizeof dir;
+            if (RegGetValueW(HKEY_LOCAL_MACHINE, steam, L"InstallLocation", RRF_RT_REG_SZ | (i == 1 ? RRF_SUBKEY_WOW6464KEY : RRF_SUBKEY_WOW6432KEY), NULL, dir, &b) != ERROR_SUCCESS) continue;
+        }
+        if (swprintf(ruta, MAX_PATH, i == 0 ? L"%ls\\Aseprite\\Aseprite.exe" : L"%ls\\Aseprite.exe", dir) <= 0 || GetFileAttributesW(ruta) == INVALID_FILE_ATTRIBUTES) continue;
+        for (wchar_t *p = ruta; *p; p++) if (*p == L'\\') *p = L'/';
+        int n = WideCharToMultiByte(CP_UTF8, 0, ruta, (int)wcslen(ruta), (char *)out, (int)cap, NULL, NULL);
+        return n > 0 ? (uint64_t)n : 0;
+    }
+    return 0;
+}
+
+/// Abre esa imagen con ese programa. 0 si no se pudo.
+int32_t taller_paint(const uint8_t *prog, uint64_t pn, const uint8_t *ruta, uint64_t rn) {
+    wchar_t p[1024], r[1024], orden[1030];
+    // El nombre viene del lienzo: con comillas cambiaría la orden.
+    if (!ancho(prog, pn, p, 1024) || !ancho(ruta, rn, r, 1024) || wcschr(r, L'"')) return 0;
+    for (wchar_t *c = p; *c; c++) if (*c == L'/') *c = L'\\';
+    for (wchar_t *c = r; *c; c++) if (*c == L'/') *c = L'\\';
+    swprintf(orden, 1030, L"\"%ls\"", r);
+    return (INT_PTR)ShellExecuteW(g_win, L"open", p, orden, NULL, SW_SHOWNORMAL) > 32;
+}
+
 // Comillas de Windows: una barra solo se duplica si queda antes de una comilla.
 static int citar(wchar_t *out, int at, int cap, const wchar_t *s) {
     if (at + (int)wcslen(s) * 2 + 4 > cap) return -1;
