@@ -165,6 +165,64 @@ namespace Taller.Tests
         }
 
         [Test]
+        public void MoverUnaTarjetaSoloImportaSiCambiaElOrdenDeLasOpciones()
+        {
+            string id = Guid.NewGuid().ToString("N"), carpeta = Path.Combine(Path.GetTempPath(), "taller-prueba-" + id);
+            string archivo = Path.Combine(carpeta, id + ".json"), asset = $"{Sincronizar.Destino}/{id}.taller";
+            Directory.CreateDirectory(carpeta);
+            try
+            {
+                File.WriteAllText(archivo, Json);
+                Assert.AreEqual(1, Sincronizar.Traer(carpeta));
+                File.WriteAllText(archivo, Json.Replace("\"x\":600", "\"x\":6000"));
+                Assert.AreEqual(0, Sincronizar.Traer(carpeta));
+                File.WriteAllText(archivo, Json.Replace("\"y\":200", "\"y\":-200"));
+                Assert.AreEqual(1, Sincronizar.Traer(carpeta));
+                Assert.AreEqual("No", AssetDatabase.LoadAssetAtPath<Lienzo>(asset).Buscar(3).salidas[0].texto);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(asset);
+                Directory.Delete(carpeta, true);
+            }
+        }
+
+        [Test]
+        public void MientrasSeEscribeSeImportaAlParar()
+        {
+            string id = Guid.NewGuid().ToString("N"), carpeta = Path.Combine(Path.GetTempPath(), "taller-prueba-" + id);
+            string archivo = Path.Combine(carpeta, id + ".json"), asset = $"{Sincronizar.Destino}/{id}.taller";
+            Directory.CreateDirectory(carpeta);
+            try
+            {
+                File.WriteAllText(archivo, Json);
+                Assert.AreEqual(1, Sincronizar.Traer(carpeta, 0));
+                // Un minuto escribiendo: LYRK guarda cada 5 segundos y Unity revisa cada medio.
+                int veces = 0;
+                string texto = "Hola";
+                for (double t = 100; t < 160; t += 0.5)
+                {
+                    if (t % 5 == 0) File.WriteAllText(archivo, Json.Replace("Hola.", texto += " y"));
+                    veces += Sincronizar.Traer(carpeta, t);
+                }
+                Assert.AreEqual(1, veces);
+                Assert.AreEqual(0, Sincronizar.Traer(carpeta, 161));
+                Assert.AreEqual(1, Sincronizar.Traer(carpeta, 162));
+                Assert.AreEqual(texto, AssetDatabase.LoadAssetAtPath<Lienzo>(asset).Buscar(2).texto);
+                Assert.AreEqual(0, Sincronizar.Traer(carpeta, 163));
+                // «Traer ahora» no espera.
+                File.WriteAllText(archivo, Json);
+                Assert.AreEqual(0, Sincronizar.Traer(carpeta, 161.5));
+                Assert.AreEqual(1, Sincronizar.Traer(carpeta));
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(asset);
+                Directory.Delete(carpeta, true);
+            }
+        }
+
+        [Test]
         public void ElPersonajeTraeTodasSusAcciones()
         {
             string id = Guid.NewGuid().ToString("N"), carpeta = Path.Combine(Path.GetTempPath(), "taller-prueba-" + id);
