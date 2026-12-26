@@ -137,3 +137,90 @@ test "un cable desde un personaje dice quién habla" {
     assert d.speaker(3) is .None
     assert d.undo_step() && d.cards[1].kind == "nota" && d.cards[2].kind == "nota"
 }
+
+test "quién habla se actualiza al borrar, deshacer y cambiar el tipo" {
+    let d = taller.medir.big(4)
+    let (who, says): (u64, u64) = (0, 0)
+    for c in d.cards {
+        if c.kind == "personaje" { who = c.id }
+        if c.kind == "dialogo" { says = c.id }
+    }
+    assert who > 0 && says > 0
+    if d.speaker(says) is .None { d.toggle_wire(who, says) }
+    assert d.speaker(says) is .Some(i) && d.cards[i].id == who
+    d.remove([who])
+    assert d.speaker(says) is .None
+    assert d.undo_step()
+    assert d.speaker(says) is .Some(j) && d.cards[j].id == who
+    assert d.redo_step()
+    assert d.speaker(says) is .None
+}
+
+test "borrar cientos de tarjetas quita solo sus cables, y deshacer los devuelve" {
+    let d = taller.medir.big(600)
+    let some: Vec<u64> = []
+    for id in 101..401u64 { some.push(id) }
+    d.remove(some)
+    // La cadena pierde los 299 cables de dentro y los 2 de las orillas.
+    assert d.cards.len() == 300 && d.wires.len() == 298
+    for w in d.wires { assert d.find(w.a) is .Some(_) && d.find(w.b) is .Some(_) }
+    assert d.undo_step()
+    assert d.cards.len() == 600 && d.wires.len() == 599
+    assert d.redo_step()
+    assert d.cards.len() == 300 && d.wires.len() == 298
+}
+
+priv fn azar(mut x: u64) -> u64 { x = (x * 1103515245 + 12345) % 2147483648; x / 65536 }
+
+test "mil pasos al azar no pierden tarjetas ni cables, y el archivo se vuelve a abrir igual" {
+    for seed in 1..5u64 {
+        let x = seed * 7919
+        let d = taller.modelo.Doc.new()
+        for n in 0..1000u64 {
+            let ids: Vec<u64> = []
+            for _ in 0..azar(mut x) % 5 {
+                let id = azar(mut x) % 60
+                if !ids.contains(id) { ids.push(id) }
+            }
+            let what = azar(mut x) % 10
+            if what < 3 { let _ = d.add(azar(mut x) % 4, 0, n.to_f32(), 5.0, "t$n") }
+            else if what == 3 { d.remove(ids) }
+            else if what == 4 { let _ = d.duplicate(ids) }
+            else if what == 5 { let _ = d.undo_step() }
+            else if what == 6 { let _ = d.redo_step() }
+            else if what == 7 { d.set_kind(ids, taller.modelo.KINDS[azar(mut x) % 4]) }
+            else if what == 8 { d.nudge(ids, 3.0, 1.0); d.commit_move(ids, 3.0, 1.0) }
+            else { d.toggle_wire(azar(mut x) % 60, azar(mut x) % 60) }
+        }
+        let last = d.to_json()
+        let steps: u64 = 0
+        while d.undo_step() { steps += 1 }
+        for _ in 0..steps { assert d.redo_step() }
+        for i in 0..d.cards.len() { assert d.find(d.cards[i].id) is .Some(j) && j == i }
+        let again = try { taller.modelo.from_json(last)? } catch { _ => taller.modelo.Doc.new() }
+        assert steps > 0 && again.to_json() == last
+        // Rehacer puede cambiar el orden de las tarjetas, pero no lo que dicen ni sus cables.
+        assert d.cards.len() > 0 && d.cards.len() == again.cards.len() && d.wires.len() == again.wires.len()
+        for c in d.cards { assert again.find(c.id) is .Some(j) && again.cards[j] == c }
+        for w in d.wires { assert again.wires.contains(w) }
+    }
+}
+
+priv fn card(id: u64) -> str { "{\"id\":$id,\"shape\":0,\"color\":0,\"x\":0,\"y\":0,\"title\":\"t$id\",\"body\":\"\"}" }
+
+test "con ids casi en el tope se numeran otra vez y siempre se puede seguir" {
+    let d = taller.modelo.from_json("{\"formato\":1,\"tarjetas\":[${card(10000000)},${card(5)}],\"cables\":[{\"a\":5,\"b\":10000000}]}")?
+    assert d.cards[0].title == "t10000000" && d.cards[0].id == 1 && d.wires[0].a == 2 && d.wires[0].b == 1
+    let id = d.add(0, 0, 0.0, 0.0, "Otra")
+    let again = taller.modelo.from_json(d.to_json())?
+    assert id == 3 && again.cards == d.cards && again.wires == d.wires
+}
+
+test "una regla con un número fuera de lugar se rechaza al abrir" {
+    for n in ["-9223372036854775808", "1000000001"] {
+        for list in ["needs", "sets"] {
+            let c = "{\"id\":1,\"shape\":0,\"color\":0,\"x\":0,\"y\":0,\"title\":\"a\",\"body\":\"\",\"$list\":[{\"v\":\"x\",\"op\":\"<\",\"n\":$n}]}"
+            assert why("{\"formato\":3,\"tarjetas\":[$c],\"cables\":[]}") is .Some(.HugeNumber)
+        }
+    }
+}

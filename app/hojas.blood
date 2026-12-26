@@ -1,0 +1,190 @@
+/// Archivos de las tarjetas: una PNG suelta, una hoja de sprites con el JSON que la acompaña, un modelo 3D o un documento de texto.
+/// Aquí se leen, se recortan y se nota si cambiaron en el disco; subirlas a la GPU es de `main`.
+namespace taller.hojas
+
+/// Lado más grande con que se sube un cuadro. En la tarjeta se ve mucho más chico.
+pub const MAX_SIDE: u64 = 480
+/// Los sprites chicos se agrandan hasta esta altura sin suavizar, para que los píxeles se vean nítidos.
+const NICE: u64 = 240
+const MAX_FRAMES: u64 = 32
+/// Lo más que dura un cuadro, en milisegundos. Un número enorme en el JSON se saldría de lo que el reloj sabe contar.
+const MAX_MS: u64 = 60000
+/// Lo que se lee de un documento. Uno más largo se corta aquí.
+const MAX_TEXT: u64 = 262144
+/// Bytes de un documento que se ven en su tarjeta.
+const PEEK: u64 = 240
+
+@derive(std.Json)
+struct Cell { ancho: u64, alto: u64 }
+@derive(std.Json)
+struct Action { desde: u64 = 0, cuadros: u64 = 1, ms: u64 = 160 }
+/// Lo demás del JSON lo usa Unity.
+@derive(std.Json)
+struct Sheet { cuadro: Cell, acciones: Vec<Action> = [] }
+
+pub struct Strip { pub frames: Vec<image.Image>, pub ms: u64 }
+
+/// Cómo estaban los archivos en el disco. Si no están, todo en cero.
+@derive(Copy, Eq, Show)
+pub struct Stamp { pub png: i64 = 0, pub png_len: u64 = 0, pub json: i64 = 0, pub json_len: u64 = 0 }
+
+/// No es la de ningún archivo: hace que se vuelva a intentar en la siguiente revisión.
+pub const AGAIN: Stamp = Stamp { png: -1 }
+
+priv fn beside(path: str) -> str { if std.text.ends_with(std.text.ascii_lower_str(path), ".png") { "${path[0..path.len - 4]}.json" } else { "$path.json" } }
+
+priv fn look(path: str) -> (i64, u64) needs { std.sys.Fs } {
+    try { let s = std.sys.Fs.stat(path)?; (s.modified.ns, s.len) } catch { _ => (0i64, 0u64) }
+}
+
+pub fn stamp(path: str) -> Stamp needs { std.sys.Fs } {
+    let (png, png_len) = look(path)
+    let (json, json_len) = look(beside(path))
+    Stamp { png, png_len, json, json_len }
+}
+
+/// Copia un cuadro de la hoja: agrandado `up` veces o, si es muy grande, promediando bloques de `down`.
+priv fn cut(full: image.Image, x0: u64, w: u64, h: u64, up: u64, down: u64) -> image.Image {
+    let row = full.w.to_u64()
+    let out: Vec<u8> = []
+    if down == 1 {
+        for y in 0..h * up { for x in 0..w * up {
+            let at = ((y / up) * row + x0 + x / up) * 4
+            for c in 0..4u64 { out.push(full.pixels[at + c]) }
+        } }
+        return image.Image { w: (w * up).to_u32(), h: (h * up).to_u32(), pixels: move out }
+    }
+    let (ow, oh) = (w / down, h / down)
+    for y in 0..oh { for x in 0..ow {
+        let sum: [u64; 4] = [0, 0, 0, 0]
+        for j in 0..down { for i in 0..down {
+            let at = ((y * down + j) * row + x0 + x * down + i) * 4
+            let a = full.pixels[at + 3].to_u64()
+            // El color de lo transparente no cuenta.
+            for c in 0..3u64 { sum[c] += full.pixels[at + c].to_u64() * a }
+            sum[3] += a
+        } }
+        for c in 0..3u64 { out.push(if sum[3] == 0 { 0u8 } else { (sum[c] / sum[3]).to_u8() }) }
+        out.push((sum[3] / (down * down)).to_u8())
+    } }
+    image.Image { w: ow.to_u32(), h: oh.to_u32(), pixels: move out }
+}
+
+/// El modelo de un GLB, o `None` si no está o no se puede mostrar. Falla si está y no se deja leer.
+pub fn solid(path: str) -> Option<taller.solido.Model> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(b) = taller.guardado.leer(path)? else { return .None }
+    taller.solido.read(b.view_of())
+}
+
+/// La imagen lista para subirse, o `None` si no está o está dañada; por ejemplo, a medio guardar.
+/// Falla si ella o su JSON están y no se dejan leer: otro programa los tiene abiertos y al rato se podrá.
+pub fn load(path: str) -> Option<Strip> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(raw) = taller.guardado.leer(path)? else { return .None }
+    let full = try { image.decode(raw.view_of(), image.Caps.default())? } catch { _ => return .None }
+    let (w, h) = (full.w.to_u64(), full.h.to_u64())
+    if w == 0 || h == 0 { return .None }
+    let (from, count, ms) = (0u64, 1u64, 0u64)
+    let columns: u64 = 1
+    if taller.guardado.leer(beside(path))? is .Some(b) { try {
+        let s = std.json.decode<Sheet>(std.text.from_utf8_lossy(b.view_of()))?
+        if s.cuadro.ancho > 0 && s.cuadro.ancho <= w { columns = w / s.cuadro.ancho; w = s.cuadro.ancho }
+        if s.cuadro.alto > 0 && s.cuadro.alto <= h { h = s.cuadro.alto }
+        if s.acciones.len() > 0 {
+            let a = s.acciones[0]
+            if a.desde < columns { from = a.desde }
+            count = a.cuadros
+            ms = a.ms
+        }
+    } catch { _ => {} } }
+    if count > columns - from { count = columns - from }
+    if count > MAX_FRAMES { count = MAX_FRAMES }
+    if count == 0 || ms == 0 { count = 1 }
+    let side = if w > h { w } else { h }
+    let up: u64 = if h < NICE { NICE / h } else { 1 }
+    while up > 1 && side * up > MAX_SIDE { up -= 1 }
+    let down: u64 = (side + MAX_SIDE - 1) / MAX_SIDE
+    // Una tira muy delgada no puede quedarse sin ancho o sin alto.
+    let thin = if w < h { w } else { h }
+    if down > thin { down = thin }
+    let frames: Vec<image.Image> = []
+    for n in 0..count { frames.push(cut(full, (from + n) * w, w, h, up, down)) }
+    .Some(Strip { frames: move frames, ms: if ms < 40 { 40 } else if ms > MAX_MS { MAX_MS } else { ms } })
+}
+
+/// Termina en .glb.
+pub fn is_solid(path: str) -> bool { std.text.ends_with(std.text.ascii_lower_str(path), ".glb") }
+
+/// Termina en .md o .txt.
+pub fn is_paper(path: str) -> bool {
+    let low = std.text.ascii_lower_str(path)
+    std.text.ends_with(low, ".md") || std.text.ends_with(low, ".txt")
+}
+
+/// El texto de un documento, o `None` si no está. Solo se lee: el archivo se queda con sus bytes. Falla si está y no se deja leer.
+pub fn paper(path: str) -> Option<taller.buscar.Paper> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(b) = taller.guardado.leer(path)? else { return .None }
+    let n = b.len()
+    if n > MAX_TEXT {
+        n = MAX_TEXT
+        // El corte no parte una letra de UTF-8.
+        while n > MAX_TEXT - 3 && (b[n] & 192u8) == 128u8 { n -= 1 }
+    }
+    let text = std.text.replace(taller.letras.read(b.view_of()[0..n]), "\r\n", "\n")
+    .Some(taller.buscar.Paper { path: path.clone(), flat: taller.buscar.plain(text), text })
+}
+
+/// El principio de un documento para su tarjeta, sin renglones vacíos ni los # de los títulos.
+pub fn peek(text: str) -> str {
+    let out = ""
+    for line in std.text.split(text, "\n") {
+        let s = std.text.trim(line)
+        while std.text.starts_with(s, "#") { s = std.text.trim(s[1..s.len]) }
+        if s.len == 0 { continue }
+        for word in std.text.split(s, " ") {
+            if out.len + word.len > PEEK {
+                if out.len > 0 { return "$out…" }
+                // Un renglón sin espacios también enseña su principio, sin partir una letra.
+                let n = PEEK
+                while n > 0 && (word.byte(n) & 192u8) == 128u8 { n -= 1 }
+                return "${word[0..n]}…"
+            }
+            out = if out.len == 0 || std.text.ends_with(out, "\n") { "$out$word" } else { "$out $word" }
+        }
+        out = "$out\n"
+    }
+    std.text.trim(out).clone()
+}
+
+priv fn same(a: Option<Vec<u8>>, b: Option<Vec<u8>>) -> bool {
+    match a { .None => b is .None, .Some(x) => match b { .None => false, .Some(y) => x.view_of() == y.view_of() } }
+}
+
+/// Deja el archivo, con su JSON si lo tiene, dentro de la carpeta del lienzo y devuelve su ruta relativa. Si ya está ahí se usa donde
+/// está; si no, se copia a `recursos/` sin pisar otra. La ruta que vuelve es el archivo que hay que editar.
+pub fn bring(dir: str, from: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.text.starts_with(from, "$dir/") { return from["$dir/".len..from.len].clone() }
+    let png = std.sys.Fs.read(from)?
+    let json = taller.guardado.leer(beside(from))?
+    let file = try { std.text.rsplit_once(from, "/")?.after.clone() } catch { _ => from.clone() }
+    let (name, ext) = try { let p = std.text.rsplit_once(file, ".")?; (p.before.clone(), p.after.clone()) } catch { _ => (file.clone(), "png") }
+    std.sys.Fs.make_dir_all("$dir/recursos")?
+    for n in 1..1000u64 {
+        let to = if n == 1 { "recursos/$name.$ext" } else { "recursos/$name $n.$ext" }
+        let old = taller.guardado.leer("$dir/$to")?
+        let old_json = taller.guardado.leer(beside("$dir/$to"))?
+        if old is .None && old_json is .None {
+            // Primero el JSON: la hoja nunca se ve sin sus cuadros.
+            if json is .Some(j) { std.sys.Fs.write_atomic(beside("$dir/$to"), j.view_of())? }
+            try { std.sys.Fs.write_atomic("$dir/$to", png.view_of())? } catch {
+                std.sys.IoError { kind, path } => {
+                    // Suelto, ese JSON apartaría el nombre para siempre.
+                    if json is .Some(_) { try { std.sys.Fs.remove(beside("$dir/$to"))? } catch { _ => {} } }
+                    fail std.sys.io(kind, path)
+                }
+            }
+            return to
+        }
+        if same(old, .Some(png.clone())) && same(old_json, json.clone()) { return to }
+    }
+    fail std.sys.io(std.sys.IoKind.Exists, from)
+}

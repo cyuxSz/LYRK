@@ -1,0 +1,270 @@
+namespace taller.pasado_tests
+
+priv fn doc() -> taller.modelo.Doc {
+    let d = taller.modelo.Doc.new()
+    for t in ["Pueblo", "Puerta", "Amarie"] { let _ = d.add(0, 0, 0.1, 0.7, t) }
+    d.toggle_wire(1, 2)
+    d.toggle_wire(2, 3)
+    d
+}
+
+test "el resumen cuenta tarjetas y cables, en singular y en plural" {
+    let a = doc()
+    let b = doc()
+    assert taller.cambios.between(a, b).text() == "" && taller.cambios.between(a, b).none()
+    for _ in 0..3u64 { let _ = b.add(0, 0, 0.0, 0.0, "Otra") }
+    b.toggle_wire(1, 2)
+    assert taller.cambios.between(a, b).text() == "3 tarjetas nuevas, 1 cable borrado"
+    let back = taller.cambios.between(b, a)
+    assert back.text() == "3 tarjetas borradas, 1 cable nuevo" && back.items.len() == 3 && back.items[0].what == .Gone
+    let c = doc()
+    c.restyle([1, 2], .None, .Some(3))
+    c.nudge([2, 3], 5.0, 0.0)
+    c.remove([1])
+    let d = taller.cambios.between(a, c)
+    // Una que cambió y además se movió cuenta una sola vez.
+    assert d.text() == "1 tarjeta borrada, 1 tarjeta cambiada, 1 tarjeta movida, 1 cable borrado"
+    assert d.items[0].title == "Pueblo" && d.items[1].id == 2 && d.items[2].id == 3
+}
+
+test "un lienzo guardado y leído no tiene cambios" {
+    let a = taller.medir.big(300)
+    a.nudge([7, 8, 9], 0.1, 33.3333)
+    let b = taller.modelo.from_json(a.to_json())?
+    assert taller.cambios.between(a, b).none()
+}
+
+test "volver a otro lienzo respeta su orden y se deshace en un paso" {
+    let a = doc()
+    let b = doc()
+    b.remove([1])
+    let _ = b.add(0, 0, 9.0, 9.0, "Nueva")
+    let (mine, other) = (b.to_json(), a.to_json())
+    b.replace(a)
+    assert taller.cambios.between(a, b).none() && b.cards[0].title == "Pueblo" && b.wires == a.wires
+    assert b.undo_step() && b.to_json() == mine && b.redo_step() && b.cards == a.cards
+    // El id de la tarjeta que ya no está no se vuelve a usar.
+    assert b.add(0, 0, 0.0, 0.0, "") == 5 && a.to_json() == other
+}
+
+const PATH: str = "d/LYRK/lienzo.json"
+
+priv fn put(d: taller.modelo.Doc) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("d/LYRK")?
+    std.sys.Fs.write(PATH, std.bytes.of_str(d.to_json()))?
+}
+
+test "se guarda cómo estaba, una cada diez minutos y otra al cerrar" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let d = doc()
+        put(d)?
+        let p = taller.pasado.Past.new(PATH, d)
+        assert p.rows().0.len() == 0
+        let recent = ""
+        let _ = d.add(0, 0, 0.0, 0.0, "Cuarta")
+        assert p.save(d, mut recent) == ""
+        let r = p.rows().0
+        assert r.len() == 1 && r[0].note == "Primera versión, 3 tarjetas" && taller.pasado.read(PATH, r[0].id)?.cards.len() == 3
+        d.remove([1])
+        std.sys.Clock.Test.advance(std.time.seconds(599))
+        assert p.save(d, mut recent) == "" && p.rows().0.len() == 1
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert p.save(d, mut recent) == "" && p.rows().0.len() == 2
+        assert p.rows().0[0].note == "1 tarjeta nueva, 1 tarjeta borrada, 1 cable borrado"
+        // Sin cambios desde la última, cerrar no agrega nada.
+        p.close(d)
+        assert p.rows().0.len() == 2
+        d.toggle_wire(2, 3)
+        assert p.save(d, mut recent) == ""
+        p.close(d)
+        assert p.rows().0.len() == 3 && p.rows().0[0].note == "1 cable borrado" && p.rows().1 == ""
+        // Abrir de nuevo y seguir no repite la que ya está.
+        let q = taller.pasado.Past.new(PATH, d)
+        d.restyle([2], .None, .Some(4))
+        assert q.save(d, mut recent) == "" && q.rows().0.len() == 3
+    }
+}
+
+test "un texto a medias que se borró no queda como la última versión" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let d = doc()
+        put(d)?
+        let p = taller.pasado.Past.new(PATH, d)
+        let none = ""
+        d.restyle([1], .None, .Some(5))
+        std.sys.Clock.Test.advance(std.time.seconds(600))
+        let old = d.cards[1].clone()
+        d.cards[1] = taller.modelo.Card { title: "A medias", ..old.clone() }
+        assert p.save(d, mut none) == ""
+        p.unsettle()
+        d.cards[1] = move old
+        assert p.save(d, mut none) == ""
+        p.close(d)
+        let n = p.rows().0.len()
+        assert taller.pasado.read(PATH, p.rows().0[0].id)?.to_json() == d.to_json()
+        // Si ya estaba igual, no se repite.
+        p.unsettle()
+        p.close(d)
+        assert p.rows().0.len() == n
+    }
+}
+
+test "el nombre se pone, se cambia y se quita" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let d = doc()
+        put(d)?
+        let p = taller.pasado.Past.new(PATH, d)
+        assert p.keep(d, "Entrega") == ""
+        let id = p.rows().0[0].id
+        assert p.rows().0[0].name == "Entrega" && p.name(id, "Final") == "" && p.rows().0[0].name == "Final"
+        assert p.name(id, "") == "" && p.rows().0[0].name == "" && p.name(99, "x").len > 0
+    }
+}
+
+/// Un disco donde nada dentro de `.historial` se deja escribir ni leer.
+priv layer SinHistorial: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn make_dir_all(path: str) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EACCES, path) }
+    fn list(path: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } { fail std.sys.io_of(std.os.EACCES, path) }
+    ..
+}
+
+test "si el historial falla, el lienzo se guarda igual y se dice por qué" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let d = doc()
+        put(d)?
+        let p = taller.pasado.Past.new(PATH, d)
+        let recent = ""
+        let _ = d.add(0, 0, 0.0, 0.0, "Cuarta")
+        provide { SinHistorial } {
+            assert p.save(d, mut recent) == "" && p.problem.len > 0 && p.rows().1.len > 0
+            assert p.keep(d, "Mía").len > 0
+        }
+        let .Some(o) = taller.inicio.read_doc(PATH)? else { assert false; return }
+        assert o.cards.len() == 4
+        // En cuanto se puede, entra cómo estaba antes de tocarlo, aunque el archivo ya sea otro.
+        assert p.save(d, mut recent) == ""
+        let rows = p.rows().0
+        assert rows.len() == 1 && taller.pasado.read(PATH, rows[0].id)?.cards.len() == 3
+        p.close(d)
+        assert p.rows().0.len() == 2 && p.problem == ""
+    }
+}
+
+test "tocar otro nombre a media escritura no cambia de dueño el texto" {
+    let s = taller.vista.App.new(doc())
+    taller.vista.update(mut s, .Name { id: 1 })
+    taller.vista.update(mut s, .Name { id: 2 })
+    assert s.editing == 0 && s.named == 1
+    s.finish_name("Entrega")
+    assert s.label == "Entrega" && s.named == 1
+    taller.vista.update(mut s, .Name { id: 2 })
+    assert s.editing == taller.vista.NAMING && s.named == 2
+}
+
+test "un archivo dañado del historial no estorba al lienzo ni a las demás versiones" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let d = doc()
+        put(d)?
+        let p = taller.pasado.Past.new(PATH, d)
+        assert p.keep(d, "Buena") == ""
+        let _ = d.add(0, 0, 0.0, 0.0, "Cuarta")
+        assert p.keep(d, "") == ""
+        let last = p.rows().0[0].id
+        std.sys.Fs.write("${taller.pasado.folder(PATH)}/$last.version", std.bytes.of_str("roto"))?
+        let (rows, warning) = p.rows()
+        assert rows.len() == 1 && rows[0].name == "Buena" && std.text.contains(warning, "1 archivo dañado")
+        assert taller.inicio.open(PATH, "d/LYRK").warning == ""
+        d.remove([1])
+        assert p.keep(d, "") == "" && p.rows().0.len() == 2
+    }
+}
+
+priv fn hear(mut s: taller.vista.App, move msg: taller.vista.Msg, move cmds: ui.Cmds<taller.vista.Msg>) -> ui.Cmds<taller.vista.Msg> {
+    taller.vista.update(mut s, msg)
+    cmds
+}
+
+priv fn rows(n: u64) -> Vec<taller.pasado.Row> {
+    let out: Vec<taller.pasado.Row> = []
+    for i in 0..n { out.push(taller.pasado.Row { id: n - i, when: "hoy 9:0$i", name: if i == 1 { "Entrega" } else { "" }, note: "1 tarjeta nueva" }) }
+    out
+}
+
+test "la lista se abre, compara, se actualiza al cambiar y vuelve" {
+    let s = taller.vista.App.new(doc())
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // «Historial» es el séptimo botón de la barra.
+    w.input_with(mut s, .Down { x: 435.0, y: 20.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 435.0, y: 20.0 }, taller.vista.draw, hear)
+    assert s.list is .Past && s.ask is .List
+    s.ask = .None
+    s.versions = rows(9)
+    // En la app, `main` cambia la lista y el reloj pide dibujar; aquí basta con una escena nueva.
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // La primera versión queda debajo del botón de guardar.
+    w.input_with(mut s, .Down { x: 500.0, y: 150.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 500.0, y: 150.0 }, taller.vista.draw, hear)
+    assert s.chosen == 9 && s.ask is .Compare
+    let old = doc()
+    let _ = s.doc.add(0, 0, 0.0, 0.0, "Cuarta")
+    s.compare(old)
+    assert s.diff.text() == "1 tarjeta nueva"
+    s.picked = [1]
+    taller.vista.update(mut s, .Remove)
+    assert s.diff.text() == "1 tarjeta nueva, 1 tarjeta borrada, 1 cable borrado" && s.list is .Past
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    s.restore()
+    assert taller.cambios.between(doc(), s.doc).none() && s.chosen == 0 && s.status() is .Pending
+    taller.vista.update(mut s, .Undo)
+    assert s.doc.cards.len() == 3 && s.doc.find(1) is .None
+}
+
+test "las hojas de la lista no se pasan de los extremos" {
+    let s = taller.vista.App.new(doc())
+    s.versions = rows(9)
+    s.list = .Past
+    taller.vista.update(mut s, .Turn { older: true, by: 6 })
+    taller.vista.update(mut s, .Turn { older: true, by: 6 })
+    assert s.first == 6
+    taller.vista.update(mut s, .Turn { older: false, by: 7 })
+    assert s.first == 0
+}
+
+test "el nombre se escribe sin tocar el lienzo y vacío no hace nada" {
+    let s = taller.vista.App.new(doc())
+    let rev = s.doc.rev
+    s.versions = rows(3)
+    taller.vista.update(mut s, .Name { id: 2 })
+    assert s.editing == taller.vista.NAMING && s.name_text() == "Entrega"
+    s.finish_name("  \n")
+    assert s.label == "" && s.editing == 0
+    taller.vista.update(mut s, .Name { id: 0 })
+    assert s.name_text() == ""
+    s.finish_name(" Versión final ")
+    assert s.ask is .None && s.label == "Versión final" && s.doc.rev == rev
+}
+
+test "volver con un texto a medias primero lo termina" {
+    let s = taller.vista.App.new(doc())
+    s.picked = [1]
+    taller.vista.update(mut s, .Edit)
+    assert s.editing == 1
+    taller.vista.update(mut s, .Past { what: .Restore })
+    assert s.editing == 0 && s.ask is .Restore
+}
+
+test "la lista cabe en la ventana más chica" {
+    for h in [480.0f32, 600.0, 800.0, 1080.0] { for open in [false, true] {
+        let (n, items) = taller.vista.past_room(h, open)
+        // Barra, márgenes, pestañas, botón, hojas y aviso; y con una marcada, su resumen y botones.
+        let used = 40.0 + 6.0 + 20.0 + 34.0 + 38.0 + 30.0 + 24.0 + n.to_f32() * 48.0 + items.to_f32() * 24.0 + (if open { 98.0f32 } else { 0.0f32 })
+        assert n >= 3 && n <= 6 && used <= h
+    } }
+}

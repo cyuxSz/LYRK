@@ -1,0 +1,313 @@
+/// Modelos 3D en tarjetas: lee un GLB y dibuja una vuelta completa en cuadros, sin tarjeta gráfica ni ventana.
+/// Los cuadros giran después como cualquier hoja de sprites, así que tenerlo a la vista cuesta lo mismo que un sprite.
+///
+/// Muestra la forma y el color de cada material. No lee texturas, huesos, animaciones ni mallas comprimidas.
+namespace taller.solido
+
+const NONE: u64 = 0xffffffff
+pub const FRAMES: u64 = 36
+/// Lado de cada cuadro. Se dibuja al doble y se reduce para suavizar los bordes.
+pub const SIDE: u64 = 160
+pub const MS: u64 = 100
+const MAX_BYTES: u64 = 67108864
+const MAX_TRIANGLES: u64 = 200000
+const MAX_VISITS: u64 = 20000
+
+@derive(std.Json)
+struct Accessor {
+    @std.Json(rename: "bufferView")
+    view_at: u64 = NONE
+    @std.Json(rename: "byteOffset")
+    offset: u64 = 0
+    @std.Json(rename: "componentType")
+    kind: u64 = 0
+    count: u64 = 0
+    @std.Json(rename: "type")
+    shape: str = ""
+}
+@derive(std.Json)
+struct Span {
+    buffer: u64 = 0
+    @std.Json(rename: "byteOffset")
+    offset: u64 = 0
+    @std.Json(rename: "byteLength")
+    len: u64 = 0
+    @std.Json(rename: "byteStride")
+    stride: u64 = 0
+}
+@derive(std.Json)
+struct Attributes {
+    @std.Json(rename: "POSITION")
+    position: u64 = NONE
+}
+@derive(std.Json)
+struct Primitive { attributes: Attributes, indices: u64 = NONE, material: u64 = NONE, mode: u64 = 4 }
+@derive(std.Json)
+struct Shape { primitives: Vec<Primitive> = [] }
+@derive(std.Json)
+struct Paint {
+    @std.Json(rename: "baseColorFactor")
+    color: Vec<f64> = []
+}
+@derive(std.Json)
+struct Material {
+    @std.Json(rename: "pbrMetallicRoughness")
+    paint: Paint = Paint {}
+}
+@derive(std.Json)
+struct Node { mesh: u64 = NONE, children: Vec<u64> = [], matrix: Vec<f64> = [], translation: Vec<f64> = [], rotation: Vec<f64> = [], scale: Vec<f64> = [] }
+@derive(std.Json)
+struct Scene { nodes: Vec<u64> = [] }
+@derive(std.Json)
+struct Root {
+    accessors: Vec<Accessor> = []
+    @std.Json(rename: "bufferViews")
+    spans: Vec<Span> = []
+    meshes: Vec<Shape> = []
+    materials: Vec<Material> = []
+    nodes: Vec<Node> = []
+    scenes: Vec<Scene> = []
+    scene: u64 = 0
+}
+
+@derive(Copy)
+struct P3 { x: f32, y: f32, z: f32 }
+
+/// Tres puntos por triángulo y un color por triángulo, de 0 a 255.
+pub struct Model { points: Vec<P3> = [], inks: Vec<[f32; 3]> = [] }
+
+pub fn Model.triangles(m: Model) -> u64 { m.inks.len() }
+
+/// Renglones de una transformación: tres de cuatro números.
+@derive(Copy)
+struct Move { m: [f64; 12] }
+
+const STILL: Move = Move { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0] }
+
+/// Primero `b` y luego `a`.
+priv fn Move.after(a: Move, b: Move) -> Move {
+    let out = STILL
+    for r in 0..3u64 { for c in 0..4u64 {
+        let sum = a.m[r * 4] * b.m[c] + a.m[r * 4 + 1] * b.m[4 + c] + a.m[r * 4 + 2] * b.m[8 + c]
+        out.m[r * 4 + c] = if c == 3 { sum + a.m[r * 4 + 3] } else { sum }
+    } }
+    out
+}
+
+priv fn Move.point(a: Move, p: P3) -> P3 {
+    let (x, y, z) = (p.x.to_f64(), p.y.to_f64(), p.z.to_f64())
+    P3 {
+        x: (a.m[0] * x + a.m[1] * y + a.m[2] * z + a.m[3]).to_f32()
+        y: (a.m[4] * x + a.m[5] * y + a.m[6] * z + a.m[7]).to_f32()
+        z: (a.m[8] * x + a.m[9] * y + a.m[10] * z + a.m[11]).to_f32()
+    }
+}
+
+priv fn Node.place(n: Node) -> Move {
+    // El archivo guarda la matriz por columnas.
+    if n.matrix.len() == 16 {
+        let m = n.matrix
+        return Move { m: [m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14]] }
+    }
+    let (sx, sy, sz) = if n.scale.len() == 3 { (n.scale[0], n.scale[1], n.scale[2]) } else { (1.0f64, 1.0f64, 1.0f64) }
+    let (x, y, z, w) = if n.rotation.len() == 4 { (n.rotation[0], n.rotation[1], n.rotation[2], n.rotation[3]) } else { (0.0f64, 0.0f64, 0.0f64, 1.0f64) }
+    let (tx, ty, tz) = if n.translation.len() == 3 { (n.translation[0], n.translation[1], n.translation[2]) } else { (0.0f64, 0.0f64, 0.0f64) }
+    Move { m: [
+        (1.0 - 2.0 * (y * y + z * z)) * sx, 2.0 * (x * y - z * w) * sy, 2.0 * (x * z + y * w) * sz, tx,
+        2.0 * (x * y + z * w) * sx, (1.0 - 2.0 * (x * x + z * z)) * sy, 2.0 * (y * z - x * w) * sz, ty,
+        2.0 * (x * z - y * w) * sx, 2.0 * (y * z + x * w) * sy, (1.0 - 2.0 * (x * x + y * y)) * sz, tz,
+    ] }
+}
+
+priv fn word(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8u32) | (b[at + 2].to_u32() << 16u32) | (b[at + 3].to_u32() << 24u32) }
+
+/// Dónde empieza un bloque de `count` datos de `size` bytes y cada cuánto se repite; `None` si se sale del archivo.
+priv fn Root.block(r: Root, b: [u8], a: Accessor, size: u64) -> Option<(u64, u64)> {
+    if a.view_at >= r.spans.len() || a.count == 0 || a.count > MAX_BYTES { return .None }
+    let s = r.spans[a.view_at]
+    let step = if s.stride == 0 { size } else { s.stride }
+    if s.buffer != 0 || s.offset > b.len || s.len > b.len - s.offset || a.offset > s.len || step > 4096 || step < size { return .None }
+    if (a.count - 1) * step + size > s.len - a.offset { return .None }
+    .Some((s.offset + a.offset, step))
+}
+
+/// Suma los triángulos de una malla ya puesta en su lugar. `false` si algo no cuadra o son demasiados.
+priv fn Root.add(r: Root, b: [u8], shape: Shape, place: Move, mut out: Model) -> bool {
+    for p in shape.primitives {
+        // Puntos y líneas no se dibujan.
+        if p.mode != 4 { continue }
+        if p.attributes.position >= r.accessors.len() { return false }
+        let a = r.accessors[p.attributes.position].clone()
+        if a.kind != 5126 || a.shape != "VEC3" { return false }
+        let .Some((from, step)) = r.block(b, a, 12) else { return false }
+        let ink: [f32; 3] = [200.0, 200.0, 205.0]
+        if p.material < r.materials.len() {
+            let c = r.materials[p.material].paint.color.clone()
+            // El archivo guarda luz; la pantalla quiere su raíz, aproximada con 2.
+            if c.len() >= 3 { for k in 0..3u64 { ink[k] = std.f32.sqrt(unit(c[k].to_f32())) * 255.0 } }
+        }
+        let list: Option<(u64, u64, u64)> = .None
+        let total = a.count
+        if p.indices != NONE {
+            if p.indices >= r.accessors.len() { return false }
+            let i = r.accessors[p.indices].clone()
+            let size: u64 = if i.kind == 5125 { 4 } else if i.kind == 5123 { 2 } else if i.kind == 5121 { 1 } else { 0 }
+            if size == 0 { return false }
+            let .Some((at, gap)) = r.block(b, i, size) else { return false }
+            list = .Some((at, gap, size))
+            total = i.count
+        }
+        if out.inks.len() + total / 3 > MAX_TRIANGLES { return false }
+        for t in 0..total / 3 {
+            for k in 0..3u64 {
+                let n = t * 3 + k
+                if list is .Some((at, gap, size)) {
+                    let spot = at + n * gap
+                    n = if size == 4 { word(b, spot).to_u64() } else if size == 2 { b[spot].to_u64() | (b[spot + 1].to_u64() << 8) } else { b[spot].to_u64() }
+                    if n >= a.count { return false }
+                }
+                let q = from + n * step
+                let raw = P3 { x: std.f32.from_bits(word(b, q)), y: std.f32.from_bits(word(b, q + 4)), z: std.f32.from_bits(word(b, q + 8)) }
+                out.points.push(place.point(raw))
+            }
+            out.inks.push(ink)
+        }
+    }
+    true
+}
+
+priv fn unit(v: f32) -> f32 { if v > 0.0 { if v < 1.0 { v } else { 1.0 } } else { 0.0 } }
+
+/// El modelo de un GLB, o `None` si está dañado, es demasiado grande o usa algo que aquí no se lee.
+pub fn read(b: [u8]) -> Option<Model> {
+    if b.len < 20 || b.len > MAX_BYTES || word(b, 0) != 0x46546c67u32 || word(b, 4) != 2u32 || word(b, 16) != 0x4e4f534au32 { return .None }
+    let long = word(b, 12).to_u64()
+    if long > b.len - 20 { return .None }
+    let r = try { std.json.decode<Root>(std.text.from_utf8_lossy(b[20..20 + long]))? } catch { _ => return .None }
+    let at = 20 + long
+    if b.len - at < 8 || word(b, at + 4) != 0x004e4942u32 { return .None }
+    let size = word(b, at).to_u64()
+    if size > b.len - at - 8 { return .None }
+    let data = b[at + 8..at + 8 + size]
+    let out = Model {}
+    let todo: Vec<(u64, Move)> = []
+    if r.scene < r.scenes.len() { for n in r.scenes[r.scene].nodes { todo.push((n, STILL)) } }
+    // Sin escena se muestran las mallas como vienen.
+    else { for m in r.meshes { if !r.add(data, m, STILL, mut out) { return .None } } }
+    let visits: u64 = 0
+    while todo.len() > 0 {
+        let (n, up) = try { todo.pop()? } catch { _ => break }
+        // Un archivo dañado puede dar vueltas sin fin.
+        visits += 1
+        // Lo pendiente también cuenta: unos pocos nodos con miles de hijos repetidos llenarían la memoria.
+        if n >= r.nodes.len() || visits + todo.len() + r.nodes[n].children.len() > MAX_VISITS { return .None }
+        let node = r.nodes[n].clone()
+        let place = up.after(node.place())
+        if node.mesh != NONE { if node.mesh >= r.meshes.len() || !r.add(data, r.meshes[node.mesh], place, mut out) { return .None } }
+        for c in node.children { todo.push((c, place)) }
+    }
+    if out.inks.len() == 0 { return .None }
+    for p in out.points { if !(std.f32.abs(p.x) < 1000000000.0 && std.f32.abs(p.y) < 1000000000.0 && std.f32.abs(p.z) < 1000000000.0) { return .None } }
+    .Some(out)
+}
+
+/// El cuadro `n` de `FRAMES` de una vuelta alrededor de su eje vertical, visto un poco desde arriba.
+pub fn draw(m: Model, n: u64) -> image.Image {
+    let big = SIDE * 2
+    let (lo, hi) = (m.points[0], m.points[0])
+    for p in m.points {
+        if p.x < lo.x { lo.x = p.x }
+        if p.y < lo.y { lo.y = p.y }
+        if p.z < lo.z { lo.z = p.z }
+        if p.x > hi.x { hi.x = p.x }
+        if p.y > hi.y { hi.y = p.y }
+        if p.z > hi.z { hi.z = p.z }
+    }
+    let mid = P3 { x: (lo.x + hi.x) / 2.0, y: (lo.y + hi.y) / 2.0, z: (lo.z + hi.z) / 2.0 }
+    // Cabe igual en todos los cuadros: no crece ni se encoge al girar.
+    let reach: f32 = 0.0
+    for p in m.points {
+        let (x, y, z) = (p.x - mid.x, p.y - mid.y, p.z - mid.z)
+        let d = x * x + y * y + z * z
+        if d > reach { reach = d }
+    }
+    reach = std.f32.sqrt(reach)
+    if !(reach > 0.0) { reach = 1.0 }
+    let half = big.to_f32() / 2.0
+    let k = (half - 4.0) / reach
+    let turn = 6.2831853 * n.to_f32() / FRAMES.to_f32()
+    let (c, s) = (std.f32.cos(turn), std.f32.sin(turn))
+    // Unos 20 grados hacia abajo.
+    let (tc, ts): (f32, f32) = (0.94, 0.342)
+    let seen: Vec<P3> = []
+    for p in m.points {
+        let (x, y, z) = ((p.x - mid.x) * k, (p.y - mid.y) * k, (p.z - mid.z) * k)
+        let (rx, rz) = (x * c + z * s, z * c - x * s)
+        seen.push(P3 { x: half + rx, y: half - (y * tc - rz * ts), z: y * ts + rz * tc })
+    }
+    let depth = std.Vec.filled<f32>(big * big, -1000000.0f32)
+    let color = std.Vec.filled<[u8; 3]>(big * big, [0u8, 0u8, 0u8])
+    for i in 0..m.inks.len() {
+        let (p, q, r) = (seen[i * 3], seen[i * 3 + 1], seen[i * 3 + 2])
+        let area = (q.x - p.x) * (r.y - p.y) - (r.x - p.x) * (q.y - p.y)
+        if std.f32.abs(area) < 0.0001 { continue }
+        // La cara, hacia donde mire: un modelo abierto también se ve por dentro.
+        let (ux, uy, uz) = (q.x - p.x, q.y - p.y, q.z - p.z)
+        let (vx, vy, vz) = (r.x - p.x, r.y - p.y, r.z - p.z)
+        let (nx, ny, nz) = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+        let size = std.f32.sqrt(nx * nx + ny * ny + nz * nz)
+        let face: f32 = if nz < 0.0 { -1.0 } else { 1.0 }
+        // Luz desde arriba a la izquierda y de frente.
+        let light = (0.0 - nx * 0.4 - ny * 0.6 + nz * 0.69) * face / size
+        let tone = 0.35 + 0.65 * unit(light)
+        let ink = [(m.inks[i][0] * tone).to_u8(), (m.inks[i][1] * tone).to_u8(), (m.inks[i][2] * tone).to_u8()]
+        let (x0, x1) = span(p.x, q.x, r.x, big)
+        let (y0, y1) = span(p.y, q.y, r.y, big)
+        for y in y0..y1 { for x in x0..x1 {
+            let (fx, fy) = (x.to_f32() + 0.5, y.to_f32() + 0.5)
+            let a = ((q.x - fx) * (r.y - fy) - (r.x - fx) * (q.y - fy)) / area
+            let b = ((r.x - fx) * (p.y - fy) - (p.x - fx) * (r.y - fy)) / area
+            let g = 1.0 - a - b
+            if a < 0.0 || b < 0.0 || g < 0.0 { continue }
+            let z = p.z * a + q.z * b + r.z * g
+            let at = y * big + x
+            if z > depth[at] { depth[at] = z; color[at] = ink }
+        } }
+    }
+    let out: Vec<u8> = []
+    for y in 0..SIDE { for x in 0..SIDE {
+        let sum: [u64; 3] = [0, 0, 0]
+        let on: u64 = 0
+        for j in 0..2u64 { for i in 0..2u64 {
+            let at = (y * 2 + j) * big + x * 2 + i
+            if depth[at] > -1000000.0 { on += 1; for c in 0..3u64 { sum[c] += color[at][c].to_u64() } }
+        } }
+        for c in 0..3u64 { out.push(if on == 0 { 0u8 } else { (sum[c] / on).to_u8() }) }
+        out.push((on * 255 / 4).to_u8())
+    } }
+    image.Image { w: SIDE.to_u32(), h: SIDE.to_u32(), pixels: move out }
+}
+
+/// Píxeles que puede tocar un triángulo en un eje.
+priv fn span(a: f32, b: f32, c: f32, big: u64) -> (u64, u64) {
+    let lo = if a < b { if a < c { a } else { c } } else if b < c { b } else { c }
+    let hi = if a > b { if a > c { a } else { c } } else if b > c { b } else { c }
+    let from: u64 = if lo > 0.0 { lo.to_u64() } else { 0 }
+    let to: u64 = if hi > 0.0 { hi.to_u64() + 1 } else { 0 }
+    (from, if to > big { big } else { to })
+}
+
+priv fn dot(i: u64, j: u64, n: u64) -> P3 {
+    let (a, b) = (3.1415927 * i.to_f32() / n.to_f32(), 6.2831853 * j.to_f32() / n.to_f32())
+    P3 { x: std.f32.sin(a) * std.f32.cos(b), y: std.f32.cos(a), z: std.f32.sin(a) * std.f32.sin(b) }
+}
+
+/// Una esfera de `n` por `n` caras, para medir.
+pub fn ball(n: u64) -> Model {
+    let out = Model {}
+    for i in 0..n { for j in 0..n {
+        for p in [dot(i, j, n), dot(i + 1, j, n), dot(i + 1, j + 1, n), dot(i, j, n), dot(i + 1, j + 1, n), dot(i, j + 1, n)] { out.points.push(p) }
+        for _ in 0..2u64 { out.inks.push([200.0f32, 200.0, 205.0]) }
+    } }
+    out
+}

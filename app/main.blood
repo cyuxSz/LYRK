@@ -3,68 +3,184 @@ namespace taller
 /// Nodos que caben sin que Blood reserve más: unas 400 tarjetas legibles a la vez.
 const NODES: u64 = 4096
 const MAX_TEXT: u64 = 131072
+/// Después de borrar una variante, lo que tarda en poder borrarse otra.
+const AGAIN: u64 = 600000000
 
 extern service Desktop {
     priv fn prepare() -> i32 = "taller_prepare";
     priv fn icon() = "taller_icon";
     priv fn window(what: i32) = "taller_window";
     priv fn maximized() -> i32 = "taller_maximized";
+    priv fn front() -> i32 = "taller_front";
+    priv fn reveal(path: [u8]) = "taller_reveal";
     priv fn alert(text: [u8]) = "taller_alert";
-    priv fn adopt(png: [u8], dir: [u8]) -> i32 = "taller_adopt";
+    priv fn ask(text: [u8], back: i32) -> i32 = "taller_ask";
+    priv fn ask_making(text: [u8]) -> i32 = "taller_ask_making";
+    priv fn pending(any: i32) = "taller_pending";
     priv fn maker() -> i32 = "taller_maker";
     priv fn make(desc: [u8], dir: [u8], action: [u8], reference: [u8]) -> i32 = "taller_make";
     priv fn make_state() -> i32 = "taller_make_state";
     priv fn make_end(mut out: [u8]) -> u64 = "taller_make_end";
+    priv fn fonts(mut out: [u8]) -> u64 = "taller_fonts";
+    priv fn edit_font(file: [u8], family: [u8]) = "taller_edit_font";
     priv fn edit_open(x: f64, y: f64, w: f64, h: f64, pt: f64, back: u32, ink: u32, centered: i32, text: [u8]) -> i32 = "taller_edit_open";
     priv fn edit_state() -> i32 = "taller_edit_state";
     priv fn edit_finish() = "taller_edit_finish";
+    priv fn edit_peek(mut out: [u8]) -> u64 = "taller_edit_peek";
     priv fn edit_take(mut out: [u8]) -> u64 = "taller_edit_take";
 }
 
-/// Medidas de un cuadro en el JSON que acompaña a una hoja de sprites; lo demás lo usa Unity.
-@derive(std.Json)
-struct Frame { ancho: u64, alto: u64 }
-@derive(std.Json)
-struct Sheet { cuadro: Frame }
-
-priv fn readable(b: [u8]) -> bool {
-    try { let _ = taller.modelo.from_json(std.text.from_utf8_lossy(b))?; true } catch { _ => false }
+/// Devuelve por qué no se pudo, o vacío si quedó guardado.
+priv fn save(mut past: taller.pasado.Past, mut s: taller.vista.App) -> str needs { std.sys.Fs, std.sys.Clock, Desktop } {
+    let old = s.lend()
+    let (why, note) = past.save_apart(s.doc, mut s.recent)
+    if old is .Some(_) { past.unsettle() }
+    s.give_back(move old)
+    s.saved(why.len == 0)
+    if note.len > 0 { s.notice = if s.notice.len == 0 { note.clone() } else { "${s.notice}\n\n$note" } }
+    why
 }
 
-priv fn read_doc(path: str) -> Option<taller.modelo.Doc> needs { std.sys.Fs } {
-    let .Some(c) = taller.guardado.cargar(path, readable) else { return .None }
-    try { .Some(taller.modelo.from_json(std.text.from_utf8_lossy(c.datos.view_of()))?) } catch { _ => .None }
+/// Muestra lo que quedó por avisar.
+priv fn tell(mut s: taller.vista.App) needs { Desktop } {
+    if s.notice.len == 0 { return }
+    let text = s.notice.clone()
+    s.notice = ""
+    alert(text)
 }
 
-/// Abre el lienzo al arrancar. Si está dañado y su copia tampoco sirve, lo aparta antes de empezar uno vacío.
-priv fn load(path: str) -> taller.modelo.Doc needs { std.sys.Fs } {
-    if move read_doc(path) is .Some(d) { return move d }
-    try { let b = std.sys.Fs.read(path)?; std.sys.Fs.write_atomic("$path.danado", b.view_of())? } catch { _ => {} }
-    taller.modelo.Doc.new()
+/// Guarda lo que falte antes de cerrar. Devuelve `false` si la persona prefiere volver a su lienzo, que solo se ofrece con `back`.
+/// Si cierra sin poder guardar, intenta dejar una copia en `dir`.
+priv fn leave(mut past: taller.pasado.Past, mut s: taller.vista.App, dir: str, back: bool) -> bool needs { std.sys.Fs, std.sys.Clock, Desktop } {
+    let path = past.path.clone()
+    let done = taller.guardado.al_cerrar(
+        || if s.doc.rev == s.saved_rev { "" } else { save(mut past, mut s) },
+        |why: str| {
+            let b = std.bytes.of_str("No se pudo guardar el lienzo: $why.\n\n$path\n\n¿Intentarlo otra vez?\n\nSí: volver a guardar.\nNo: cerrar. Lyrk intentará dejar una copia en Documentos/LYRK.${if back { "\nCancelar: volver al lienzo." } else { "" }}")
+            match Desktop.ask(b.view_of(), if back { 1i32 } else { 0i32 }) { 1i32 => .Reintentar, 2i32 => .Cerrar, _ => .Volver }
+        })
+    if done && s.doc.rev == s.saved_rev { past.close(s.doc) } else if done {
+        let to = taller.inicio.rescue(dir, path, s.doc.to_json())
+        alert(if to.len > 0 { "Tu lienzo no se pudo guardar en su sitio. Quedó una copia de sus tarjetas y cables en:\n$to\n\nLas imágenes y los documentos siguen en la carpeta de tu lienzo." } else { "Tampoco se pudo dejar una copia en:\n$dir" })
+    }
+    if done { tell(mut s) }
+    done
 }
 
-priv fn save(path: str, mut s: taller.vista.App) -> bool needs { std.sys.Fs } {
-    let text = s.doc.to_json()
-    let bytes = std.bytes.of_str(text)
-    let ok = try { taller.guardado.guardar(path, bytes.view_of(), readable)?; true } catch { _ => false }
-    s.saved(ok)
-    ok
+/// Si se está creando un personaje, pregunta antes de cerrar: hacerlo lo cancela. Devuelve si se puede cerrar.
+priv fn let_go(mut past: taller.pasado.Past, mut s: taller.vista.App) -> bool needs { std.sys.Fs, std.sys.Clock, Desktop } {
+    if s.work.len == 0 || Desktop.make_state() != 1 { return true }
+    // Primero el lienzo: si Windows se está apagando puede que nadie conteste.
+    let safe = s.doc.rev == s.saved_rev || save(mut past, mut s).len == 0
+    let b = std.bytes.of_str("Se está creando un personaje con IA${if s.work.len < 200 { ": ${s.work}" } else { "" }}.\n\nSi cierras ahora se cancela y se pierde.${if safe { " Tu lienzo ya está guardado." } else { "" }}\n\n¿Cerrar de todos modos?\n\nSí: cerrar y perder el personaje.\nNo: esperar a que termine.")
+    Desktop.ask_making(b.view_of()) == 1
+}
+
+/// Lee otra vez las versiones para la lista.
+priv fn load_past(past: taller.pasado.Past, mut s: taller.vista.App) needs { std.sys.Fs, std.sys.Clock } {
+    let (rows, warning) = past.rows()
+    s.versions = rows.clone()
+    s.warning = warning.clone()
+    let (names, trouble) = taller.variantes.list(past.path)
+    s.variants = names.clone()
+    if trouble.len > 0 { s.warning = trouble.clone() }
+    s.variant = taller.variantes.name_of(past.path)
+    // Las que ya volvieron, o que alguien quitó del disco, no se ofrecen más.
+    let still: Vec<taller.variantes.Dropped> = []
+    for d in s.dropped { if taller.variantes.kept(d) { still.push(d.clone()) } }
+    s.dropped = move still
+    s.gone = if taller.variantes.last_dropped(s.dropped, past.path) is .Some(d) { d.name.clone() } else { "" }
+    if s.by_variant && s.first > s.variants.len() { s.first = 0 }
+    s.stale = true
+}
+
+/// Lo que la persona pidió en el historial.
+priv fn past_ask(ask: taller.vista.Ask, mut past: taller.pasado.Past, mut s: taller.vista.App) needs { std.sys.Fs, std.sys.Clock, Desktop } {
+    let why = ""
+    match ask {
+        .Compare => {
+            try { s.compare(taller.pasado.read(past.path, s.chosen)?) } catch { std.sys.IoError { kind, path: donde } => { why = taller.guardado.motivo(std.sys.io(kind, donde)) }, f => { why = taller.pasado.motive(f) } }
+            if why.len > 0 { s.chosen = 0; why = "No se pudo leer esa versión: $why." }
+        }
+        .Restore => {
+            // Primero se asegura lo de ahora: sin eso no se cambia nada.
+            let failed = past.keep(s.doc, "")
+            if failed.len > 0 { why = "No se pudo guardar cómo está ahora tu lienzo, así que no se cambió nada: $failed." } else { s.restore() }
+        }
+        .Unname => {
+            why = past.name(s.chosen, "")
+            if why.len > 0 { why = "No se pudo quitar el nombre: $why." }
+        }
+        .Join => {
+            let name = if s.target.len == 0 { "el lienzo principal" } else { "«${s.target}»" }
+            try {
+                if taller.inicio.read_doc(taller.variantes.file(past.path, s.target))? is .Some(other) { s.join(other) } else { why = "No se pudo unir $name: está dañado o ya no está." }
+            } catch { e => { why = "No se pudo leer $name: ${taller.guardado.motivo(e)}." } }
+        }
+        .Drop => {
+            // Al borrar, la siguiente sube a ese lugar: el segundo toque de un doble clic la borraría también.
+            if std.sys.Clock.now() - s.dropped_at < AGAIN { return }
+            try {
+                s.dropped.push(taller.variantes.drop(past.path, s.target)?)
+                s.told = "Se borró «${s.target}»."
+                s.dropped_at = std.sys.Clock.now()
+            } catch { e => { why = "No se pudo borrar «${s.target}»: ${taller.guardado.motivo(e)}." } }
+        }
+        .Back => {
+            if taller.variantes.last_dropped(s.dropped, past.path) is .Some(d) {
+                try {
+                    let name = taller.variantes.bring_back(d)?
+                    s.told = if name == d.name { "Volvió «$name», con su historial." } else { "Volvió con su historial como «$name», porque ya hay otra «${d.name}»." }
+                } catch { e => { why = "No se pudo traer de vuelta «${d.name}»: ${taller.guardado.motivo(e)}." } }
+            }
+        }
+        _ => {}
+    }
+    // Comparar no cambia la lista.
+    if !(ask is .Compare) || why.len > 0 { load_past(past, mut s) }
+    if why.len > 0 { alert(why) }
+}
+
+/// Guarda el nombre que se acaba de escribir. Va aparte de lo que se pidió: cerrar la ventana a media palabra no lo pierde.
+priv fn name_past(mut past: taller.pasado.Past, mut s: taller.vista.App) needs { std.sys.Fs, std.sys.Clock, Desktop } {
+    if s.label.len == 0 { return }
+    if s.named == taller.vista.VARIANT {
+        let name = s.label.clone()
+        s.label = ""
+        let failed = taller.variantes.create(past.path, name, s.doc)
+        if failed.len > 0 { alert("No se pudo crear la variante: $failed."); return }
+        s.target = name
+        s.ask = .Switch
+        return
+    }
+    let why = if s.named == 0 { past.keep(s.doc, s.label) } else { past.name(s.named, s.label) }
+    s.label = ""
+    load_past(past, mut s)
+    if why.len > 0 { alert("No se pudo guardar el nombre: $why.") }
 }
 
 priv fn alert(text: str) needs { Desktop } { let b = std.bytes.of_str(text); Desktop.alert(b.view_of()) }
+
+/// La carpeta de los personajes: la del lienzo principal, también en una variante.
+priv fn home_of(path: str) -> str { folder(taller.variantes.main_of(path)) }
 
 priv fn folder(path: str) -> str { try { let p = std.text.rsplit_once(path, "/")?; p.before.clone() } catch { _ => "." } }
 priv fn file_name(path: str) -> str { try { let p = std.text.rsplit_once(path, "/")?; p.after.clone() } catch { _ => path.clone() } }
 /// Sin la extensión.
 priv fn stem(path: str) -> str { let f = file_name(path); try { let p = std.text.rsplit_once(f, ".")?; p.before.clone() } catch { _ => f.clone() } }
 
-/// Pide un archivo existente con esa extensión. Devuelve la ruta con «/», o vacío si se cancela.
-priv fn pick(title: str, dir: str, ext: str) -> str needs { ui.desktop.Host, Desktop } {
+/// Pide un archivo existente con esa extensión, o con la otra si la hay. Devuelve la ruta con «/», o vacío si se cancela.
+priv fn pick(title: str, dir: str, ext: str, other: str) -> str needs { ui.desktop.Host, Desktop } {
     try {
         let got = ui.desktop.open_files(ui.desktop.OpenFileOptions {
-            title: .Some(title.clone()), directory: .Some(std.text.replace(dir, "/", "\\")), allowed_extensions: [ext.clone()]
+            title: .Some(title.clone()), directory: .Some(std.text.replace(dir, "/", "\\")), allowed_extensions: if other.len > 0 { [ext.clone(), other.clone()] } else { [ext.clone()] }
         })?
-        if got is .Some(list) { if list.len() > 0 { return std.text.replace(list[0], "\\", "/") } }
+        if got is .Some(list) { if list.len() > 0 {
+            // El filtro no impide escribir a mano el nombre de otro tipo de archivo.
+            let low = std.text.ascii_lower_str(list[0])
+            if std.text.ends_with(low, ".$ext") || (other.len > 0 && std.text.ends_with(low, ".$other")) { return std.text.replace(list[0], "\\", "/") }
+            alert("Elige un archivo .$ext${if other.len > 0 { " o .$other" } else { "" }}.")
+        } }
     } catch { _ => alert("No se pudo mostrar la ventana de archivos.") }
     ""
 }
@@ -84,25 +200,7 @@ priv fn pick_new(dir: str) -> str needs { ui.desktop.Host, Desktop } {
     ""
 }
 
-/// Copia las hojas del personaje junto al lienzo, para que la carpeta tenga todo lo que Unity necesita.
-priv fn adopt(from: str, dir: str) -> Option<str> needs { std.sys.Fs, Desktop } {
-    if std.text.starts_with(from, "$dir/personajes/") { return .Some(from["$dir/".len..from.len].clone()) }
-    // Suelta en una carpeta cualquiera, la hoja le da nombre a la del personaje.
-    let who = if exists("${folder(from)}/${stem(from)}.json") { file_name(folder(from)) } else { stem(from) }
-    let to = "$dir/personajes/$who"
-    make_dirs(dir, who)
-    let a = std.bytes.of_str(from)
-    let b = std.bytes.of_str(to)
-    if Desktop.adopt(a.view_of(), b.view_of()) == 0 { return .None }
-    .Some("personajes/$who/${file_name(from)}")
-}
-
 priv fn exists(path: str) -> bool needs { std.sys.Fs } { try { let _ = std.sys.Fs.read(path)?; true } catch { _ => false } }
-
-priv fn make_dirs(dir: str, who: str) needs { std.sys.Fs } {
-    try { std.sys.Fs.create_dir("$dir/personajes")? } catch { _ => {} }
-    try { std.sys.Fs.create_dir("$dir/personajes/$who")? } catch { _ => {} }
-}
 
 /// Nombre de carpeta sin acentos ni signos.
 priv fn slug(name: str) -> str {
@@ -126,62 +224,163 @@ priv fn start(s: taller.vista.App, i: u64, dir: str, walk: bool) -> str needs { 
         if !exists(reference) { alert("Solo se pueden agregar acciones a personajes creados con IA: falta su imagen original."); return "" }
     } else {
         if card.body.len == 0 { alert("Describe primero al personaje en el texto de su tarjeta, debajo del nombre."); return "" }
-        let base = slug(card.title)
-        who = base.clone()
-        let n: u64 = 2
-        while exists("$dir/personajes/$who/espera.crudo.jpg") { who = "$base-$n"; n += 1 }
-        make_dirs(dir, who)
+        who = try { taller.personajes.reserve(dir, slug(card.title))? } catch { e => { alert("No se pudo crear la carpeta del personaje: ${taller.guardado.motivo(e)}."); return "" } }
     }
-    let action = if walk { "caminar" } else { "espera" }
+    let action = try { taller.personajes.vacant("$dir/personajes/$who", if walk { "caminar" } else { "espera" })? } catch { e => { alert("No se pudo revisar la carpeta del personaje: ${taller.guardado.motivo(e)}."); return "" } }
     let a = std.bytes.of_str(if walk { "" } else { card.body.clone() })
     let b = std.bytes.of_str("$dir/personajes/$who")
     let c = std.bytes.of_str(action)
     let d = std.bytes.of_str(reference)
-    if Desktop.make(a.view_of(), b.view_of(), c.view_of(), d.view_of()) == 0 { alert("No se pudo abrir el generador de personajes. Necesita Python."); return "" }
+    let ran = Desktop.make(a.view_of(), b.view_of(), c.view_of(), d.view_of())
+    if ran < 0 { alert("La descripción es demasiado larga para el generador: caben unas 4,000 letras."); return "" }
+    if ran == 0 { alert("No se pudo abrir el generador de personajes. Necesita Python."); return "" }
     "personajes/$who/$action.png"
 }
 
-/// Primer cuadro de la hoja, agrandado sin suavizar para que los píxeles se vean nítidos.
-priv fn first_frame(path: str) -> Option<image.Image> needs { std.sys.Fs } {
-    let full = try { let b = std.sys.Fs.read(path)?; image.decode(b.view_of(), image.Caps.default())? } catch { _ => return .None }
-    let w = full.w.to_u64()
-    let h = full.h.to_u64()
-    try {
-        let b = std.sys.Fs.read("${folder(path)}/${stem(path)}.json")?
-        let s = std.json.decode<Sheet>(std.text.from_utf8_lossy(b.view_of()))?
-        if s.cuadro.ancho > 0 && s.cuadro.ancho <= w { w = s.cuadro.ancho }
-        if s.cuadro.alto > 0 && s.cuadro.alto <= h { h = s.cuadro.alto }
-    } catch { _ => {} }
-    if w == 0 || h == 0 { return .None }
-    let k: u64 = if h < 240 { 240 / h } else { 1 }
-    let row = full.w.to_u64()
-    let out: Vec<u8> = []
-    for y in 0..h * k { for x in 0..w * k {
-        let at = ((y / k) * row + x / k) * 4
-        for c in 0..4u64 { out.push(full.pixels[at + c]) }
-    } }
-    .Some(image.Image { w: (w * k).to_u32(), h: (h * k).to_u32(), pixels: move out })
+/// Lee el archivo de una tarjeta y lo pone en `p`. `room` son los cuadros que caben sin quitarle lugar a las demás.
+/// `false` si no se pudo: entonces lo que se veía no cambia.
+priv fn show_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p: taller.vista.Picture, dir: str, room: u64) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    // Antes de leer: si cambia mientras tanto, se vuelve a leer.
+    p.stamp = taller.hojas.stamp("$dir/${p.path}")
+    // Si otro programa lo tiene abierto, soltarlo no cambia su fecha: hay que volver a intentar.
+    try { read_picture(mut r, mut p, "$dir/${p.path}", room)? } catch { _ => { p.stamp = taller.hojas.AGAIN; false } }
+}
+
+/// Sube los cuadros de una imagen y suelta los que tenía.
+priv fn read_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p: taller.vista.Picture, file: str, room: u64) -> bool needs { std.sys.Fs, ui.WindowHost } fails { std.sys.IoError } {
+    if taller.hojas.is_paper(p.path) {
+        let .Some(d) = taller.hojas.paper(file)? else { return false }
+        p.peek = taller.hojas.peek(d.text)
+        p.paper = .Some(move d)
+        return true
+    }
+    let solid: Option<taller.solido.Model> = if taller.hojas.is_solid(p.path) { taller.hojas.solid(file)? } else { .None }
+    // De un modelo se dibuja el primer cuadro; los demás van llegando sin detener la app.
+    let got: Option<taller.hojas.Strip> = if solid is .Some(m) { .Some(taller.hojas.Strip { frames: [taller.solido.draw(m, 0)], ms: taller.solido.MS }) }
+        else if taller.hojas.is_solid(p.path) { .None } else { taller.hojas.load(file)? }
+    let .Some(strip) = got else {
+        // Si ya se veía, se queda como estaba, y no se insiste hasta que cambie.
+        p.whole = p.frames.len()
+        if taller.hojas.is_solid(p.path) && p.frames.len() == 0 { p.peek = "No se pudo mostrar este modelo: está dañado, comprimido o es demasiado grande." }
+        return false
+    }
+    let all = if solid is .Some(_) { taller.solido.FRAMES } else { strip.frames.len() }
+    p.whole = all
+    let fit = taller.vista.share(all, room)
+    if fit == 0 { return false }
+    p.peek = ""
+    let ids: Vec<ui.ImageId> = []
+    let _ = r.with_window(ui.app.MAIN) { mut win =>
+        // Primero se sueltan: los de antes y los nuevos podrían no caber juntos.
+        for id in p.frames { win.release_image(id) }
+        for n in 0..strip.frames.len() { if n < fit { ids.push(win.upload_image(strip.frames[n].pixels.view_of(), strip.frames[n].w.to_u64(), strip.frames[n].h.to_u64())) } }
+    }
+    if ids.len() == 0 { return false }
+    p.w = strip.frames[0].w.to_f32()
+    p.h = strip.frames[0].h.to_f32()
+    p.ms = strip.ms
+    p.image = ids[0]
+    p.frames = move ids
+    // Si los demás no caben, el modelo se queda quieto.
+    if fit < all { p.solid = .None } else { p.solid = move solid }
+    p.restart()
+    true
+}
+
+/// Suelta las imágenes que ya no lleva ninguna tarjeta.
+priv fn release_unused(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App) needs { ui.WindowHost } {
+    for i in s.unused() {
+        let _ = r.with_window(ui.app.MAIN) { mut win => for id in s.pictures[i].frames { win.release_image(id) } }
+        try { let _ = s.pictures.swap_remove(i)? } catch { _ => {} }
+    }
 }
 
 priv fn load_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App, dir: str) needs { std.sys.Fs, ui.WindowHost } {
     let want: Vec<str> = []
     for c in s.doc.cards { if c.sheet.len > 0 && s.picture(c.sheet) is .None { want.push(c.sheet.clone()) } }
+    // Antes de traer otras, se sueltan las que ya no lleva ninguna tarjeta.
+    if want.len() > 0 { release_unused(mut r, mut s) }
     for path in want {
         if s.picture(path) is .Some(_) { continue }
         let p = taller.vista.Picture { path: path.clone(), image: ui.ImageId.none(), w: 1.0, h: 1.0 }
-        if first_frame("$dir/$path") is .Some(f) {
-            let _ = r.with_window(ui.app.MAIN) { mut win => p.image = win.upload_image(f.pixels.view_of(), f.w.to_u64(), f.h.to_u64()) }
-            p.w = f.w.to_f32()
-            p.h = f.h.to_f32()
-        }
+        let _ = show_picture(mut r, mut p, dir, s.room(path))
         s.pictures.push(move p)
         s.stale = true
+        if s.list is .Find && taller.hojas.is_paper(path) { s.seek() }
+    }
+}
+
+/// Dibuja los cuadros que le faltan a un modelo, unos milisegundos por vuelta.
+priv fn turn_solids(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App) needs { std.sys.Clock, ui.WindowHost } {
+    let from = std.sys.Clock.now()
+    for i in 0..s.pictures.len() {
+        while s.pictures[i].solid is .Some(m) {
+            let n = s.pictures[i].frames.len()
+            if n >= taller.solido.FRAMES { s.pictures[i].solid = .None; break }
+            // Pide otra vuelta del reloj.
+            s.stale = true
+            if std.sys.Clock.now() - from > 8000000 { return }
+            let f = taller.solido.draw(m, n)
+            let _ = r.with_window(ui.app.MAIN) { mut win => s.pictures[i].frames.push(win.upload_image(f.pixels.view_of(), f.w.to_u64(), f.h.to_u64())) }
+            // Sin ventana no hay a dónde subirlo.
+            if s.pictures[i].frames.len() == n { return }
+        }
+    }
+}
+
+/// Vuelve a leer las imágenes que otro programa cambió y las que no cabían y ya caben. Si una quedó a medias se conserva la anterior
+/// hasta que se pueda leer.
+priv fn refresh_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App, dir: str) needs { std.sys.Fs, ui.WindowHost } {
+    if s.cramped() { release_unused(mut r, mut s) }
+    for i in 0..s.pictures.len() {
+        if taller.hojas.stamp("$dir/${s.pictures[i].path}") == s.pictures[i].stamp && !s.fits_now(i) { continue }
+        let room = s.room(s.pictures[i].path)
+        if show_picture(mut r, mut s.pictures[i], dir, room) { s.stale = true; if s.list is .Find { s.seek() } }
     }
 }
 
 priv fn drop_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App) needs { ui.WindowHost } {
-    for p in s.pictures { let id = p.image; let _ = r.with_window(ui.app.MAIN) { mut win => win.release_image(id) } }
+    for p in s.pictures { let _ = r.with_window(ui.app.MAIN) { mut win => for id in p.frames { win.release_image(id) } } }
     s.pictures.clear()
+}
+
+/// Sube el fondo del tema elegido y suelta el anterior.
+priv fn load_back(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App) needs { ui.WindowHost } {
+    let old = s.back
+    s.back = ui.ImageId.none()
+    s.stale = true
+    let one = taller.fondo.paint(s.theme)
+    // El dibujo se sube al doble y sin suavizar para que sus píxeles se vean cuadrados.
+    let k: u64 = if s.theme == taller.tema.PLAIN { 1 } else { 2 }
+    let w = one.w.to_u64()
+    let h = one.h.to_u64()
+    let out = std.Vec.with_capacity<u8>(w * h * k * k * 4)
+    for y in 0..h * k { for x in 0..w * k {
+        let at = ((y / k) * w + x / k) * 4
+        for c in 0..4u64 { out.push(one.px[at + c]) }
+    } }
+    let _ = r.with_window(ui.app.MAIN) { mut win =>
+        if !old.is_none() { win.release_image(old) }
+        s.back = win.upload_image(out.view_of(), w * k, h * k)
+    }
+}
+
+/// Pone la letra elegida en la ventana y en el campo de escritura.
+priv fn load_font(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, dir: str, n: u64) needs { ui.WindowHost, Desktop } {
+    for face in [taller.letra.TITLE, taller.letra.TEXT, taller.letra.STRONG] { r.font(face, taller.letra.file(dir, n, face)) }
+    let file = std.bytes.of_str(taller.letra.file(dir, n, taller.letra.TEXT))
+    let family = std.bytes.of_str(taller.letra.family(n))
+    Desktop.edit_font(file.view_of(), family.view_of())
+}
+
+/// Lo elegido la última vez, guardado como una palabra en un archivo.
+priv fn choice(path: str) -> str needs { std.sys.Fs } {
+    try { let b = std.sys.Fs.read(path)?; std.text.from_utf8_lossy(b.view_of()) } catch { _ => "" }
+}
+
+priv fn keep(path: str, word: str) needs { std.sys.Fs } {
+    let bytes = std.bytes.of_str(word)
+    try { std.sys.Fs.write_atomic(path, bytes.view_of())? } catch { _ => {} }
 }
 
 /// Pasa el texto entre la tarjeta y el campo de Windows. Devuelve la tarjeta que tiene el campo abierto.
@@ -190,9 +389,18 @@ priv fn sync_text(mut s: taller.vista.App, open: u64, mut room: Vec<u8>) -> u64 
         if s.editing != open { Desktop.edit_finish() }
         if Desktop.edit_state() != 2 { return open }
         let n = Desktop.edit_take(mut room)
-        s.finish_edit(open, std.text.from_utf8_lossy(room.view_of()[0..n]))
+        let text = std.text.from_utf8_lossy(room.view_of()[0..n])
+        if open == taller.vista.NAMING { s.finish_name(text) } else { s.finish_edit(open, text) }
     }
     if s.editing == 0 { return 0 }
+    if s.editing == taller.vista.NAMING {
+        let r = s.name_box()
+        let t = taller.tema.look(s.theme)
+        let bytes = std.bytes.of_str(s.name_text())
+        if Desktop.edit_open(r[0].to_f64(), r[1].to_f64(), r[2].to_f64(), r[3].to_f64(), 14.0, t.fills[0], t.text, 2i32, bytes.view_of()) > 0 { return s.editing }
+        s.editing = 0
+        return 0
+    }
     let id = s.editing
     if s.doc.find(id) is .Some(i) {
         let (r, k) = s.edit_box(i)
@@ -200,47 +408,75 @@ priv fn sync_text(mut s: taller.vista.App, open: u64, mut room: Vec<u8>) -> u64 
         let tone = if s.doc.cards[i].color < taller.vista.COLORS { s.doc.cards[i].color } else { 0 }
         let bytes = std.bytes.of_str(text)
         let shown = Desktop.edit_open(r[0].to_f64(), r[1].to_f64(), r[2].to_f64(), r[3].to_f64(), (14.0 * k).to_f64(),
-            taller.vista.FILLS[tone], taller.vista.TEXT, if s.doc.cards[i].shape == 0 { 0i32 } else { 1i32 }, bytes.view_of())
-        if shown != 0 { return id }
+            taller.tema.look(s.theme).fills[tone], taller.tema.look(s.theme).text, if s.doc.cards[i].shape == 0 { 0i32 } else { 1i32 }, bytes.view_of())
+        if shown > 0 { s.start_typing(text); return id }
+        if shown < 0 { alert("Este texto es demasiado largo para editarlo aquí: caben unas 32,000 letras. No se cambió nada.") }
     }
     s.editing = 0
     0
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, Desktop, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.SystemFs, std.sys.SystemEnv, std.os.Libc } {
+    provide { ui.WindowHost, Desktop, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.os.Libc } {
         if Desktop.prepare() == 0 { return 0u8 }
         let home = std.text.replace(std.sys.Env.var("USERPROFILE") ?? ".", "\\", "/")
-        let dir = "$home/Documents/Taller"
+        let dir = "$home/Documents/LYRK"
         try { std.sys.Fs.create_dir(dir)? } catch { _ => {} }
-        let path = "$dir/lienzo.json"
-        // El último lienzo abierto, si sigue ahí.
-        try {
-            let b = std.sys.Fs.read("$dir/ultimo.txt")?
-            let last = std.text.from_utf8_lossy(b.view_of())
-            if read_doc(last) is .Some(_) { path = move last }
-        } catch { _ => {} }
+        let opened = taller.inicio.open(taller.inicio.first("$home/Documents"), dir)
+        let seen = opened.seen.clone()
+        if opened.warning.len > 0 { alert(opened.warning) }
+        if opened.path.len == 0 { return 0u8 }
+        let path = opened.path.clone()
         let r = ui.app.Runner.open<ui.app.Main, taller.vista.Msg>()
         defer r.close()
-        let app = taller.vista.App.new(load(path))
-        app.name = stem(path)
+        let app = taller.vista.App.new(move opened.doc)
+        app.name = taller.variantes.title(path)
+        let past = taller.pasado.Past.new(path, app.doc)
+        if opened.aside { app.recent = "$dir/ultimo.txt" }
+        past.disk = move seen
+        // Cuándo se leyó por última vez el campo abierto.
+        let peeked = std.sys.Clock.now()
         let room = std.Vec.filled<u8>(MAX_TEXT, 0u8)
         let open: u64 = 0
         let first = true
+        let left = false
         // Tarjeta y hoja que está creando el generador; vacía si no trabaja.
         let making: u64 = 0
         let sheet_made = ""
         let maker = Desktop.maker() != 0
         app.maker = maker
+        app.theme = taller.tema.find(choice("$dir/tema.txt"))
+        app.font = taller.letra.find(choice("$dir/letra.txt"))
+        let fonts_len = Desktop.fonts(mut room)
+        let fonts = std.text.from_utf8_lossy(room.view_of()[0..fonts_len])
+        let font = app.font
+        load_font(mut r, fonts, font)
+        // Tema cuyo fondo ya está en la GPU.
+        let shown = taller.tema.COUNT
         while r.next(mut app,
             { s, mut sh =>
-                sh.window_with(ui.app.MAIN, "Taller", ui.app.WindowSpec { capacity: NODES, ..ui.app.WindowSpec.standard(1280.0, 800.0) })
+                sh.window_with(ui.app.MAIN, "Lyrk", ui.app.WindowSpec { capacity: NODES, ..ui.app.WindowSpec.standard(1280.0, 800.0) })
+                // La ventana no se cierra sola: antes hay que guardar.
+                sh.on_close(.Window { what: .Quit })
+                // Con imágenes, una vez por segundo se ve si otro programa las cambió. Sin ellas no hay reloj.
+                if s.pictures.len() > 0 { sh.every("imagenes", std.time.millis(1000), .Look) }
+                let beat = s.moving()
+                if beat > 0 { sh.every("sprites", std.time.millis(beat.to_i64()), .Beat { ms: beat }) }
                 if s.needs_clock() { sh.every("reloj", std.time.millis(120), .Tick) }
             },
             { _, s, mut v => taller.vista.draw(s, mut v) },
             taller.vista.on) {
             if first { Desktop.icon(); first = false }
             open = sync_text(mut app, open, mut room)
+            name_past(mut past, mut app)
+            // Lo que se escribe también llega al disco, por si la app o la PC se apagan antes de cerrar el campo.
+            if open != 0 && open != taller.vista.NAMING && Desktop.edit_state() == 1 && std.sys.Clock.now() - peeked >= taller.vista.DRAFT {
+                peeked = std.sys.Clock.now()
+                let n = Desktop.edit_peek(mut room)
+                app.typing(std.text.from_utf8_lossy(room.view_of()[0..n]))
+            }
+            app.front = Desktop.front() != 0
+            if app.look { app.look = false; refresh_pictures(mut r, mut app, home_of(path)) }
             let ask = app.ask
             app.ask = .None
             match ask {
@@ -248,29 +484,51 @@ pub fn main() -> u8 {
                 .Minimize => Desktop.window(0i32)
                 .Maximize => Desktop.window(1i32)
                 .Close => Desktop.window(2i32)
-                .Save => { let _ = save(path, mut app) }
-                .New | .Open => {
-                    let to = if ask is .New { pick_new(folder(path)) } else { pick("Abrir lienzo", folder(path), "json") }
+                // Al final de la vuelta, cuando ya no puede haber más cambios.
+                .Quit => {}
+                .Save => { let _ = save(mut past, mut app) }
+                .List | .Compare | .Restore | .Unname | .Join | .Drop | .Back => past_ask(ask, mut past, mut app)
+                .New | .Open | .Switch => {
+                    let to = if ask is .Switch { taller.variantes.file(path, app.target) } else if ask is .New { pick_new(if home_of(path) == "$home/Documents/Taller" { dir.clone() } else { home_of(path) }) } else { pick("Abrir lienzo", home_of(path), "json", "") }
                     if to.len > 0 && app.work.len > 0 {
                         alert("Se está creando un personaje. Espera a que termine o cancélalo antes de cambiar de lienzo.")
                     } else if to.len > 0 {
                         // Primero se asegura lo que está abierto; sin eso no se cambia de archivo.
-                        if app.doc.rev != app.saved_rev && !save(path, mut app) {
+                        if app.doc.rev != app.saved_rev && save(mut past, mut app).len > 0 {
                             alert("No se pudo guardar el lienzo actual, así que sigue abierto.")
                         } else {
-                            let next = if ask is .New { Option<taller.modelo.Doc>.Some(taller.modelo.Doc.new()) } else { read_doc(to) }
-                            if move next is .Some(d) {
+                            let locked = ""
+                            // También al crear: si ahí ya hay un archivo que no se deja leer, no se pisa.
+                            let next = try { if ask is .New { Option<taller.inicio.Opened>.Some(taller.inicio.start_new(to)?) } else { taller.inicio.open_doc(to)? } } catch { e => { locked = taller.guardado.motivo(e); .None } }
+                            if move next is .Some(o) {
+                                let seen = o.seen.clone()
+                                if o.warning.len > 0 { alert(o.warning) }
+                                tell(mut app)
+                                past.close(app.doc)
                                 drop_pictures(mut r, mut app)
-                                app = taller.vista.App.new(move d)
-                                app.name = stem(to)
+                                let (theme, back, face) = (app.theme, app.back, app.font)
+                                let dropped = app.dropped
+                                app = taller.vista.App.new(move o.doc)
+                                app.theme = theme
+                                app.back = back
+                                app.dropped = move dropped
+                                app.font = face
+                                app.name = taller.variantes.title(to)
                                 app.maker = maker
                                 path = move to
-                                if ask is .New { let _ = save(path, mut app) }
+                                past = taller.pasado.Past.new(path, app.doc)
+                                past.disk = move seen
+                                if ask is .New { let _ = save(mut past, mut app) }
+                                // Para ir y volver entre variantes sin abrir la lista cada vez.
+                                if ask is .Switch { app.list = .Past; app.by_variant = true; load_past(past, mut app) }
                                 app.stale = true
                                 let bytes = std.bytes.of_str(path)
-                                try { std.sys.Fs.write_atomic("$dir/ultimo.txt", bytes.view_of())? } catch { _ => {} }
+                                // Si no se puede, se intenta otra vez con el siguiente guardado.
+                                try { std.sys.Fs.write_atomic("$dir/ultimo.txt", bytes.view_of())? } catch { _ => { app.recent = "$dir/ultimo.txt" } }
+                            } else if locked.len > 0 {
+                                alert("No se pudo leer ese archivo: $locked. No se cambió nada.")
                             } else {
-                                alert("Ese archivo no es un lienzo de Taller o está dañado.")
+                                alert("Ese archivo no es un lienzo de Lyrk o está dañado.")
                             }
                         }
                     }
@@ -278,7 +536,7 @@ pub fn main() -> u8 {
                 .Idle | .Walk => {
                     if app.work.len == 0 && app.picked.len() == 1 {
                         if app.doc.find(app.picked[0]) is .Some(i) {
-                            sheet_made = start(app, i, folder(path), ask is .Walk)
+                            sheet_made = start(app, i, home_of(path), ask is .Walk)
                             if sheet_made.len > 0 {
                                 making = app.doc.cards[i].id
                                 app.work = if app.doc.cards[i].title.len > 0 { app.doc.cards[i].title.clone() } else { "personaje" }
@@ -287,22 +545,36 @@ pub fn main() -> u8 {
                     }
                 }
                 .Stop => { let _ = Desktop.make_end(mut room); app.work = ""; app.stale = true }
-                .Sheet => {
-                    let from = pick("Elegir hoja de sprites", folder(path), "png")
+                .Reveal => {
+                    if app.picked.len() == 1 { if app.doc.find(app.picked[0]) is .Some(i) {
+                        let b = std.bytes.of_str("${home_of(path)}/${app.doc.cards[i].sheet}")
+                        Desktop.reveal(b.view_of())
+                    } }
+                }
+                .Sheet | .Paper => {
+                    let hero = false
+                    if app.picked.len() == 1 { if app.doc.find(app.picked[0]) is .Some(i) { hero = app.doc.cards[i].kind == "personaje" } }
+                    let from = if ask is .Paper { pick("Elegir documento", home_of(path), "md", "txt") } else { pick("Elegir imagen", home_of(path), "png", if hero { "" } else { "glb" }) }
                     if from.len > 0 && app.picked.len() == 1 {
                         if app.doc.find(app.picked[0]) is .Some(i) {
-                            if adopt(from, folder(path)) is .Some(sheet) {
+                            // Las de un personaje van con sus demás acciones, donde Unity las busca. La del que se está creando no se toca.
+                            let busy = if app.work.len > 0 { file_name(folder(sheet_made)) } else { "" }
+                            let why = ""
+                            let got = try { Option<str>.Some(if app.doc.cards[i].kind == "personaje" { taller.personajes.adopt(home_of(path), from, busy)? } else { taller.hojas.bring(home_of(path), from)? }) } catch { e => { why = taller.guardado.motivo(e); .None } }
+                            if got is .Some(sheet) {
                                 drop_pictures(mut r, mut app)
                                 let old = app.doc.cards[i].clone()
                                 app.doc.edit(taller.modelo.Card { sheet: sheet.clone(), ..old }, false)
                                 app.stale = true
                             } else {
-                                alert("No se pudo copiar la hoja a la carpeta del lienzo.")
+                                alert("No se pudo copiar el archivo a la carpeta del lienzo: $why.")
                             }
                         }
                     }
                 }
             }
+            // Va antes de recoger el personaje, por si termina mientras se pregunta.
+            let go = !(ask is .Quit) || let_go(mut past, mut app)
             if app.work.len > 0 && Desktop.make_state() != 1 {
                 let good = Desktop.make_state() == 2
                 let n = Desktop.make_end(mut room)
@@ -313,20 +585,40 @@ pub fn main() -> u8 {
                 } else if app.doc.find(making) is .Some(i) {
                     drop_pictures(mut r, mut app)
                     // Caminar se suma a la carpeta; la hoja principal sigue siendo la primera.
-                    if app.doc.cards[i].sheet.len == 0 || !std.text.ends_with(sheet_made, "/caminar.png") {
+                    if app.doc.cards[i].sheet.len == 0 || std.text.ends_with(sheet_made, "/espera.png") {
                         let old = app.doc.cards[i].clone()
                         app.doc.edit(taller.modelo.Card { sheet: sheet_made.clone(), ..old }, false)
+                    } else if !std.text.ends_with(sheet_made, "/caminar.png") {
+                        alert("Este personaje ya tenía una caminata y no se tocó. La nueva quedó aparte, en:\n$sheet_made")
                     }
                 }
             }
-            load_pictures(mut r, mut app, folder(path))
+            load_pictures(mut r, mut app, home_of(path))
+            turn_solids(mut r, mut app)
+            if app.theme != shown {
+                load_back(mut r, mut app)
+                if shown < taller.tema.COUNT { keep("$dir/tema.txt", taller.tema.key(app.theme)) }
+                shown = app.theme
+            }
+            if app.font != font {
+                font = app.font
+                load_font(mut r, fonts, font)
+                keep("$dir/letra.txt", taller.letra.key(font))
+                app.stale = true
+            }
             let maxed = Desktop.maximized() != 0
             if maxed != app.maxed { app.maxed = maxed; app.stale = true }
-            if app.should_save() { let _ = save(path, mut app) }
+            if ask is .Quit && go { if leave(mut past, mut app, dir, true) { left = true; break } }
+            if app.should_save() { let _ = save(mut past, mut app) }
+            // A media escritura, un aviso cerraría el campo.
+            if open == 0 && app.editing == 0 { tell(mut app) }
+            Desktop.pending(if app.doc.rev != app.saved_rev { 1i32 } else { 0i32 })
         }
+        if app.work.len > 0 { let _ = Desktop.make_end(mut room) }
         // Cerrar a media frase no pierde lo escrito.
-        if open != 0 { app.editing = 0; let _ = sync_text(mut app, open, mut room) }
-        if app.doc.rev != app.saved_rev { let _ = save(path, mut app) }
+        if open != 0 { app.editing = 0; let _ = sync_text(mut app, open, mut room); name_past(mut past, mut app) }
+        // Si la ventana terminó por su cuenta ya no hay a dónde volver.
+        if !left { let _ = leave(mut past, mut app, dir, false) }
         0u8
     }
 }
