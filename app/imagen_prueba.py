@@ -5,9 +5,11 @@ import ctypes, json, sys, tempfile, time
 from ctypes import wintypes as w
 from pathlib import Path
 from PIL import Image, ImageGrab
-from ventana_prueba import abrir, comprueba, escribir, espera, u, ventana
+from ventana_prueba import abrir, comprueba, escribir, espera, k, u, ventana
 
 CLOSE = 0x10
+k.WriteFile.argtypes = [w.HANDLE, ctypes.c_char_p, w.DWORD, ctypes.POINTER(w.DWORD), w.LPVOID]
+k.FlushFileBuffers.argtypes = [w.HANDLE]
 
 
 def foto(h, nombre=None):
@@ -33,7 +35,16 @@ def hoja(ruta, *colores):
     imagen.save(ruta)
 
 
-VERDE, ROSA, ROJO = (0, 255, 0), (255, 0, 255), (255, 0, 0)
+def ocupar(ruta, datos):
+    """Escribe el archivo y lo deja abierto sin compartirlo, como un programa que aún no termina. Devuelve con qué cerrarlo."""
+    # GENERIC_WRITE, sin compartir, CREATE_ALWAYS. La app puede estar leyéndolo justo ahora.
+    malo = w.HANDLE(-1).value
+    f = espera("poder abrir la imagen", lambda: (f := k.CreateFileW(str(ruta), 0x40000000, 0, None, 2, 0, None)) != malo and f)
+    comprueba(k.WriteFile(f, datos, len(datos), ctypes.byref(w.DWORD()), None) and k.FlushFileBuffers(f), "se escribió la imagen")
+    return f
+
+
+VERDE, ROSA, ROJO, AZUL = (0, 255, 0), (255, 0, 255), (255, 0, 0), (0, 0, 255)
 
 
 def prueba():
@@ -65,6 +76,15 @@ def prueba():
             espera("la imagen editada", lambda: hay(h, ROJO))
             foto(h, "9-editada")
             comprueba(True, "al editar el archivo la tarjeta se actualiza sola")
+
+            # Otro programa lo tiene abierto: se ve la anterior, y al soltarlo la nueva aunque la fecha ya no cambie.
+            hoja(Path(casa, "azul.png"), AZUL, AZUL)
+            f = ocupar(arte / "a.png", Path(casa, "azul.png").read_bytes())
+            time.sleep(2.5)
+            comprueba(hay(h, ROJO), "un archivo ocupado no borra la imagen")
+            k.CloseHandle(f)
+            espera("la imagen que estaba ocupada", lambda: hay(h, AZUL))
+            comprueba(True, "al soltarlo la tarjeta se actualiza sola")
             u.PostMessageW(h, CLOSE, 0, 0)
             comprueba(p.wait(20) == 0, "cierra bien")
             comprueba("Hola" in lienzo.read_text("utf-8"), "lo escrito quedó guardado")

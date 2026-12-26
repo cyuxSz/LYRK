@@ -81,10 +81,10 @@ test "se trae y se lee como los demás archivos" {
         std.sys.Fs.write("x/Casco.glb", square("{\"mesh\":0}"))?
         let path = taller.hojas.bring("d", "x/Casco.glb")?
         assert path == "recursos/Casco.glb"
-        let .Some(m) = taller.hojas.solid("d/$path") else { assert false; return }
+        let .Some(m) = taller.hojas.solid("d/$path")? else { assert false; return }
         assert m.triangles() == 2 && taller.hojas.is_solid(path) && !taller.hojas.is_solid("a.png")
         std.sys.Fs.write("d/roto.glb", std.bytes.of_str("glTF"))?
-        assert taller.hojas.solid("d/roto.glb") is .None && taller.hojas.solid("d/no.glb") is .None
+        assert taller.hojas.solid("d/roto.glb")? is .None && taller.hojas.solid("d/no.glb")? is .None
     }
 }
 

@@ -178,20 +178,27 @@ priv fn start(s: taller.vista.App, i: u64, dir: str, walk: bool) -> str needs { 
     "personajes/$who/$action.png"
 }
 
-/// Sube los cuadros de una imagen y suelta los que tenía. `false` si no se pudo leer: entonces no cambia nada.
+/// Lee el archivo de una tarjeta y lo pone en `p`.
+/// `false` si no se pudo: entonces lo que se veía no cambia.
 priv fn show_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p: taller.vista.Picture, dir: str) -> bool needs { std.sys.Fs, ui.WindowHost } {
     // Antes de leer: si cambia mientras tanto, se vuelve a leer.
     p.stamp = taller.hojas.stamp("$dir/${p.path}")
+    // Si otro programa lo tiene abierto, soltarlo no cambia su fecha: hay que volver a intentar.
+    try { read_picture(mut r, mut p, "$dir/${p.path}")? } catch { _ => { p.stamp = taller.hojas.AGAIN; false } }
+}
+
+/// Sube los cuadros de una imagen y suelta los que tenía.
+priv fn read_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p: taller.vista.Picture, file: str) -> bool needs { std.sys.Fs, ui.WindowHost } fails { std.sys.IoError } {
     if taller.hojas.is_paper(p.path) {
-        let .Some(d) = taller.hojas.paper("$dir/${p.path}") else { return false }
+        let .Some(d) = taller.hojas.paper(file)? else { return false }
         p.peek = taller.hojas.peek(d.text)
         p.paper = .Some(move d)
         return true
     }
-    let solid: Option<taller.solido.Model> = if taller.hojas.is_solid(p.path) { taller.hojas.solid("$dir/${p.path}") } else { .None }
+    let solid: Option<taller.solido.Model> = if taller.hojas.is_solid(p.path) { taller.hojas.solid(file)? } else { .None }
     // De un modelo se dibuja el primer cuadro; los demás van llegando sin detener la app.
     let got: Option<taller.hojas.Strip> = if solid is .Some(m) { .Some(taller.hojas.Strip { frames: [taller.solido.draw(m, 0)], ms: taller.solido.MS }) }
-        else if taller.hojas.is_solid(p.path) { .None } else { taller.hojas.load("$dir/${p.path}") }
+        else if taller.hojas.is_solid(p.path) { .None } else { taller.hojas.load(file)? }
     let .Some(strip) = got else {
         // Si ya se veía, se queda como estaba.
         if taller.hojas.is_solid(p.path) && p.frames.len() == 0 { p.peek = "No se pudo mostrar este modelo: está dañado, comprimido o es demasiado grande." }
