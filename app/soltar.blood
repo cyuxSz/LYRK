@@ -13,11 +13,12 @@ pub fn read(text: str) -> Vec<Batch> {
     for line in std.text.split(text, "\n") {
         if line.len == 0 { continue }
         if !std.text.starts_with(line, "|") {
-            if out.len() > 0 { out[out.len() - 1].files.push(std.text.replace(line, "\\", "/").clone()) }
+            if out.len() > 0 { out[out.len() - 1].files.push(std.text.replace(line, "\\", "/")) }
             continue
         }
         let n: Vec<u64> = []
-        for word in std.text.split(line[1..line.len], " ") { n.push(try { std.text.parse_u64(word)? } catch { _ => 0u64 }) }
+        let head = line[1..line.len].clone()
+        for word in std.text.split(head, " ") { n.push(try { std.text.parse_u64(word)? } catch { _ => 0u64 }) }
         if n.len() == 3 { out.push(Batch { x: n[0].to_f32(), y: n[1].to_f32(), total: n[2] }) }
     }
     out
