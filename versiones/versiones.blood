@@ -157,8 +157,10 @@ priv fn armar(v: Version, comprimido: [u8]) -> Vec<u8> {
 /// algunos de red: ahí se guarda sin él, porque peor es no tener historial.
 priv fn turno(carpeta: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs } fails { Falla } {
     let t = try { std.sys.Fs.try_lock_path("$carpeta/turno")? } catch { _ => return .None }
-    if t is .None { fail Falla.Ocupado }
-    t
+    match move t {
+        .Some(l) => .Some(move l)
+        .None => fail Falla.Ocupado
+    }
 }
 
 priv fn soltar(move t: Option<std.sys.Fs.Lock>) needs { std.sys.Fs } {
