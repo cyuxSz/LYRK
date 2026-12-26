@@ -15,11 +15,10 @@ pub fn read_doc(path: str) -> Option<taller.modelo.Doc> needs { std.sys.Fs } fai
 /// Ahí hay un lienzo, aunque ahora mismo no se pueda leer.
 priv fn canvas(path: str) -> bool needs { std.sys.Fs } { try { read_doc(path)? is .Some(_) } catch { _ => true } }
 
-/// `seen`: cómo estaba el archivo justo antes de leerlo. Lo que otro programa cambie después, aun con el aviso en pantalla, se nota al guardar.
-pub struct Opened { pub doc: taller.modelo.Doc, pub warning: str = "", pub seen: Seen = Seen {} }
+pub struct Opened { pub doc: taller.modelo.Doc, pub warning: str = "" }
 
 /// `aside`: el que tocaba no se pudo leer y este es otro, vacío.
-pub struct Start { pub path: str, pub doc: taller.modelo.Doc, pub warning: str = "", pub aside: bool = false, pub seen: Seen = Seen {} }
+pub struct Start { pub path: str, pub doc: taller.modelo.Doc, pub warning: str = "", pub aside: bool = false }
 
 /// Copia `b` a un nombre libre junto a `path`, terminado en `end`, para que guardar no lo borre. Devuelve ese nombre.
 priv fn set_aside(path: str, b: [u8], end: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -33,23 +32,21 @@ priv fn set_aside(path: str, b: [u8], end: str) -> str needs { std.sys.Fs } fail
 
 /// Como `read_doc`, pero avisa si tuvo que usar la copia. Si el archivo sigue ahí y no sirve, antes lo aparta.
 pub fn open_doc(path: str) -> Option<Opened> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let seen = see(path)
     let .Some(doc) = read_doc(path)? else { return .None }
     let .Some(b) = taller.guardado.leer(path)? else {
-        return .Some(Opened { doc, seen, warning: "Tu lienzo ya no está en su carpeta, así que se abre su última copia, que puede ser anterior.\n\nAl guardar vuelve a quedar en:\n$path" })
+        return .Some(Opened { doc, warning: "Tu lienzo ya no está en su carpeta, así que se abre su última copia, que puede ser anterior.\n\nAl guardar vuelve a quedar en:\n$path" })
     }
-    if readable(b.view_of()) { return .Some(Opened { doc, seen }) }
+    if readable(b.view_of()) { return .Some(Opened { doc }) }
     let to = set_aside(path, b.view_of(), "danado")?
-    .Some(Opened { doc, seen, warning: "Tu lienzo está dañado o es de una versión más nueva de Lyrk, así que se abre su última copia, que puede ser anterior.\n\nEl que no se pudo abrir queda en:\n$to" })
+    .Some(Opened { doc, warning: "Tu lienzo está dañado o es de una versión más nueva de Lyrk, así que se abre su última copia, que puede ser anterior.\n\nEl que no se pudo abrir queda en:\n$to" })
 }
 
 /// Si está dañado y su copia tampoco sirve, lo aparta antes de empezar uno vacío.
 priv fn load(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoError } {
     if open_doc(path)? is .Some(o) { return o }
-    let seen = see(path)
-    let .Some(b) = taller.guardado.leer(path)? else { return Opened { doc: taller.modelo.Doc.new(), seen } }
+    let .Some(b) = taller.guardado.leer(path)? else { return Opened { doc: taller.modelo.Doc.new() } }
     let to = set_aside(path, b.view_of(), "danado")?
-    Opened { doc: taller.modelo.Doc.new(), seen, warning: "Tu lienzo está dañado o es de una versión más nueva de Lyrk y no hay una copia que sirva, así que se empieza uno vacío.\n\nEl que no se pudo abrir queda en:\n$to" }
+    Opened { doc: taller.modelo.Doc.new(), warning: "Tu lienzo está dañado o es de una versión más nueva de Lyrk y no hay una copia que sirva, así que se empieza uno vacío.\n\nEl que no se pudo abrir queda en:\n$to" }
 }
 
 /// Un nombre libre en esa carpeta; vacío si nada en ella se deja leer.
@@ -67,7 +64,7 @@ priv fn spare(dir: str) -> str needs { std.sys.Fs } {
 /// Abre `path`. Si existe pero no se deja leer, no se toca: se empieza uno vacío con otro nombre en `dir` y se avisa.
 /// `path` queda vacío si tampoco hay dónde empezar otro.
 pub fn open(path: str, dir: str) -> Start needs { std.sys.Fs } {
-    try { let o = load(path)?; Start { path: path.clone(), doc: o.doc.clone(), warning: o.warning.clone(), seen: o.seen.clone() } } catch {
+    try { let o = load(path)?; Start { path: path.clone(), doc: o.doc.clone(), warning: o.warning.clone() } } catch {
         e => {
             let other = spare(dir)
             let next = if other.len > 0 { "Se abre uno vacío aparte, en $other. Para volver al tuyo usa «Abrir» cuando esté disponible." } else { "La app se va a cerrar." }
@@ -97,12 +94,11 @@ pub fn save_over(path: str, text: str, was: taller.guardado.Fecha, mut recent: s
 /// Un lienzo nuevo en `path`. Si ahí hay algo que no se puede abrir, o solo queda la copia de otro, antes lo aparta: al segundo guardado
 /// ya no estaría en ningún lado. Uno que sirve no hace falta, porque va al historial.
 pub fn start_new(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoError } {
-    let seen = see(path)
     let now = taller.guardado.leer(path)?
     let copy = taller.guardado.leer("$path.bak")?
     let places = ""
     if now is .Some(b) {
-        if readable(b.view_of()) { return Opened { doc: taller.modelo.Doc.new(), seen } }
+        if readable(b.view_of()) { return Opened { doc: taller.modelo.Doc.new() } }
         let to = set_aside(path, b.view_of(), "danado")?
         places = "\n$to"
     }
@@ -110,7 +106,7 @@ pub fn start_new(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoErr
         let to = set_aside(path, b.view_of(), "anterior")?
         places = "$places\n$to"
     }
-    Opened { doc: taller.modelo.Doc.new(), seen, warning: if places.len == 0 { "" } else { "Con ese nombre quedaba algo de otro lienzo. No se borró, está en:$places" } }
+    Opened { doc: taller.modelo.Doc.new(), warning: if places.len == 0 { "" } else { "Con ese nombre quedaba algo de otro lienzo. No se borró, está en:$places" } }
 }
 
 /// Cómo quedó el archivo la última vez que se leyó o se guardó. Con `sure` en falso no se pudo saber.
@@ -163,19 +159,16 @@ pub fn before_save(path: str, seen: Seen, mut apart: Apart) -> str needs { std.s
     }
     if apart.name.len > 0 {
         let to = taller.variantes.file(path, apart.name)
-        // Si alguien más la cambió, aunque sea ahora mismo, ya es trabajo suyo: se usa otra. También si no se deja leer o cambiar.
+        // Si alguien más la cambió, aunque sea ahora mismo, ya es trabajo suyo: se usa otra.
         let was = taller.guardado.fecha(to)
-        try {
-            if taller.guardado.leer(to)? is .Some(old) { if versiones.huella(old.view_of()) == apart.mark {
-                if old.view_of() == b.view_of() { return "" }
-                if taller.pasado.keep_file(to, old.view_of()).len == 0 && taller.guardado.reemplazar(to, b.view_of(), was)? {
-                    apart.mark = versiones.huella(b.view_of())
-                    return ""
-                }
-            } }
-        } catch { _ => {} }
+        if taller.guardado.leer(to)? is .Some(old) { if versiones.huella(old.view_of()) == apart.mark {
+            if old.view_of() == b.view_of() { return "" }
+            if taller.pasado.keep_file(to, old.view_of()).len == 0 && taller.guardado.reemplazar(to, b.view_of(), was)? {
+                apart.mark = versiones.huella(b.view_of())
+                return ""
+            }
+        } }
     }
-    let locked: u64 = 0
     for n in 1..1000u64 {
         let name = if n == 1 { "De otro programa" } else { "De otro programa $n" }
         let to = taller.variantes.file(path, name)
@@ -183,15 +176,7 @@ pub fn before_save(path: str, seen: Seen, mut apart: Apart) -> str needs { std.s
         if std.text.ascii_lower_str(to) == std.text.ascii_lower_str(path) { continue }
         let done = "Otro programa cambió tu lienzo mientras lo tenías abierto. Lo tuyo ya se guardó, y lo que cambió el otro quedó como la variante «$name». Está en Historial, en Variantes."
         // Si el guardado falló después de apartarlo, no se aparta dos veces.
-        let before = try { taller.guardado.leer(to)? } catch {
-            std.sys.IoError { kind, path: donde } => {
-                // Una que otro programa tiene ocupada no impide guardar el lienzo. Si son muchas, el problema es el disco.
-                locked += 1
-                if locked == 20 { fail std.sys.io(kind, donde) }
-                continue
-            }
-        }
-        if before is .Some(old) { if old.view_of() == b.view_of() { return done } else { continue } }
+        if taller.guardado.leer(to)? is .Some(old) { if old.view_of() == b.view_of() { return done } else { continue } }
         if std.sys.Fs.exists("$to.bak")? { continue }
         std.sys.Fs.make_dir_all(folder(to))?
         // Otra PC puede haber tomado el nombre en este momento.

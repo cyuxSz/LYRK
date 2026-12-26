@@ -213,9 +213,6 @@ pub struct App {
     pub target: str = ""
     /// Las que se borraron desde que se abrió la app, para traerlas de vuelta, y qué pasó con lo último que se pidió.
     pub dropped: Vec<taller.variantes.Dropped> = []
-    pub dropped_at: u64 = 0
-    /// El nombre de la que se puede traer de vuelta en este lienzo.
-    pub gone: str = ""
     pub told: str = ""
     /// Fondo del tema ya subido a la GPU; vacío si no se pudo.
     pub back: ui.ImageId = ui.ImageId.none()
@@ -686,13 +683,13 @@ priv fn App.command(mut s: App, msg: Msg) {
         .Into { n } => {
             s.editing = 0
             let name = if n == 0 { "" } else if n <= s.variants.len() { s.variants[n - 1].clone() } else { return }
-            if !same(name, s.variant) { s.target = move name; s.ask = .Switch }
+            if name != s.variant { s.target = move name; s.ask = .Switch }
         }
         .Join { n } | .Drop { n } => {
             s.editing = 0
             let name = if n == 0 { "" } else if n <= s.variants.len() { s.variants[n - 1].clone() } else { return }
             // La abierta no se une consigo misma ni se borra, y el principal nunca se borra.
-            if same(name, s.variant) || (n == 0 && msg is .Drop { .. }) { return }
+            if name == s.variant || (n == 0 && msg is .Drop { .. }) { return }
             s.target = move name
             s.ask = if msg is .Drop { .. } { .Drop } else { .Join }
         }
@@ -1464,8 +1461,7 @@ priv fn draw_past(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
     let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.muted) })
     let warn = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.edges[5]) })
     let field = v.style(ui.Style { bg: rgb(t.fills[0]), border: rgb(t.accent), border_w: 1.0, radius: 8.0 })
-    let extra = if !s.by_variant { 0.0 } else { (if s.gone.len > 0 { 38.0 } else { 0.0 }) + (if s.told.len > 0 { 38.0 } else { 0.0 }) }
-    let (rows, items) = past_room(h - extra, s.chosen != 0)
+    let (rows, items) = past_room(h, s.chosen != 0)
     let total = s.lines()
     let last = if s.first + rows < total { s.first + rows } else { total }
     // Solo a la izquierda: con el mismo margen a la derecha, el fondo quedaría más angosto que su contenido.
@@ -1507,7 +1503,7 @@ priv fn draw_past(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
                 }
             }
             if s.chosen != 0 && s.then is .Some(_) { draw_since(mut v, s, w, h, items) }
-            if s.by_variant && s.gone.len > 0 { choice(mut v, t, "traer", "Traer de vuelta «${s.gone}»", REVIEW_W, false, .Past { what: .Back }) }
+            if s.by_variant && s.dropped.len() > 0 { choice(mut v, t, "traer", "Traer de vuelta «${s.dropped[s.dropped.len() - 1].name}»", REVIEW_W, false, .Past { what: .Back }) }
             if s.by_variant && s.told.len > 0 { v.text_box("hecho", s.told, .Fixed(REVIEW_W), .Hug, small) }
             if s.warning.len > 0 { v.text_box("aviso", s.warning, .Fixed(REVIEW_W), .Hug, warn) }
         }
@@ -1560,14 +1556,11 @@ priv fn draw_find(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
     }
 }
 
-/// Windows no distingue mayúsculas en los archivos, y la abierta pudo elegirse escribiendo su nombre de otra manera.
-priv fn same(a: str, b: str) -> bool { std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) }
-
 /// Un renglón de las variantes; el primero es el lienzo principal.
 priv fn draw_variant(mut v: ui.View<Msg>, s: App, k: u64) {
     let t = taller.tema.look(s.theme)
     let name = if k == 0 { "" } else { s.variants[k - 1].clone() }
-    let open = same(name, s.variant)
+    let open = name == s.variant
     let back = v.style(ui.Style { bg: if open { rgb(t.on) } else { fade(t.hot, 0.0) }, hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0, clip_children: true })
     let head = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.TEXT), color: rgb(t.text) })
     let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.muted) })
