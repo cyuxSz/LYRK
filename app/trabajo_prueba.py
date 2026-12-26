@@ -31,6 +31,9 @@ def aceptar(p, s):
         if aviso := ventana(p.pid, "#32770"):
             u.PostMessageW(aviso, CLOSE, 0, 0)
             espera("que se cierre el aviso", lambda: not ventana(p.pid, "#32770"))
+            # Deja de verse un instante antes de soltar la app. Una tecla enviada justo ahí se pierde; con el teclado no pasa, porque la
+            # ventana está desactivada mientras hay un aviso.
+            time.sleep(0.5)
             return True
         time.sleep(0.05)
     return False
@@ -78,7 +81,7 @@ def otro_programa(casa, lienzo):
             escribir(p.pid, h, texto)
             comprueba(not ventana(p.pid, "#32770"), "ningún aviso interrumpe lo que se escribe")
             terminar(p)
-            aceptar(p, 3)
+            comprueba(aceptar(p, 5 if texto == "Segunda" else 2) == (texto == "Segunda"), "avisa del otro programa una sola vez")
             espera("que se guarde", lambda: texto in leer(lienzo))
         u.PostMessageW(h, CLOSE, 0, 0)
         comprueba(p.wait(20) == 0, "cierra bien")

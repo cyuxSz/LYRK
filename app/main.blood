@@ -13,6 +13,7 @@ extern service Desktop {
     priv fn reveal(path: [u8]) = "taller_reveal";
     priv fn alert(text: [u8]) = "taller_alert";
     priv fn ask(text: [u8], back: i32) -> i32 = "taller_ask";
+    priv fn ask_making(text: [u8]) -> i32 = "taller_ask_making";
     priv fn pending(any: i32) = "taller_pending";
     priv fn maker() -> i32 = "taller_maker";
     priv fn make(desc: [u8], dir: [u8], action: [u8], reference: [u8]) -> i32 = "taller_make";
@@ -67,6 +68,15 @@ priv fn leave(mut past: taller.pasado.Past, mut s: taller.vista.App, dir: str, b
     }
     if done { tell(mut s) }
     done
+}
+
+/// Si se está creando un personaje, pregunta antes de cerrar: hacerlo lo cancela. Devuelve si se puede cerrar.
+priv fn let_go(mut past: taller.pasado.Past, mut s: taller.vista.App) -> bool needs { std.sys.Fs, std.sys.Clock, Desktop } {
+    if s.work.len == 0 || Desktop.make_state() != 1 { return true }
+    // Primero el lienzo: si Windows se está apagando puede que nadie conteste.
+    let safe = s.doc.rev == s.saved_rev || save(mut past, mut s).len == 0
+    let b = std.bytes.of_str("Se está creando un personaje con IA${if s.work.len < 200 { ": ${s.work}" } else { "" }}.\n\nSi cierras ahora se cancela y se pierde.${if safe { " Tu lienzo ya está guardado." } else { "" }}\n\n¿Cerrar de todos modos?\n\nSí: cerrar y perder el personaje.\nNo: esperar a que termine.")
+    Desktop.ask_making(b.view_of()) == 1
 }
 
 /// Lee otra vez las versiones para la lista.
@@ -533,6 +543,8 @@ pub fn main() -> u8 {
                     }
                 }
             }
+            // Va antes de recoger el personaje, por si termina mientras se pregunta.
+            let go = !(ask is .Quit) || let_go(mut past, mut app)
             if app.work.len > 0 && Desktop.make_state() != 1 {
                 let good = Desktop.make_state() == 2
                 let n = Desktop.make_end(mut room)
@@ -566,12 +578,13 @@ pub fn main() -> u8 {
             }
             let maxed = Desktop.maximized() != 0
             if maxed != app.maxed { app.maxed = maxed; app.stale = true }
-            if ask is .Quit { if leave(mut past, mut app, dir, true) { left = true; break } }
+            if ask is .Quit && go { if leave(mut past, mut app, dir, true) { left = true; break } }
             if app.should_save() { let _ = save(mut past, mut app) }
             // A media escritura, un aviso cerraría el campo.
             if open == 0 && app.editing == 0 { tell(mut app) }
             Desktop.pending(if app.doc.rev != app.saved_rev { 1i32 } else { 0i32 })
         }
+        if app.work.len > 0 { let _ = Desktop.make_end(mut room) }
         // Cerrar a media frase no pierde lo escrito.
         if open != 0 { app.editing = 0; let _ = sync_text(mut app, open, mut room); name_past(mut past, mut app) }
         // Si la ventana terminó por su cuenta ya no hay a dónde volver.

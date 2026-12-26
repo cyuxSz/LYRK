@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using UnityEditor;
 using UnityEngine;
 
@@ -23,9 +24,13 @@ namespace Taller.Editor
 
         const string Clave = "Taller.Carpeta";
         const double Cada = 0.5;
+        /// <summary>Mientras se escribe en una tarjeta, LYRK guarda cada 5 segundos. Un lienzo que cambia así de seguido se trae cuando pasan estos segundos sin cambios.</summary>
+        const double Calma = 7;
         static double siguiente;
         static string ultima;
         static readonly Dictionary<string, (DateTime, long)> vistos = new();
+        /// <summary>Cuándo se vio el último cambio de cada lienzo, y si falta traerlo.</summary>
+        static readonly Dictionary<string, ((DateTime, long) marca, double cuando, bool falta)> cambios = new();
         /// <summary>Las imágenes de cada lienzo que están fuera de personajes/, para no leerlo otra vez si no cambió.</summary>
         static readonly Dictionary<string, ((DateTime, long) marca, List<string> hojas)> sueltas = new();
 
@@ -56,16 +61,19 @@ namespace Taller.Editor
         {
             if (EditorApplication.timeSinceStartup < siguiente || EditorApplication.isCompiling || EditorApplication.isUpdating) return;
             siguiente = EditorApplication.timeSinceStartup + Cada;
-            Traer(Carpeta);
+            Traer(Carpeta, EditorApplication.timeSinceStartup);
         }
 
-        /// <summary>Copia lo que cambió y lo importa. Devuelve cuántos archivos trajo.</summary>
-        public static int Traer(string carpeta)
+        /// <summary>
+        /// Copia lo que cambió y lo importa. Devuelve cuántos archivos trajo. Con <paramref name="ahora"/>, en segundos, los lienzos que
+        /// cambian muy seguido esperan a que haya calma; sin él se trae todo.
+        /// </summary>
+        public static int Traer(string carpeta, double? ahora = null)
         {
             if (!Directory.Exists(carpeta)) return 0;
             // Otra carpeta pudo escribir encima de estos mismos archivos: lo ya visto no cuenta.
             string destino = Destino, par = carpeta + "|" + destino;
-            if (par != ultima) { vistos.Clear(); ultima = par; }
+            if (par != ultima) { vistos.Clear(); cambios.Clear(); ultima = par; }
             var nuevos = new List<string>();
             var lienzos = Directory.GetFiles(carpeta, "*.json");
             // Las hojas van antes: el lienzo las busca al importarse.
@@ -104,8 +112,9 @@ namespace Taller.Editor
             foreach (var f in lienzos)
             {
                 string a = $"{destino}/{Path.GetFileNameWithoutExtension(f)}.taller";
+                bool espera = ahora is { } t && Espera(f, t);
                 // Una acción nueva no toca el JSON del lienzo, pero sí a sus personajes.
-                if (Copiar(f, a) || (cambiaronHojas && File.Exists(a))) nuevos.Add(a);
+                if ((!espera && Copiar(f, a, true)) || (cambiaronHojas && File.Exists(a))) nuevos.Add(a);
             }
             foreach (var a in nuevos) AssetDatabase.ImportAsset(a, ImportAssetOptions.ForceUpdate);
             return nuevos.Count;
@@ -134,7 +143,31 @@ namespace Taller.Editor
 
         static string ADestino(string destino, string carpeta, string f) => $"{destino}/{Path.GetRelativePath(carpeta, f).Replace('\\', '/')}";
 
-        static bool Copiar(string de, string a)
+        /// <summary>El primer cambio se trae enseguida; los que llegan muy seguidos, juntos cuando se calma.</summary>
+        static bool Espera(string lienzo, double ahora)
+        {
+            var info = new FileInfo(lienzo);
+            // Se puede borrar o reemplazar justo ahora.
+            if (!info.Exists) return true;
+            var marca = (info.LastWriteTimeUtc, info.Length);
+            if (!cambios.TryGetValue(lienzo, out var c)) c = (marca, double.NegativeInfinity, false);
+            bool reciente = ahora - c.cuando < Calma;
+            c = marca != c.marca ? (marca, ahora, reciente) : (marca, c.cuando, c.falta && reciente);
+            cambios[lienzo] = c;
+            return c.falta;
+        }
+
+        /// <summary>Lo que el juego usa de un lienzo. Mover una tarjeta sin cambiar el orden de las opciones, o su color, no lo cambia.</summary>
+        static string Contenido(byte[] datos)
+        {
+            string texto = Encoding.UTF8.GetString(datos).TrimStart('\uFEFF');
+            var l = ScriptableObject.CreateInstance<Lienzo>();
+            try { l.Leer(texto); return JsonUtility.ToJson(l); }
+            catch (FormatException) { return texto; }
+            finally { UnityEngine.Object.DestroyImmediate(l); }
+        }
+
+        static bool Copiar(string de, string a, bool lienzo = false)
         {
             try
             {
@@ -142,7 +175,8 @@ namespace Taller.Editor
                 var marca = (info.LastWriteTimeUtc, info.Length);
                 if (File.Exists(a) && vistos.TryGetValue(de, out var v) && v == marca) return false;
                 byte[] datos = File.ReadAllBytes(de);
-                bool igual = File.Exists(a) && datos.AsSpan().SequenceEqual(File.ReadAllBytes(a));
+                byte[] antes = File.Exists(a) ? File.ReadAllBytes(a) : null;
+                bool igual = antes != null && (datos.AsSpan().SequenceEqual(antes) || (lienzo && Contenido(datos) == Contenido(antes)));
                 if (!igual)
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(a));

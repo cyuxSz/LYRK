@@ -39,3 +39,5 @@ jobs:
       # Corre aunque falle la anterior, para ver todo lo que falla de una vez.
       - if: runner.os == 'Windows' && !cancelled()
         run: python app/trabajo_prueba.py lyrk.exe
+      - if: runner.os == 'Windows' && !cancelled()
+        run: python app/personaje_prueba.py lyrk.exe

@@ -24,6 +24,8 @@ static int g_estado;   // 0 cerrado, 1 escribiendo, 2 terminado y sin recoger.
 static int g_falta;    // Hay cambios sin guardar.
 static int g_aviso;    // Está abierto el aviso de que no se pudo guardar.
 
+int32_t taller_make_state(void);
+
 static double escala(HWND h) { UINT d = GetDpiForWindow(h); return d >= 48 ? d / 96.0 : 1.0; }
 
 static void terminar(void) {
@@ -92,13 +94,16 @@ static LRESULT CALLBACK marco(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         // Windows quiere apagar o cerrar la sesión. Con algo sin guardar se le pide esperar y se cierra como con la X:
         // al guardar, la app termina y Windows sigue; si falla, el motivo queda a la vista.
-        case WM_QUERYENDSESSION:
+        case WM_QUERYENDSESSION: {
             if (g_aviso) return FALSE;
-            if (!g_falta && g_estado == 0) return TRUE;
+            // También se detiene si se está creando un personaje, para preguntar antes de perderlo.
+            bool creando = taller_make_state() == 1;
+            if (!g_falta && g_estado == 0 && !creando) return TRUE;
             terminar();
-            ShutdownBlockReasonCreate(h, L"Guardando el lienzo…");
+            ShutdownBlockReasonCreate(h, creando ? L"Se está creando un personaje." : L"Guardando el lienzo…");
             PostMessageW(h, WM_CLOSE, 0, 0);
             return FALSE;
+        }
         case WM_NCDESTROY: g_win = NULL; break;
     }
     return CallWindowProcW(g_win_proc, h, m, wp, lp);
@@ -160,18 +165,28 @@ static int mensaje(const uint8_t *texto, uint64_t largo, UINT tipo) {
 
 void taller_alert(const uint8_t *texto, uint64_t largo) { mensaje(texto, largo, MB_OK); }
 
-/// Con «Sí» y «No», y «Cancelar» si se puede volver: 1 reintentar, 2 cerrar sin guardar, 0 volver.
-int32_t taller_ask(const uint8_t *texto, uint64_t largo, int32_t volver) {
-    // Solo se ve si Windows se está apagando; al salir de la app se quita solo.
+/// Pregunta antes de cerrar. `motivo` solo se ve si Windows se está apagando; al salir de la app se quita solo.
+static int preguntar(const uint8_t *texto, uint64_t largo, UINT tipo, const wchar_t *motivo) {
     if (g_win) {
         ShutdownBlockReasonDestroy(g_win);
-        ShutdownBlockReasonCreate(g_win, L"No se pudo guardar el lienzo. Vuelve a Lyrk para reintentar.");
+        ShutdownBlockReasonCreate(g_win, motivo);
     }
     g_aviso = 1;
-    int r = mensaje(texto, largo, volver ? MB_YESNOCANCEL : MB_YESNO);
+    int r = mensaje(texto, largo, tipo);
     g_aviso = 0;
     if (g_win) ShutdownBlockReasonDestroy(g_win);
+    return r;
+}
+
+/// Con «Sí» y «No», y «Cancelar» si se puede volver: 1 reintentar, 2 cerrar sin guardar, 0 volver.
+int32_t taller_ask(const uint8_t *texto, uint64_t largo, int32_t volver) {
+    int r = preguntar(texto, largo, volver ? MB_YESNOCANCEL : MB_YESNO, L"No se pudo guardar el lienzo. Vuelve a Lyrk para reintentar.");
     return r == IDYES ? 1 : r == IDNO ? 2 : 0;
+}
+
+/// Se quiere cerrar mientras se crea un personaje: 1 cerrar y perderlo, 0 esperar, que es lo que viene elegido.
+int32_t taller_ask_making(const uint8_t *texto, uint64_t largo) {
+    return preguntar(texto, largo, MB_YESNO | MB_DEFBUTTON2, L"Se está creando un personaje. Vuelve a Lyrk para esperarlo o cerrarlo.") == IDYES;
 }
 
 int32_t taller_maximized(void) { return g_win && IsZoomed(g_win); }
