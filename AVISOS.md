@@ -1,6 +1,6 @@
 # Avisos
 
-`parches/blood-0.0.20-windows.patch` modifica código de **Blood** (https://github.com/anomalyco/blood), con licencia MIT:
+Los archivos de `parches/` modifican código de **Blood** (https://github.com/anomalyco/blood), con licencia MIT:
 
 MIT License
 
@@ -23,3 +23,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Las letras de `fuentes/` usan la SIL Open Font License 1.1, incluida en la carpeta de cada una: Unbounded, Nunito Sans, Inter,
+Poppins, Montserrat, Literata y JetBrains Mono. De las fuentes variables se sacaron solo los pesos que usa la app.

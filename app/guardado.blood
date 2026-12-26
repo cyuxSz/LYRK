@@ -1,26 +1,102 @@
-/// La escritura atómica ya la trae `std.sys.Fs.write_atomic`. Aquí va lo que faltaba:
-/// conservar la versión anterior, recuperarla si la actual está dañada y decidir cuándo guardar.
+/// La escritura atómica ya la trae `std.sys.AtomicFile`. Aquí va lo que faltaba:
+/// conservar la versión anterior, recuperarla si la actual está dañada y no perder nada cuando el disco falla.
 namespace taller.guardado
 
 pub struct Cargado { pub datos: Vec<u8>, pub de_copia: bool }
 
-priv fn leer_bueno(path: str, sirve: |[u8]| -> bool) -> Option<Vec<u8>> needs { std.sys.Fs } {
-    try {
-        let b = std.sys.Fs.read(path)?
-        if sirve(b.view_of()) { .Some(b) } else { .None }
-    } catch { _ => .None }
+/// El contenido, o `None` si el archivo no existe. Si existe pero no se deja leer, falla: no es lo mismo.
+pub fn leer(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { .Some(std.sys.Fs.read(path)?) } catch {
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => .None,
+        std.sys.IoError { kind, path: donde } => fail std.sys.io(kind, donde),
+    }
+}
+
+priv fn leer_bueno(path: str, sirve: [u8] -> bool) -> Option<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(b) = leer(path)? else { return .None }
+    if sirve(b.view_of()) { .Some(b) } else { .None }
+}
+
+/// Cuándo cambió un archivo y cuánto mide; ceros si no está.
+@derive(Copy, Eq, Show)
+pub struct Fecha { at: i64 = 0, len: u64 = 0 }
+
+pub fn fecha(path: str) -> Fecha needs { std.sys.Fs } {
+    try { let s = std.sys.Fs.stat(path)?; Fecha { at: s.modified.ns, len: s.len } } catch { _ => Fecha {} }
+}
+
+priv fn quitar(tmp: std.path.OsPath) needs { std.sys.Fs } { try { std.sys.Fs.remove_os(tmp)? } catch { _ => {} } }
+
+/// Deja `datos` en un archivo aparte junto a `path`, listo para reemplazarlo. `false` si el disco no supo esperar a tenerlos.
+priv fn preparar(path: str, datos: [u8], esperar: bool) -> (std.path.OsPath, bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.AtomicFile.create(path, 420u32)?
+    try { f.write_all(datos)? } catch {
+        std.sys.IoError { kind, path: donde } => { f.abort(); fail std.sys.io(kind, donde) }
+    }
+    let (tmp, fd) = f.into_parts()
+    let quedo = true
+    if esperar { try { std.sys.Fs.sync(fd, .Stable)? } catch { _ => { quedo = false } } }
+    try { std.sys.Fs.close(move fd)? } catch { e => { quitar(tmp); fail std.sys.io(e.kind, path) } }
+    (tmp, quedo)
+}
+
+/// Pone `datos` en `path` y espera a que estén en el disco antes de reemplazar lo que había: si se va la luz queda lo de antes o lo
+/// nuevo, nunca un archivo vacío. Un disco que no sabe esperar, como algunos de red, se escribe otra vez sin esperar.
+/// Lo último antes de reemplazar es ver que `path` siga como en `era`; si no, no lo toca y devuelve `false`.
+pub fn reemplazar(path: str, datos: [u8], era: Fecha) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (tmp, quedo) = preparar(path, datos, true)?
+    if !quedo {
+        quitar(tmp)
+        let (otro, _) = preparar(path, datos, false)?
+        tmp = otro
+    }
+    if fecha(path) != era { quitar(tmp); return false }
+    try { std.sys.Fs.rename_os(tmp, std.path.OsPath.from_str(path))? } catch { e => { quitar(tmp); fail std.sys.io(e.kind, path) } }
+    // Ya se reemplazó; esto solo confirma la carpeta.
+    let dir = try { std.text.rsplit_once(path, "/")?.before.clone() } catch { _ => "." }
+    try { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? } catch { _ => {} }
+    true
 }
 
 /// Guarda `datos` en `path`. Lo que había pasa a `path.bak`, pero solo si sirve: un archivo
-/// dañado nunca pisa la última copia buena.
-pub fn guardar(path: str, datos: [u8], sirve: |[u8]| -> bool) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if leer_bueno(path, sirve) is .Some(antes) { std.sys.Fs.write_atomic("$path.bak", antes.view_of())? }
-    std.sys.Fs.write_atomic(path, datos)?
+/// dañado nunca pisa la última copia buena. Si lo que había no se puede leer, no toca nada.
+/// Devuelve `false`, sin tocar `path`, si ya no está como en `era`: otro programa lo acaba de cambiar.
+pub fn guardar(path: str, datos: [u8], era: Fecha, sirve: [u8] -> bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if leer_bueno(path, sirve)? is .Some(antes) { std.sys.Fs.write_atomic("$path.bak", antes.view_of())? }
+    reemplazar(path, datos, era)?
 }
 
-/// El archivo si sirve; si no, su copia; si ninguno, `None`.
-pub fn cargar(path: str, sirve: |[u8]| -> bool) -> Option<Cargado> needs { std.sys.Fs } {
-    if leer_bueno(path, sirve) is .Some(datos) { return .Some(Cargado { datos, de_copia: false }) }
-    if leer_bueno("$path.bak", sirve) is .Some(datos) { return .Some(Cargado { datos, de_copia: true }) }
+/// El archivo si sirve; si no, su copia; si ninguno, `None`. Falla si alguno existe y no se pudo leer.
+pub fn cargar(path: str, sirve: [u8] -> bool) -> Option<Cargado> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if leer_bueno(path, sirve)? is .Some(datos) { return .Some(Cargado { datos, de_copia: false }) }
+    if leer_bueno("$path.bak", sirve)? is .Some(datos) { return .Some(Cargado { datos, de_copia: true }) }
     .None
+}
+
+/// Por qué falló, para decírselo a la persona.
+pub fn motivo(e: std.sys.IoError) -> str {
+    match e.kind {
+        .NotFound => "la carpeta ya no está"
+        .Denied => "no hay permiso o lo está usando otro programa"
+        .TimedOut => "el disco no respondió a tiempo"
+        .Other { code } => if code == std.os.ENOSPC { "el disco está lleno" } else { "el disco dio el error $code" }
+        _ => "el disco no lo permitió"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Salida { Reintentar, Cerrar, Volver }
+
+/// Antes de cerrar: `guarda` devuelve por qué no pudo, o vacío si todo quedó guardado. Mientras falle, `pregunta` decide.
+/// Devuelve si ya se puede cerrar.
+pub fn al_cerrar(guarda: || -> str, pregunta: |str| -> Salida) -> bool {
+    loop {
+        let falla = guarda()
+        if falla.len == 0 { return true }
+        match pregunta(falla) {
+            .Reintentar => {}
+            .Cerrar => return true
+            .Volver => return false
+        }
+    }
 }

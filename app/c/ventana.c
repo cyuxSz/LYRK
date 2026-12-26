@@ -1,29 +1,36 @@
 // Lo que Blood no ofrece en Windows: marco propio, una sola instancia y un campo de texto de varias líneas.
 #include <windows.h>
 #include <windowsx.h>
+#include <shellapi.h>
 #include <stdint.h>
 #include <math.h>
 #include <wchar.h>
 
 #define BARRA 40   // Alto de la barra de título en puntos; igual que BAR en vista.blood.
 #define BOTON 46   // Ancho de cada botón de ventana; igual que WIN_BTN.
-#define MENU 140   // «Nuevo» y «Abrir», a la izquierda de la barra.
+#define MENU 470   // «Nuevo», «Abrir», «Tema», «Letra», «Revisar», «Recorrer» y «Historial», a la izquierda de la barra.
 #define BORDE 6
 #define MAX_TEXTO 65536
 
 static HWND g_win, g_caja, g_edit;
 static WNDPROC g_win_proc, g_edit_proc;
+static bool g_renglon;
 static HBRUSH g_fondo;
 static COLORREF g_color_fondo, g_color_texto;
 static HFONT g_letra;
-static wchar_t g_texto[MAX_TEXTO];
+static wchar_t g_familia[LF_FACESIZE] = L"Segoe UI", g_archivo[MAX_PATH];
+static wchar_t g_texto[MAX_TEXTO + 1];  // Cada letra puede ser un salto de línea, que Windows guarda como dos.
 static int g_estado;   // 0 cerrado, 1 escribiendo, 2 terminado y sin recoger.
+static int g_falta;    // Hay cambios sin guardar.
+static int g_aviso;    // Está abierto el aviso de que no se pudo guardar.
+
+int32_t taller_make_state(void);
 
 static double escala(HWND h) { UINT d = GetDpiForWindow(h); return d >= 48 ? d / 96.0 : 1.0; }
 
 static void terminar(void) {
     if (g_estado != 1) return;
-    GetWindowTextW(g_edit, g_texto, MAX_TEXTO);
+    GetWindowTextW(g_edit, g_texto, MAX_TEXTO + 1);
     g_estado = 2;
 }
 
@@ -85,6 +92,18 @@ static LRESULT CALLBACK marco(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             i->ptMinTrackSize.y = (LONG)(480 * k);
             return r;
         }
+        // Windows quiere apagar o cerrar la sesión. Con algo sin guardar se le pide esperar y se cierra como con la X:
+        // al guardar, la app termina y Windows sigue; si falla, el motivo queda a la vista.
+        case WM_QUERYENDSESSION: {
+            if (g_aviso) return FALSE;
+            // También se detiene si se está creando un personaje, para preguntar antes de perderlo, o si ya terminó y aún no llega a su tarjeta.
+            bool creando = taller_make_state() != 0;
+            if (!g_falta && g_estado == 0 && !creando) return TRUE;
+            terminar();
+            ShutdownBlockReasonCreate(h, creando ? L"Se está creando un personaje." : L"Guardando el lienzo…");
+            PostMessageW(h, WM_CLOSE, 0, 0);
+            return FALSE;
+        }
         case WM_NCDESTROY: g_win = NULL; break;
     }
     return CallWindowProcW(g_win_proc, h, m, wp, lp);
@@ -105,9 +124,11 @@ static LRESULT CALLBACK al_crear(int code, WPARAM wp, LPARAM lp) {
 
 /// 1 si esta es la única copia abierta; si no, trae la otra al frente y devuelve 0.
 int32_t taller_prepare(void) {
+    // El mismo nombre que usaba Taller: las dos versiones abren los mismos lienzos y no deben pisarse.
     CreateMutexW(NULL, FALSE, L"Local\\TallerLienzo");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND otra = FindWindowW(L"BloodUiWindowClass", L"Taller");
+        HWND otra = FindWindowW(L"BloodUiWindowClass", L"Lyrk");
+        if (!otra) otra = FindWindowW(L"BloodUiWindowClass", L"Taller");
         if (otra) { if (IsIconic(otra)) ShowWindow(otra, SW_RESTORE); SetForegroundWindow(otra); }
         return 0;
     }
@@ -132,18 +153,66 @@ void taller_window(int32_t que) {
     if (que == 2) PostMessageW(g_win, WM_CLOSE, 0, 0);
 }
 
-void taller_alert(const uint8_t *texto, uint64_t largo) {
-    wchar_t w[1024];
-    int n = largo < 1000 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, w, 1000) : 0;
+/// Lo que hay sin guardar, para contestar a Windows cuando va a apagarse.
+void taller_pending(int32_t hay) { g_falta = hay; }
+
+static int mensaje(const uint8_t *texto, uint64_t largo, UINT tipo) {
+    wchar_t w[4096];
+    int n = largo < 4096 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, w, 4095) : 0;
     w[n] = 0;
-    MessageBoxW(g_win, w, L"Taller", MB_OK | MB_ICONWARNING);
+    return MessageBoxW(g_win, w, L"Lyrk", tipo | MB_ICONWARNING);
+}
+
+void taller_alert(const uint8_t *texto, uint64_t largo) { mensaje(texto, largo, MB_OK); }
+
+/// Pregunta antes de cerrar. `motivo` solo se ve si Windows se está apagando; al salir de la app se quita solo.
+static int preguntar(const uint8_t *texto, uint64_t largo, UINT tipo, const wchar_t *motivo) {
+    if (g_win) {
+        ShutdownBlockReasonDestroy(g_win);
+        ShutdownBlockReasonCreate(g_win, motivo);
+    }
+    g_aviso = 1;
+    int r = mensaje(texto, largo, tipo);
+    g_aviso = 0;
+    if (g_win) ShutdownBlockReasonDestroy(g_win);
+    return r;
+}
+
+/// Con «Sí» y «No», y «Cancelar» si se puede volver: 1 reintentar, 2 cerrar sin guardar, 0 volver.
+int32_t taller_ask(const uint8_t *texto, uint64_t largo, int32_t volver) {
+    int r = preguntar(texto, largo, volver ? MB_YESNOCANCEL : MB_YESNO, L"No se pudo guardar el lienzo. Vuelve a Lyrk para reintentar.");
+    return r == IDYES ? 1 : r == IDNO ? 2 : 0;
+}
+
+/// Se quiere cerrar mientras se crea un personaje: 1 cerrar y perderlo, 0 esperar, que es lo que viene elegido.
+int32_t taller_ask_making(const uint8_t *texto, uint64_t largo) {
+    return preguntar(texto, largo, MB_YESNO | MB_DEFBUTTON2, L"Se está creando un personaje. Vuelve a Lyrk para esperarlo o cerrarlo.") == IDYES;
 }
 
 int32_t taller_maximized(void) { return g_win && IsZoomed(g_win); }
 
+/// La ventana, o el campo de texto que lleva encima, es la que se está usando.
+int32_t taller_front(void) {
+    DWORD quien = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &quien);
+    return quien == GetCurrentProcessId();
+}
+
+/// Abre la carpeta de ese archivo con él seleccionado.
+void taller_reveal(const uint8_t *ruta, uint64_t largo) {
+    wchar_t w[1024], orden[1100];
+    int n = largo < 1024 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)ruta, (int)largo, w, 1023) : 0;
+    w[n] = 0;
+    // El nombre viene del lienzo: con comillas cambiaría la orden.
+    if (n == 0 || wcschr(w, L'"')) return;
+    for (wchar_t *p = w; *p; p++) if (*p == L'/') *p = L'\\';
+    swprintf(orden, 1100, L"/select,\"%ls\"", w);
+    ShellExecuteW(g_win, L"open", L"explorer.exe", orden, NULL, SW_SHOWNORMAL);
+}
+
 static LRESULT CALLBACK teclas(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     bool ctrl = GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0;
-    if (m == WM_KEYDOWN && (wp == VK_ESCAPE || (wp == VK_RETURN && ctrl))) {
+    if (m == WM_KEYDOWN && (wp == VK_ESCAPE || (wp == VK_RETURN && (ctrl || g_renglon)))) {
         terminar();
         SetForegroundWindow(g_win);
         SetFocus(g_win);
@@ -151,7 +220,7 @@ static LRESULT CALLBACK teclas(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     }
     if (m == WM_KEYDOWN && wp == 'A' && ctrl) { SendMessageW(h, EM_SETSEL, 0, -1); return 0; }
     // Esc, Ctrl+Enter y Ctrl+A también llegan como letra y harían sonar el aviso de Windows.
-    if (m == WM_CHAR && (wp == 27 || wp == 1 || (wp == 10 && ctrl))) return 0;
+    if (m == WM_CHAR && (wp == 27 || wp == 1 || (wp == 10 && ctrl) || (wp == 13 && g_renglon))) return 0;
     if (m == WM_KILLFOCUS) terminar();
     return CallWindowProcW(g_edit_proc, h, m, wp, lp);
 }
@@ -177,10 +246,16 @@ static void quitar(void) {
 
 static COLORREF bgr(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
 
-/// Abre el campo sobre la tarjeta. Medidas en puntos de la ventana y colores 0xRRGGBB.
+/// Abre el campo sobre la tarjeta. Medidas en puntos de la ventana y colores 0xRRGGBB. Con `centrado` 2 es un solo renglón: Enter termina.
+/// Devuelve 1 si se abrió, 0 si no y -1 si el texto no cabe.
 int32_t taller_edit_open(double x, double y, double w, double h, double letra, uint32_t fondo, uint32_t tinta, int32_t centrado, const uint8_t *texto, uint64_t largo) {
-    if (!g_win || g_estado == 1 || largo > MAX_TEXTO / 2) return 0;
+    if (!g_win || g_estado == 1) return 0;
+    // El tope es de letras, el mismo que al escribir; en UTF-8 cada una ocupa hasta tres bytes.
+    static wchar_t crudo[MAX_TEXTO / 2];
+    int n = largo && largo <= MAX_TEXTO / 2 * 3 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, crudo, MAX_TEXTO / 2) : 0;
+    if (largo && !n) return -1;
     quitar();
+    g_renglon = centrado == 2;
     static bool lista;
     if (!lista) {
         WNDCLASSW c = { .lpfnWndProc = caja, .hInstance = GetModuleHandleW(NULL), .hCursor = LoadCursorW(NULL, IDC_IBEAM), .lpszClassName = L"TallerTexto" };
@@ -194,19 +269,17 @@ int32_t taller_edit_open(double x, double y, double w, double h, double letra, u
     g_color_fondo = bgr(fondo);
     g_color_texto = bgr(tinta);
     g_fondo = CreateSolidBrush(g_color_fondo);
-    g_letra = CreateFontW(-(int)lround(letra * k), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    g_letra = CreateFontW(-(int)lround(letra * k), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, g_familia);
     g_caja = CreateWindowExW(WS_EX_TOOLWINDOW, L"TallerTexto", L"", WS_POPUP | WS_CLIPCHILDREN, p.x, p.y, pw, ph, g_win, NULL, GetModuleHandleW(NULL), NULL);
     if (!g_caja) return 0;
     SetClassLongPtrW(g_caja, GCLP_HBRBACKGROUND, 0);
-    g_edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | (centrado ? ES_CENTER : 0), 0, 0, pw, ph, g_caja, NULL, GetModuleHandleW(NULL), NULL);
+    g_edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | (centrado == 1 ? ES_CENTER : 0), 0, 0, pw, ph, g_caja, NULL, GetModuleHandleW(NULL), NULL);
     if (!g_edit) { quitar(); return 0; }
     g_edit_proc = (WNDPROC)SetWindowLongPtrW(g_edit, GWLP_WNDPROC, (LONG_PTR)teclas);
     SendMessageW(g_edit, EM_SETLIMITTEXT, MAX_TEXTO / 2, 0);
     SendMessageW(g_edit, WM_SETFONT, (WPARAM)g_letra, 0);
     SendMessageW(g_edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
     // El campo de Windows separa renglones con \r\n y el lienzo con \n.
-    static wchar_t crudo[MAX_TEXTO];
-    int n = largo ? MultiByteToWideChar(CP_UTF8, 0, (const char *)texto, (int)largo, crudo, MAX_TEXTO / 2) : 0;
     int j = 0;
     for (int i = 0; i < n; i++) { if (crudo[i] == L'\n') g_texto[j++] = L'\r'; g_texto[j++] = crudo[i]; }
     g_texto[j] = 0;
@@ -222,15 +295,27 @@ int32_t taller_edit_state(void) { return g_estado; }
 
 void taller_edit_finish(void) { terminar(); }
 
+/// Lo que hay en `g_texto`, en UTF-8 y con saltos de línea de uno.
+static uint64_t entregar(uint8_t *out, uint64_t cap) {
+    int j = 0;
+    for (int i = 0; g_texto[i]; i++) if (g_texto[i] != L'\r') g_texto[j++] = g_texto[i];
+    return j ? (uint64_t)WideCharToMultiByte(CP_UTF8, 0, g_texto, j, (char *)out, (int)cap, NULL, NULL) : 0;
+}
+
+/// Lo que va escrito, sin cerrar el campo.
+uint64_t taller_edit_peek(uint8_t *out, uint64_t cap) {
+    if (g_estado != 1) return 0;
+    GetWindowTextW(g_edit, g_texto, MAX_TEXTO + 1);
+    return entregar(out, cap);
+}
+
 /// Entrega el texto y quita el campo. Devuelve los bytes escritos en `out`.
 uint64_t taller_edit_take(uint8_t *out, uint64_t cap) {
     if (g_estado != 2) return 0;
     g_estado = 0;
-    int j = 0;
-    for (int i = 0; g_texto[i]; i++) if (g_texto[i] != L'\r') g_texto[j++] = g_texto[i];
-    int n = j ? WideCharToMultiByte(CP_UTF8, 0, g_texto, j, (char *)out, (int)cap, NULL, NULL) : 0;
+    uint64_t n = entregar(out, cap);
     quitar();
-    return (uint64_t)n;
+    return n;
 }
 
 // ---- Programa aparte que crea personajes: corre sin ventana y se puede cancelar. ----
@@ -244,8 +329,8 @@ static int ancho(const uint8_t *s, uint64_t n, wchar_t *w, int cap) {
     return k;
 }
 
-/// 1 si el generador está junto a la app o en la carpeta de arriba.
-int32_t taller_maker(void) {
+/// Busca `que` junto a la app o en la carpeta de arriba y deja su ruta en `ruta`.
+static int junto(const wchar_t *que, wchar_t *ruta) {
     wchar_t aqui[MAX_PATH];
     DWORD n = GetModuleFileNameW(NULL, aqui, MAX_PATH);
     if (!n || n >= MAX_PATH) return 0;
@@ -253,10 +338,30 @@ int32_t taller_maker(void) {
         wchar_t *barra = wcsrchr(aqui, L'\\');
         if (!barra) return 0;
         *barra = 0;
-        if (swprintf(g_generador, MAX_PATH, L"%ls\\personajes\\generar.py", aqui) > 0 && GetFileAttributesW(g_generador) != INVALID_FILE_ATTRIBUTES) return 1;
+        if (swprintf(ruta, MAX_PATH, L"%ls\\%ls", aqui, que) > 0 && GetFileAttributesW(ruta) != INVALID_FILE_ATTRIBUTES) return 1;
     }
-    g_generador[0] = 0;
+    ruta[0] = 0;
     return 0;
+}
+
+int32_t taller_maker(void) { return junto(L"personajes\\generar.py", g_generador); }
+
+/// Carpeta de las fuentes, con `/`. Devuelve sus bytes; 0 si no está.
+uint64_t taller_fonts(uint8_t *out, uint64_t cap) {
+    wchar_t ruta[MAX_PATH];
+    if (!junto(L"fuentes", ruta)) return 0;
+    for (wchar_t *p = ruta; *p; p++) if (*p == L'\\') *p = L'/';
+    int n = WideCharToMultiByte(CP_UTF8, 0, ruta, (int)wcslen(ruta), (char *)out, (int)cap, NULL, NULL);
+    return n > 0 ? (uint64_t)n : 0;
+}
+
+/// Fuente del campo de escritura. Solo la ve esta app; si no abre, el campo usa Segoe UI.
+void taller_edit_font(const uint8_t *archivo, uint64_t an, const uint8_t *familia, uint64_t fn) {
+    if (g_archivo[0]) RemoveFontResourceExW(g_archivo, FR_PRIVATE, NULL);
+    if (!ancho(archivo, an, g_archivo, MAX_PATH) || !ancho(familia, fn, g_familia, LF_FACESIZE) || !AddFontResourceExW(g_archivo, FR_PRIVATE, NULL)) {
+        g_archivo[0] = 0;
+        wcscpy(g_familia, L"Segoe UI");
+    }
 }
 
 // Comillas de Windows: una barra solo se duplica si queda antes de una comilla.
@@ -283,10 +388,11 @@ void taller_make_stop(void) {
     g_trabajo = g_proceso = NULL;
 }
 
-/// Crea una acción. `ref` vacía es personaje nuevo. Devuelve 1 si arrancó.
+/// Crea una acción. `ref` vacía es personaje nuevo. Devuelve 1 si arrancó, 0 si no y -1 si la descripción no cabe.
 int32_t taller_make(const uint8_t *desc, uint64_t dn, const uint8_t *dir, uint64_t rn, const uint8_t *accion, uint64_t an, const uint8_t *ref, uint64_t fn) {
     static wchar_t linea[16384], d[4096], r[MAX_PATH], a[64], f[MAX_PATH];
     if (g_proceso || !g_generador[0]) return 0;
+    if (dn >= 4096) return -1;
     if ((dn && !ancho(desc, dn, d, 4096)) || !ancho(dir, rn, r, MAX_PATH) || !ancho(accion, an, a, 64) || (fn && !ancho(ref, fn, f, MAX_PATH))) return 0;
     if (!dn) d[0] = 0;
     const wchar_t *partes[] = { L"python", g_generador, d, r, L"--accion", a, L"--cuadros", L"4", L"--referencia", f };
@@ -337,37 +443,9 @@ uint64_t taller_make_end(uint8_t *out, uint64_t cap) {
         CloseHandle(f);
     }
     DeleteFileW(g_registro);
-    return n;
-}
-
-/// Copia `png` a la carpeta `a`, con su JSON, y las demás hojas de su carpeta que también tengan JSON.
-int32_t taller_adopt(const uint8_t *png, uint64_t pn, const uint8_t *a, uint64_t an) {
-    static wchar_t de[MAX_PATH], hacia[MAX_PATH], x[MAX_PATH], y[MAX_PATH];
-    if (!ancho(png, pn, de, MAX_PATH) || !ancho(a, an, hacia, MAX_PATH)) return 0;
-    for (wchar_t *p = de; *p; p++) if (*p == L'/') *p = L'\\';
-    wchar_t *nombre = wcsrchr(de, L'\\');
-    if (!nombre) return 0;
-    *nombre++ = 0;
-    swprintf(x, MAX_PATH, L"%ls\\%ls", de, nombre);
-    swprintf(y, MAX_PATH, L"%ls\\%ls", hacia, nombre);
-    if (!CopyFileW(x, y, FALSE)) return 0;
-    WIN32_FIND_DATAW w;
-    swprintf(x, MAX_PATH, L"%ls\\*.json", de);
-    HANDLE h = FindFirstFileW(x, &w);
-    if (h == INVALID_HANDLE_VALUE) return 1;
-    do {
-        wchar_t *punto = wcsrchr(w.cFileName, L'.');
-        if (!punto) continue;
-        *punto = 0;
-        swprintf(x, MAX_PATH, L"%ls\\%ls.png", de, w.cFileName);
-        if (GetFileAttributesW(x) == INVALID_FILE_ATTRIBUTES) continue;
-        static const wchar_t *const tipos[] = { L"png", L"json", L"crudo.jpg" };
-        for (int i = 0; i < 3; i++) {
-            swprintf(x, MAX_PATH, L"%ls\\%ls.%ls", de, w.cFileName, tipos[i]);
-            swprintf(y, MAX_PATH, L"%ls\\%ls.%ls", hacia, w.cFileName, tipos[i]);
-            CopyFileW(x, y, FALSE);
-        }
-    } while (FindNextFileW(h, &w));
-    FindClose(h);
-    return 1;
+    // El corte pudo caer a media letra.
+    DWORD k = 0;
+    while (k < n && k < 3 && (out[k] & 0xC0) == 0x80) k++;
+    memmove(out, out + k, n - k);
+    return n - k;
 }

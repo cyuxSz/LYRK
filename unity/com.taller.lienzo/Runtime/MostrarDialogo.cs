@@ -11,11 +11,23 @@ namespace Taller
         public Lienzo lienzo;
         [Tooltip("Id de la tarjeta donde empieza. 0 busca el inicio.")]
         public int desde;
+        readonly Variables variables = new();
         int actual;
 
         void OnEnable() => Reiniciar();
 
-        public void Reiniciar() => actual = desde != 0 ? desde : lienzo ? lienzo.Inicio()?.id ?? 0 : 0;
+        public void Reiniciar()
+        {
+            variables.Borrar();
+            Ir(desde != 0 ? desde : lienzo ? lienzo.Inicio()?.id ?? 0 : 0);
+        }
+
+        void Ir(int id)
+        {
+            actual = id;
+            var t = lienzo ? lienzo.Buscar(id) : null;
+            if (t != null) variables.Entrar(t);
+        }
 
         void OnGUI()
         {
@@ -37,8 +49,13 @@ namespace Taller
                 if (quien != null) GUILayout.Label(quien.titulo);
                 GUILayout.Label(t.texto.Length > 0 ? t.texto : t.titulo);
                 GUILayout.FlexibleSpace();
-                if (t.tipo == Tipo.Decision) { foreach (var s in t.salidas) if (GUILayout.Button(s.texto)) actual = s.id; }
-                else if (GUILayout.Button("Seguir", GUILayout.Width(120))) actual = t.salidas.Count > 0 ? t.salidas[0].id : 0;
+                var abiertas = lienzo.Abiertas(t, variables);
+                if (t.tipo == Tipo.Decision)
+                {
+                    foreach (var s in abiertas) if (GUILayout.Button(s.texto)) Ir(s.id);
+                    if (abiertas.Count == 0) GUILayout.Label("Esta decisión no tiene opciones que mostrar.");
+                }
+                else if (GUILayout.Button("Seguir", GUILayout.Width(120))) Ir(abiertas.Count > 0 ? abiertas[0].id : 0);
             }
             GUILayout.EndArea();
         }

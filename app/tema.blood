@@ -1,0 +1,53 @@
+/// Temas del lienzo: colores de cada uno. Solo cambian cómo se ve; el archivo del lienzo no los guarda.
+namespace taller.tema
+
+/// Esquema: sin dibujo, solo puntos que siguen al lienzo.
+pub const PLAIN: u64 = 2
+pub const COUNT: u64 = 3
+pub const NAMES: [str; 3] = ["Constelación", "Jardín solar", "Esquema"]
+/// Cómo se escribe cada uno en `tema.txt`.
+const KEYS: [str; 3] = ["constelacion", "jardin", "esquema"]
+
+@derive(Copy)
+pub struct Look {
+    /// Lienzo vacío, barra de título, paneles y su borde.
+    pub ground: u32, pub bar: u32, pub panel: u32, pub line: u32
+    /// Botón con el ratón encima y botón marcado.
+    pub hot: u32, pub on: u32
+    /// Título, texto de la tarjeta y texto secundario.
+    pub text: u32, pub soft: u32, pub muted: u32
+    /// Selección, unión y su adorno.
+    pub accent: u32, pub wire: u32, pub mark: u32
+    pub round: f32
+    pub fills: [u32; 7], pub edges: [u32; 7]
+}
+
+pub fn look(n: u64) -> Look {
+    match n {
+        1 => Look {
+            ground: 0xd3e9c0u32, bar: 0xfbfff2u32, panel: 0xfbfff2u32, line: 0xb4cfa6u32, hot: 0xe3f0d2u32, on: 0xc9e3b4u32
+            text: 0x173324u32, soft: 0x35523fu32, muted: 0x4d6856u32, accent: 0x2b6f88u32, wire: 0x4f8a48u32, mark: 0x2f5a35u32, round: 12.0
+            fills: [0xfdfff6u32, 0xe6f3f7u32, 0xe4f5dfu32, 0xfff3d6u32, 0xffe9d8u32, 0xfde6eau32, 0xf1e9fau32]
+            edges: [0x4f7350u32, 0x2b6f88u32, 0x2f7a3du32, 0x96690au32, 0xb0540fu32, 0xb03a58u32, 0x7450a8u32]
+        }
+        2 => Look {
+            ground: 0xf3f4f6u32, bar: 0xffffffu32, panel: 0xffffffu32, line: 0xc9ccd5u32, hot: 0xe8eaefu32, on: 0xdbe4ffu32
+            text: 0x15171cu32, soft: 0x3c414cu32, muted: 0x5f6572u32, accent: 0x2657ffu32, wire: 0x5f6572u32, mark: 0x2657ffu32, round: 8.0
+            fills: [0xffffffu32, 0xeaf0ffu32, 0xe8f6eeu32, 0xfdf5dcu32, 0xfdeee2u32, 0xfdebecu32, 0xf1ecfbu32]
+            edges: [0x5f6572u32, 0x2657ffu32, 0x1f7a4du32, 0x8a6400u32, 0xad4f12u32, 0xb92f3cu32, 0x6b44b8u32]
+        }
+        _ => Look {
+            ground: 0x11122eu32, bar: 0x171a36u32, panel: 0x1d2142u32, line: 0x3a4072u32, hot: 0x2e3563u32, on: 0x3a4585u32
+            text: 0xeef0fbu32, soft: 0xc3c8e6u32, muted: 0xa3aad4u32, accent: 0x9fc3ffu32, wire: 0x8fa6e8u32, mark: 0xffd58au32, round: 10.0
+            fills: [0x1d2142u32, 0x1b2c55u32, 0x17363fu32, 0x3a3222u32, 0x3d2a26u32, 0x402440u32, 0x33265cu32]
+            edges: [0x6672b4u32, 0x7fa8ffu32, 0x63cbb5u32, 0xffd58au32, 0xf0a06au32, 0xf08bb0u32, 0xb592f5u32]
+        }
+    }
+}
+
+pub fn key(n: u64) -> str { KEYS[if n < COUNT { n } else { 0 }].clone() }
+/// El tema con ese nombre; uno desconocido cae en el primero.
+pub fn find(name: str) -> u64 {
+    for n in 0..COUNT { if KEYS[n] == name { return n } }
+    0
+}

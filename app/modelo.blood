@@ -5,7 +5,9 @@ pub const CARD_W: f32 = 220.0
 pub const CARD_H: f32 = 130.0
 /// Pasos que se pueden deshacer; los más viejos se sueltan para no gastar RAM.
 pub const MAX_UNDO: u64 = 200
-pub const FORMAT: u64 = 2
+pub const FORMAT: u64 = 3
+/// Un lienzo sin reglas se sigue guardando así, y lo abren la app y el paquete de Unity anteriores.
+pub const FORMAT_PLAIN: u64 = 2
 
 @derive(std.Json, Eq, Show)
 pub struct Card {
@@ -20,6 +22,10 @@ pub struct Card {
     pub kind: str = "nota"
     /// Hoja de sprites de un personaje, relativa a la carpeta del lienzo.
     pub sheet: str = ""
+    /// Condiciones para pasar por ella; se piden todas.
+    pub needs: Vec<taller.reglas.Rule> = []
+    /// Cambios a las variables al llegar a ella.
+    pub sets: Vec<taller.reglas.Rule> = []
 }
 
 pub const KINDS: [str; 4] = ["nota", "personaje", "dialogo", "decision"]
@@ -28,7 +34,7 @@ pub const KINDS: [str; 4] = ["nota", "personaje", "dialogo", "decision"]
 pub fn look(kind: str) -> (u64, u64) {
     if kind == "personaje" { return (0, 6) }
     if kind == "dialogo" { return (0, 1) }
-    if kind == "decision" { return (3, 3) }
+    if kind == "decision" { return (0, 3) }
     (0, 0)
 }
 
@@ -50,6 +56,8 @@ pub struct Change {
     pub cards_after: Vec<Card> = []
     pub wires_before: Vec<Wire> = []
     pub wires_after: Vec<Wire> = []
+    /// Las listas son el lienzo entero, con su orden, y lo reemplazan.
+    pub whole: bool = false
 }
 
 pub struct Doc {
@@ -57,6 +65,8 @@ pub struct Doc {
     pub wires: Vec<Wire> = []
     /// `slot[id]` es la posición de la tarjeta más uno; 0 si no existe.
     slot: Vec<u64> = []
+    /// `voice[id]` es el personaje que dice ese diálogo; 0 si ninguno.
+    voice: Vec<u64> = []
     next: u64 = 1
     undo: Vec<Change> = []
     redo: Vec<Change> = []
@@ -74,25 +84,53 @@ pub fn Doc.find(d: Doc, id: u64) -> Option<u64> {
 priv fn Doc.reindex(mut d: Doc) {
     let top: u64 = 0
     for c in d.cards { if c.id > top { top = c.id } }
-    d.slot.clear()
-    for _ in 0..top + 1 { d.slot.push(0) }
+    d.slot = std.Vec.filled<u64>(top + 1, 0)
     for i in 0..d.cards.len() { let id = d.cards[i].id; d.slot[id] = i + 1 }
     if top >= d.next { d.next = top + 1 }
 }
 
-priv fn has(cards: Vec<Card>, id: u64) -> bool {
-    for c in cards { if c.id == id { return true } }
-    false
+/// Rehace `voice`. Va después de cada cambio, así dibujar no busca entre todos los cables.
+priv fn Doc.rename(mut d: Doc) {
+    d.voice = std.Vec.filled<u64>(d.slot.len(), 0)
+    for w in d.wires {
+        if w.b >= d.voice.len() || d.voice[w.b] != 0 { continue }
+        if d.find(w.a) is .Some(i) { if d.cards[i].kind == "personaje" { d.voice[w.b] = w.a } }
+    }
+}
+
+/// Una casilla por id, para preguntar si una tarjeta está en `ids` sin recorrerlos.
+pub fn marks(ids: Vec<u64>) -> Vec<bool> {
+    let top: u64 = 0
+    for id in ids { if id > top { top = id } }
+    let out: Vec<bool> = std.Vec.filled<bool>(top + 1, false)
+    for id in ids { out[id] = true }
+    out
+}
+
+pub fn marked(m: Vec<bool>, id: u64) -> bool { id < m.len() && m[id] }
+
+priv fn ids_of(cards: Vec<Card>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in cards { out.push(c.id) }
+    out
 }
 
 /// Cambia el estado `from` por `to`: quita lo que ya no está y pone o reemplaza lo demás.
-priv fn Doc.swap(mut d: Doc, cards_from: Vec<Card>, cards_to: Vec<Card>, wires_from: Vec<Wire>, wires_to: Vec<Wire>) {
-    let structural = false
-    for c in cards_from { if !has(cards_to, c.id) { structural = true } }
-    if structural {
-        let gone: Vec<bool> = std.Vec.filled<bool>(d.slot.len(), false)
-        for c in cards_from { if !has(cards_to, c.id) && c.id < gone.len() { gone[c.id] = true } }
-        d.cards.retain { c => !gone[c.id] }
+priv fn Doc.swap(mut d: Doc, cards_from: Vec<Card>, cards_to: Vec<Card>, wires_from: Vec<Wire>, wires_to: Vec<Wire>, whole: bool) {
+    if whole {
+        d.cards = cards_to.clone()
+        d.wires = wires_to.clone()
+        d.reindex()
+        d.rename()
+        d.rev += 1
+        return
+    }
+    let stay = marks(ids_of(cards_to))
+    let lost: Vec<u64> = []
+    for c in cards_from { if !marked(stay, c.id) { lost.push(c.id) } }
+    if lost.len() > 0 {
+        let gone = marks(lost)
+        d.cards.retain { c => !marked(gone, c.id) }
         d.reindex()
     }
     let added = false
@@ -100,9 +138,25 @@ priv fn Doc.swap(mut d: Doc, cards_from: Vec<Card>, cards_to: Vec<Card>, wires_f
         if d.find(c.id) is .Some(i) { d.cards[i] = c.clone() } else { d.cards.push(c.clone()); added = true }
     }
     if added { d.reindex() }
-    if wires_from.len() > 0 { d.wires.retain { w => !holds(wires_from, w) } }
-    for w in wires_to { if !holds(d.wires, w) { d.wires.push(w) } }
+    if wires_from.len() > 0 {
+        let gone = wire_set(wires_from)
+        d.wires.retain { w => !gone.contains(wire_key(w)) }
+    }
+    if wires_to.len() > 0 {
+        let there = wire_set(d.wires)
+        for w in wires_to { if there.insert(wire_key(w)) { d.wires.push(w) } }
+    }
+    d.rename()
     d.rev += 1
+}
+
+/// Los dos extremos en un número: los ids caben de sobra en 32 bits.
+pub fn wire_key(w: Wire) -> u64 { w.a * 4294967296 + w.b }
+
+pub fn wire_set(ws: Vec<Wire>) -> std.Set<u64> {
+    let out: std.Set<u64> = std.Set.new<u64>()
+    for w in ws { let _ = out.insert(wire_key(w)) }
+    out
 }
 
 priv fn holds(ws: Vec<Wire>, w: Wire) -> bool {
@@ -112,16 +166,21 @@ priv fn holds(ws: Vec<Wire>, w: Wire) -> bool {
 
 /// Aplica un cambio nuevo y lo deja listo para deshacer.
 pub fn Doc.apply(mut d: Doc, move c: Change) {
-    d.swap(c.cards_before, c.cards_after, c.wires_before, c.wires_after)
+    d.swap(c.cards_before, c.cards_after, c.wires_before, c.wires_after, c.whole)
     d.undo.push(move c)
     if d.undo.len() > MAX_UNDO { d.undo.reverse(); try { let _ = d.undo.pop()? } catch { _ => {} }; d.undo.reverse() }
     d.redo.clear()
 }
 
+/// Pone las tarjetas y cables de `other`, en su mismo orden, como un solo paso que se puede deshacer. No reusa ids.
+pub fn Doc.replace(mut d: Doc, other: Doc) {
+    d.apply(Change { cards_before: d.cards.clone(), cards_after: other.cards.clone(), wires_before: d.wires.clone(), wires_after: other.wires.clone(), whole: true })
+}
+
 pub fn Doc.undo_step(mut d: Doc) -> bool {
     if d.undo.len() == 0 { return false }
     let c = try { d.undo.pop()? } catch { _ => return false }
-    d.swap(c.cards_after, c.cards_before, c.wires_after, c.wires_before)
+    d.swap(c.cards_after, c.cards_before, c.wires_after, c.wires_before, c.whole)
     d.redo.push(move c)
     true
 }
@@ -129,7 +188,7 @@ pub fn Doc.undo_step(mut d: Doc) -> bool {
 pub fn Doc.redo_step(mut d: Doc) -> bool {
     if d.redo.len() == 0 { return false }
     let c = try { d.redo.pop()? } catch { _ => return false }
-    d.swap(c.cards_before, c.cards_after, c.wires_before, c.wires_after)
+    d.swap(c.cards_before, c.cards_after, c.wires_before, c.wires_after, c.whole)
     d.undo.push(move c)
     true
 }
@@ -150,8 +209,8 @@ pub fn Doc.create(mut d: Doc, move card: Card, from: u64) -> u64 {
 
 /// El personaje que dice este diálogo: el que tiene un cable hacia él.
 pub fn Doc.speaker(d: Doc, id: u64) -> Option<u64> {
-    for w in d.wires { if w.b == id { if d.find(w.a) is .Some(i) { if d.cards[i].kind == "personaje" { return .Some(i) } } } }
-    .None
+    if id >= d.voice.len() || d.voice[id] == 0 { return .None }
+    d.find(d.voice[id])
 }
 
 /// Cambia el tipo de varias tarjetas, con su forma y color, en un solo paso.
@@ -190,7 +249,8 @@ pub fn Doc.remove(mut d: Doc, ids: Vec<u64>) {
     let c = Change {}
     for id in ids { if d.find(id) is .Some(i) { c.cards_before.push(d.cards[i].clone()) } }
     if c.cards_before.len() == 0 { return }
-    for w in d.wires { if has(c.cards_before, w.a) || has(c.cards_before, w.b) { c.wires_before.push(w) } }
+    let gone = marks(ids_of(c.cards_before))
+    for w in d.wires { if marked(gone, w.a) || marked(gone, w.b) { c.wires_before.push(w) } }
     d.apply(move c)
 }
 
@@ -229,6 +289,7 @@ pub fn Doc.edit(mut d: Doc, move next: Card, join: bool) {
         if d.undo[last].cards_after.len() == 1 && d.undo[last].cards_before.len() == 1 && d.undo[last].cards_after[0].id == next.id {
             d.undo[last].cards_after[0] = next.clone()
             d.cards[i] = move next
+            d.rename()
             d.redo.clear()
             d.rev += 1
             return
@@ -253,6 +314,54 @@ pub fn Doc.duplicate(mut d: Doc, ids: Vec<u64>) -> Vec<u64> {
     made
 }
 
+/// Se ven y dicen lo mismo, sin contar el id ni el lugar.
+priv fn alike(a: Card, b: Card) -> bool { Card { id: a.id, x: a.x, y: a.y, ..b.clone() } == a }
+
+/// Suma lo que `other` tiene y aquí falta, en un solo paso de deshacer. Nada de aquí cambia ni se quita: una tarjeta que dice otra cosa
+/// en los dos se agrega junto a la de aquí, con los mismos cables. Devuelve las que se agregaron y cuántos cables.
+pub fn Doc.join(mut d: Doc, other: Doc) -> (Vec<u64>, u64) {
+    let c = Change {}
+    let made: Vec<u64> = []
+    // Con qué id queda aquí cada tarjeta de `other`. Una de aquí solo puede ser una de allá.
+    let ids: Vec<u64> = []
+    let taken: Vec<bool> = []
+    for _ in d.cards { taken.push(false) }
+    for b in other.cards {
+        ids.push(0)
+        if d.find(b.id) is .Some(i) { if alike(d.cards[i], b) { taken[i] = true; ids[ids.len() - 1] = b.id } }
+    }
+    for k in 0..other.cards.len() {
+        if ids[k] != 0 { continue }
+        let b = other.cards[k].clone()
+        // Si ya se había sumado antes, en su lugar o al lado, no se repite.
+        let busy = false
+        for i in 0..d.cards.len() {
+            let same = d.cards[i].x == b.x && d.cards[i].y == b.y
+            if !same && !(d.cards[i].x == b.x + 30.0 && d.cards[i].y == b.y + 30.0) { continue }
+            if !taken[i] && alike(d.cards[i], b) { taken[i] = true; ids[k] = d.cards[i].id; break }
+            if same { busy = true }
+        }
+        if ids[k] != 0 { continue }
+        let aside: f32 = if busy { 30.0 } else { 0.0 }
+        ids[k] = d.next
+        made.push(d.next)
+        c.cards_after.push(Card { id: d.next, x: b.x + aside, y: b.y + aside, ..b })
+        d.next += 1
+    }
+    for w in other.wires {
+        let .Some(i) = other.find(w.a) else { continue }
+        let .Some(k) = other.find(w.b) else { continue }
+        let one = Wire { a: ids[i], b: ids[k] }
+        if one.a == one.b || d.wires.contains(one) || c.wires_after.contains(one) { continue }
+        // Quien ya tiene quién la diga se queda con el suyo.
+        if other.cards[i].kind == "personaje" && d.speaker(one.b) is .Some(_) { continue }
+        c.wires_after.push(one)
+    }
+    let wires = c.wires_after.len()
+    if made.len() + wires > 0 { d.apply(move c) }
+    (made, wires)
+}
+
 /// La tarjeta de más arriba bajo el punto, en coordenadas del lienzo.
 pub fn Doc.hit(d: Doc, x: f32, y: f32) -> Option<u64> {
     let i = d.cards.len()
@@ -271,24 +380,47 @@ pub fn Doc.inside(d: Doc, x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<u64> {
 }
 
 pub fn Doc.to_json(d: Doc) -> str {
-    std.json.encode<Saved>(Saved { formato: FORMAT, tarjetas: d.cards.clone(), cables: d.wires.clone(), siguiente: d.next })
+    let formato = FORMAT_PLAIN
+    for c in d.cards { if c.needs.len() > 0 || c.sets.len() > 0 { formato = FORMAT; break } }
+    std.json.encode<Saved>(Saved { formato, tarjetas: d.cards.clone(), cables: d.wires.clone(), siguiente: d.next })
 }
 
 @derive(Eq, Show)
-pub enum LoadError { NotJson, NewerFormat, RepeatedId, LostWire }
+pub enum LoadError { NotJson, NewerFormat, RepeatedId, LostWire, HugeNumber }
+
+/// Id más alto que se acepta al abrir. Desde `FAR` se numeran otra vez, para que siempre quede lugar para tarjetas nuevas.
+const MAX_ID: u64 = 10000000
+const FAR: u64 = 9000000
+
+/// Vuelve a contar los ids desde 1, sin cambiar el orden ni los cables.
+priv fn Doc.renumber(mut d: Doc) {
+    let now = std.Map.new<u64, u64>()
+    for i in 0..d.cards.len() { now.insert(d.cards[i].id, i + 1); d.cards[i].id = i + 1 }
+    for w in 0..d.wires.len() {
+        let (a, b) = (now.get_cloned(d.wires[w].a) ?? 0, now.get_cloned(d.wires[w].b) ?? 0)
+        d.wires[w] = Wire { a, b }
+    }
+    d.next = d.cards.len() + 1
+}
 
 /// Lee un lienzo. Rechaza archivos dañados en vez de abrirlos a medias.
 pub fn from_json(text: str) -> Doc fails { LoadError } {
     let s = try { std.json.decode<Saved>(text)? } catch { _ => fail LoadError.NotJson }
     if s.formato > FORMAT { fail LoadError.NewerFormat }
     let seen: std.Set<u64> = std.Set.new<u64>()
+    let top: u64 = 0
     for c in s.tarjetas {
         // `slot` se indexa por id: un id enorme en un archivo dañado pediría toda la RAM.
-        if c.id == 0 || c.id > 10000000 || !seen.insert(c.id) { fail LoadError.RepeatedId }
+        if c.id == 0 || c.id > MAX_ID || !seen.insert(c.id) { fail LoadError.RepeatedId }
+        for r in c.needs { if r.n > taller.reglas.TOP || r.n < 0 - taller.reglas.TOP { fail LoadError.HugeNumber } }
+        for r in c.sets { if r.n > taller.reglas.TOP || r.n < 0 - taller.reglas.TOP { fail LoadError.HugeNumber } }
+        if c.id > top { top = c.id }
     }
     for w in s.cables { if !seen.contains(w.a) || !seen.contains(w.b) { fail LoadError.LostWire } }
-    let d = Doc { cards: s.tarjetas.clone(), wires: s.cables.clone(), next: if s.siguiente > 0 && s.siguiente <= 10000000 { s.siguiente } else { 1 } }
+    let d = Doc { cards: s.tarjetas.clone(), wires: s.cables.clone(), next: if s.siguiente > 0 && s.siguiente <= MAX_ID { s.siguiente } else { 1 } }
+    if top >= FAR || d.next >= FAR { d.renumber() }
     d.reindex()
+    d.rename()
     d
 }
 

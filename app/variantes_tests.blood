@@ -1,0 +1,288 @@
+namespace taller.variantes_tests
+
+const MAIN: str = "d/LYRK/lienzo.json"
+
+priv fn doc(title: str) -> taller.modelo.Doc {
+    let d = taller.modelo.Doc.new()
+    let _ = d.add(0, 0, 0.0, 0.0, title)
+    d
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if taller.inicio.read_doc(path)? is .Some(d) { d.cards[d.cards.len() - 1].title.clone() } else { "" }
+}
+
+test "de la ruta de una variante sale su principal, y al revés" {
+    let v = taller.variantes.file(MAIN, "Final triste")
+    assert v == "d/LYRK/.variantes/lienzo/Final triste.json"
+    assert taller.variantes.main_of(v) == MAIN && taller.variantes.main_of(MAIN) == MAIN
+    assert taller.variantes.file(v, "") == MAIN && taller.variantes.file(v, "Otra") == "d/LYRK/.variantes/lienzo/Otra.json"
+    assert taller.variantes.name_of(v) == "Final triste" && taller.variantes.name_of(MAIN) == ""
+    assert taller.variantes.title(v) == "lienzo · Final triste" && taller.variantes.title(MAIN) == "lienzo"
+    assert taller.variantes.main_of("lienzo.json") == "lienzo.json"
+}
+
+test "dos variantes y el principal avanzan sin mezclarse, cada uno con su historial" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.make_dir_all("d/LYRK")?
+        let recent = ""
+        let base = doc("Pueblo")
+        assert taller.inicio.save(MAIN, base.to_json(), mut recent) == ""
+        for n in ["Triste", "Alegre"] { assert taller.variantes.create(MAIN, n, base) == "" }
+        assert taller.variantes.list(MAIN).0 == ["Alegre", "Triste"]
+        for n in ["Triste", "Alegre", ""] {
+            let path = taller.variantes.file(MAIN, n)
+            let .Some(o) = taller.inicio.open_doc(path)? else { assert false; return }
+            let d = o.doc.clone()
+            let p = taller.pasado.Past.new(path, d)
+            let _ = d.add(0, 0, 0.0, 0.0, "Fin $n")
+            assert p.save(d, mut recent) == ""
+            p.close(d)
+        }
+        assert read(MAIN)? == "Fin " && read(taller.variantes.file(MAIN, "Triste"))? == "Fin Triste" && read(taller.variantes.file(MAIN, "Alegre"))? == "Fin Alegre"
+        // Desde una variante se ve la misma lista, y sus versiones no son las del principal.
+        let v = taller.variantes.file(MAIN, "Triste")
+        assert taller.variantes.list(v).0 == ["Alegre", "Triste"]
+        for path in [MAIN, v.clone()] {
+            let l = versiones.listar(taller.pasado.folder(path))?
+            assert l.versiones.len() == 2
+            assert taller.pasado.read(path, 2)?.to_json() == std.text.from_utf8_lossy(std.sys.Fs.read(path)?.view_of())
+        }
+        assert taller.pasado.folder(v) != taller.pasado.folder(MAIN)
+    }
+}
+
+test "crear no pisa otra variante ni su copia, y el nombre tiene que servir de archivo" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/LYRK")?
+        assert taller.variantes.list(MAIN).0.len() == 0
+        assert taller.variantes.create(MAIN, "¿Qué pasa?", doc("a")) != ""
+        for bad in ["a/b", "..", "nul", "COM1", "con.txt", "Principal", "a\\b", "fin."] { assert taller.variantes.create(MAIN, bad, doc("a")) != "" }
+        assert taller.variantes.list(MAIN).0.len() == 0
+        assert taller.variantes.create(MAIN, "Acción ñ", doc("a")) == ""
+        assert taller.variantes.create(MAIN, "Acción ñ", doc("b")) == "ya hay una variante con ese nombre"
+        assert read(taller.variantes.file(MAIN, "Acción ñ"))? == "a"
+        std.sys.Fs.write("d/LYRK/.variantes/lienzo/Vieja.json.bak", std.bytes.of_str("x"))?
+        assert taller.variantes.create(MAIN, "Vieja", doc("b")) != ""
+        // De la que solo queda la copia también se ve en la lista.
+        assert taller.variantes.list(MAIN).0 == ["Acción ñ", "Vieja"] && taller.variantes.list(MAIN).1 == ""
+        for good in ["coma", "Come", "lpta"] { assert taller.variantes.reject(good) == "" }
+        for bad in ["com1", "LPT9", "com3.txt"] { assert taller.variantes.reject(bad) != "" }
+        provide { SinLista } { assert taller.variantes.list(MAIN).0.len() == 0 && taller.variantes.list(MAIN).1.len > 0 }
+    }
+}
+
+test "en la ventana se pide el nombre, se cambia de variante y la abierta no hace nada" {
+    let s = taller.vista.App.new(doc("Pueblo"))
+    s.list = .Past
+    taller.vista.update(mut s, .Tab { variants: true })
+    assert s.by_variant && s.ask is .List
+    s.ask = .None
+    s.variants = ["Alegre", "Triste"]
+    s.variant = "Triste"
+    taller.vista.update(mut s, .Name { id: taller.vista.VARIANT })
+    assert s.editing == taller.vista.NAMING && s.name_text() == ""
+    s.finish_name("Otra")
+    assert s.label == "Otra" && s.named == taller.vista.VARIANT
+    taller.vista.update(mut s, .Into { n: 2 })
+    assert s.ask is .None
+    // Lo que se escribía se termina antes: si no, caería en la tarjeta con el mismo id de la otra variante.
+    s.picked = [1]
+    taller.vista.update(mut s, .Edit)
+    assert s.editing == 1
+    taller.vista.update(mut s, .Into { n: 0 })
+    assert s.ask is .Switch && s.target == "" && s.editing == 0
+}
+
+priv fn hear(mut s: taller.vista.App, move msg: taller.vista.Msg, move cmds: ui.Cmds<taller.vista.Msg>) -> ui.Cmds<taller.vista.Msg> {
+    taller.vista.update(mut s, msg)
+    cmds
+}
+
+test "tocar una variante de la lista pide abrirla" {
+    let s = taller.vista.App.new(doc("Pueblo"))
+    s.list = .Past
+    s.by_variant = true
+    s.variants = ["Alegre", "Triste"]
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 760.0, 480.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // Pestañas, botón de crear, principal y «Alegre».
+    w.input_with(mut s, .Down { x: 500.0, y: 198.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 500.0, y: 198.0 }, taller.vista.draw, hear)
+    assert s.ask is .Switch && s.target == "Alegre"
+}
+
+/// Un disco donde ninguna carpeta se deja leer.
+priv layer SinLista: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn list(path: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } { fail std.sys.io_of(std.os.EACCES, path) }
+    ..
+}
+
+test "una variante borrada sale de la lista y vuelve igual, con su copia y su historial" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.make_dir_all("d/LYRK")?
+        let none = ""
+        let base = doc("Pueblo")
+        assert taller.variantes.create(MAIN, "Triste", base) == ""
+        let at = taller.variantes.file(MAIN, "Triste")
+        let p = taller.pasado.Past.new(at, base)
+        let _ = base.add(0, 0, 0.0, 0.0, "Fin")
+        assert p.save(base, mut none) == ""
+        p.close(base)
+        let text = std.sys.Fs.read(at)?
+        let d = taller.variantes.drop(MAIN, "Triste")?
+        assert taller.variantes.list(MAIN).0.len() == 0 && versiones.listar(taller.pasado.folder(at))?.versiones.len() == 0
+        // Otra con el mismo nombre empieza de cero.
+        assert taller.variantes.create(MAIN, "Triste", doc("Nueva")) == ""
+        let other = taller.variantes.drop(MAIN, "Triste")?
+        assert other.place != d.place
+        // Si algo no se deja mover no cambia nada.
+        provide { SinHistorial } { assert back(d) == "" }
+        assert taller.variantes.list(MAIN).0.len() == 0 && taller.variantes.kept(d)
+        assert back(d) == "Triste" && taller.variantes.list(MAIN).0 == ["Triste"]
+        assert std.sys.Fs.read(at)? == text && std.sys.Fs.exists("$at.bak")? && versiones.listar(taller.pasado.folder(at))?.versiones.len() == 2
+        // Ya volvió: pedirla otra vez no dice que volvió de nuevo.
+        assert !taller.variantes.kept(d) && back(d) == ""
+        // La otra no la pisa ni se queda atorada: vuelve con un número.
+        assert back(other) == "Triste 2" && read(taller.variantes.file(MAIN, "Triste 2"))? == "Nueva" && std.sys.Fs.read(at)? == text
+        // Un historial sin su lienzo también cuenta: no se mezcla con el de la que vuelve.
+        let last = taller.variantes.drop(MAIN, "Triste 2")?
+        std.sys.Fs.make_dir_all(taller.pasado.folder(taller.variantes.file(MAIN, "Triste 2")))?
+        assert back(last) == "Triste 2 2"
+        assert (try { let _ = taller.variantes.drop(MAIN, "No está")?; true } catch { _ => false }) == false
+    }
+}
+
+/// El nombre con el que volvió, o vacío si no se pudo.
+priv fn back(d: taller.variantes.Dropped) -> str needs { std.sys.Fs } { try { taller.variantes.bring_back(d)? } catch { _ => "" } }
+
+test "al pasar a otro lienzo solo se ofrecen las suyas, y al volver siguen ahí" {
+    provide { std.sys.MemFs } {
+        let other = "d/LYRK/otro.json"
+        let list: Vec<taller.variantes.Dropped> = []
+        for (path, name) in [(MAIN, "Triste"), (MAIN, "Alegre"), (other.clone(), "Largo")] {
+            assert taller.variantes.create(path, name, doc(name)) == ""
+            list.push(taller.variantes.drop(path, name)?)
+        }
+        // También desde una de sus variantes.
+        for (path, name) in [(MAIN, "Alegre"), (taller.variantes.file(MAIN, "Fin"), "Alegre"), (other.clone(), "Largo"), ("d/LYRK/nuevo.json", "")] {
+            let found = if taller.variantes.last_dropped(list, path) is .Some(d) { d.name.clone() } else { "" }
+            assert found == name
+        }
+        assert back(list[0]) == "Triste" && taller.variantes.list(MAIN).0 == ["Triste"] && taller.variantes.list(other).0.len() == 0
+    }
+}
+
+/// Un disco donde la carpeta del historial no se deja mover.
+priv layer SinHistorial: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if std.text.ends_with(from, "/historial") { fail std.sys.io_of(std.os.EACCES, from) }
+        std.sys.Fs.rename(from, to)?
+    }
+    ..
+}
+
+test "unir agrega lo que falta sin tocar lo de aquí, no se repite y se deshace en un paso" {
+    let mine = doc("Pueblo")
+    let _ = mine.add(0, 0, 300.0, 0.0, "Puerta")
+    let _ = mine.add(0, 0, 600.0, 0.0, "Amarie")
+    mine.toggle_wire(1, 2)
+    let theirs = taller.modelo.from_json(mine.to_json())?
+    // Allá cambió una, agregó otra y movió una tercera; aquí se agregó una con el mismo id.
+    let old = theirs.cards[1].clone()
+    theirs.edit(taller.modelo.Card { title: "Puerta cerrada", ..old }, false)
+    let _ = theirs.add(0, 0, 900.0, 0.0, "Final triste")
+    theirs.toggle_wire(2, 3)
+    theirs.toggle_wire(3, 4)
+    theirs.nudge([1], 5.0, 5.0)
+    let _ = mine.add(0, 0, 900.0, 300.0, "Final alegre")
+    let before = mine.to_json()
+    let (cards, wires) = (mine.cards.clone(), mine.wires.clone())
+    let (made, more) = mine.join(theirs)
+    assert made.len() == 2 && mine.cards.len() == 6
+    for i in 0..cards.len() { assert mine.cards[i] == cards[i] }
+    for w in wires { assert mine.wires.contains(w) }
+    let (shut, sad) = (made[0], made[1])
+    assert mine.cards[4].title == "Puerta cerrada" && mine.cards[4].x == 330.0 && mine.cards[5].title == "Final triste"
+    assert more == 3 && mine.wires.contains(taller.modelo.Wire { a: 1, b: shut }) && mine.wires.contains(taller.modelo.Wire { a: shut, b: 3 }) && mine.wires.contains(taller.modelo.Wire { a: 3, b: sad })
+    // Unir otra vez no agrega nada, ni un paso de deshacer.
+    let (again, none) = mine.join(theirs)
+    assert again.len() == 0 && none == 0
+    assert mine.undo_step() && mine.cards == cards && mine.wires == wires
+    assert mine.redo_step() && mine.cards.len() == 6 && before.len > 0
+}
+
+test "unir dos veces no repite aunque los ids choquen, y dos tarjetas iguales siguen siendo dos" {
+    let mine = doc("Pueblo")
+    let theirs = taller.modelo.from_json(mine.to_json())?
+    // Allá se borró la 2: las nuevas son la 3 y la 4, y aquí van a ser la 2 y la 3.
+    let gone = theirs.add(0, 0, 300.0, 0.0, "Borrada")
+    theirs.remove([gone])
+    for name in ["Puente", "Río"] { let _ = theirs.add(0, 0, if name == "Río" { 600.0 } else { 300.0 }, 0.0, name) }
+    // Y una igual a otra, encima de ella y unida con cable.
+    let twin = theirs.add(0, 0, 0.0, 0.0, "Pueblo")
+    theirs.toggle_wire(1, twin)
+    let (made, wires) = mine.join(theirs)
+    assert made.len() == 3 && wires == 1 && mine.cards.len() == 4 && mine.wires == [taller.modelo.Wire { a: 1, b: made[2] }]
+    let (again, more) = mine.join(theirs)
+    assert again.len() == 0 && more == 0 && mine.cards.len() == 4
+}
+
+test "un personaje que cambió no le quita su diálogo al de aquí" {
+    let mine = doc("Ana")
+    mine.set_kind([1], "personaje")
+    let _ = mine.add(0, 0, 300.0, 0.0, "Hola")
+    mine.toggle_wire(1, 2)
+    let theirs = taller.modelo.from_json(mine.to_json())?
+    let old = theirs.cards[0].clone()
+    theirs.edit(taller.modelo.Card { body: "capa roja", ..old }, false)
+    let (made, wires) = mine.join(theirs)
+    assert made.len() == 1 && wires == 0 && mine.wires.len() == 1
+}
+
+test "en la lista se une o se borra otra variante, nunca la abierta ni el principal" {
+    let s = taller.vista.App.new(doc("Pueblo"))
+    s.list = .Past
+    s.by_variant = true
+    s.variants = ["Alegre", "Triste"]
+    s.variant = "Triste"
+    for msg in [taller.vista.Msg.Join { n: 2 }, taller.vista.Msg.Drop { n: 2 }, taller.vista.Msg.Drop { n: 0 }, taller.vista.Msg.Drop { n: 9 }] {
+        taller.vista.update(mut s, msg)
+        assert s.ask is .None
+    }
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 760.0, 480.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // Los dos botones de «Alegre».
+    for (x, drop) in [(630.0f32, false), (688.0f32, true)] {
+        w.input_with(mut s, .Down { x, y: 198.0 }, taller.vista.draw, hear)
+        w.input_with(mut s, .Up { x, y: 198.0 }, taller.vista.draw, hear)
+        assert s.target == "Alegre" && (if drop { s.ask is .Drop } else { s.ask is .Join })
+        s.ask = .None
+    }
+    let other = doc("Pueblo")
+    let _ = other.add(0, 0, 300.0, 0.0, "Fin")
+    s.join(other)
+    assert s.doc.cards.len() == 2 && s.picked == [2] && std.text.contains(s.told, "1 tarjeta")
+    s.join(other)
+    assert s.doc.cards.len() == 2 && std.text.contains(s.told, "ya está todo")
+}
+
+test "la variante abierta se reconoce aunque su nombre se haya escrito con otras mayúsculas" {
+    let s = taller.vista.App.new(doc("Pueblo"))
+    s.variants = ["Alegre", "Triste"]
+    s.variant = "triste"
+    for msg in [taller.vista.Msg.Join { n: 2 }, taller.vista.Msg.Drop { n: 2 }, taller.vista.Msg.Into { n: 2 }] {
+        taller.vista.update(mut s, msg)
+        assert s.ask is .None
+    }
+    taller.vista.update(mut s, .Drop { n: 1 })
+    assert s.ask is .Drop && s.target == "Alegre"
+}

@@ -1,51 +1,91 @@
-# LYRK
+# Lyrk
 
 Lienzo para planear juegos: personajes, diálogos y decisiones en tarjetas unidas por cables, que Unity lee y actualiza
-solo. Es una app de escritorio ligera escrita en [Blood](https://github.com/anomalyco/blood) 0.0.20. Está en desarrollo
+solo. Es una app de escritorio ligera escrita en [Blood](https://github.com/anomalyco/blood) 0.0.23. Está en desarrollo
 y por ahora solo funciona en Windows.
-
-> La ventana, las carpetas y el menú de Unity todavía dicen «Taller», su nombre anterior.
 
 ## Qué hace hoy
 
 - **Tarjetas** de nota, personaje, diálogo y decisión, con colores, copiar, deshacer y rehacer.
-- **Cables:** arrastra desde el punto azul de una tarjeta para crear la siguiente.
-- **Guardado automático** en un JSON legible, con copia por si el archivo se daña.
+- **Tres temas:** constelación, jardín solar y esquema. Cambian el fondo, los colores y el dibujo de los
+  cables, y no modifican el archivo del lienzo.
+- **Letra propia:** Unbounded en los títulos y Nunito Sans en el resto. También trae Inter, Poppins, Montserrat, Literata y
+  JetBrains Mono, sin instalar nada.
+- **Cables:** arrastra desde el punto del borde de una tarjeta para crear la siguiente.
+- **Revisar el guion:** cuenta inicios y finales, y lista los caminos rotos: decisiones sin opciones, diálogos sueltos,
+  vueltas sin salida o salidas que Unity no usaría. Al tocar uno, el lienzo va a su tarjeta.
+- **Variables:** en un diálogo o una decisión escribe reglas entre corchetes, una por renglón. `[oro = 10]`, `[oro + 5]` y
+  `[oro - 5]` cambian una variable al llegar a la tarjeta. `[si oro >= 5]`, `[si llave]` y `[si no llave]` ponen una
+  condición para pasar por ella: en una decisión esconden la opción, y en un diálogo eligen la salida. Son números enteros
+  y empiezan en 0. La revisión avisa si una condición puede dejar la historia sin salida. En una nota o un personaje, los corchetes son texto normal.
+- **Recorrer el guion:** muestra la historia como la verá quien juegue, con quién habla y qué se puede elegir. Empieza en la
+  tarjeta seleccionada o en el inicio, y el lienzo sigue el camino. Tecla R; Enter o los números para avanzar.
+- **Guardado automático** en un JSON legible dentro de `Documentos/LYRK`, con copia por si el archivo se daña. Los lienzos
+  de `Documentos/Taller`, el nombre anterior, se siguen abriendo desde ahí. Lo que escribes en una tarjeta llega al disco cada cinco
+  segundos, aunque no la hayas cerrado. Si otro programa cambia el lienzo mientras lo tienes abierto, lo suyo queda como una variante;
+  si la carpeta ya no está, se crea otra vez; y si al cerrar no se puede guardar, queda una copia en `Documentos/LYRK`.
+- **Historial:** el botón de la barra lista las versiones guardadas con su fecha y lo que cambió («3 tarjetas nuevas, 1 cable
+  borrado»). Se guardan solas al empezar a cambiar un lienzo, cada diez minutos de trabajo y al cerrarlo; también puedes guardar una
+  con nombre. Al tocar una dice qué cambió desde entonces y deja volver a ella: antes guarda cómo estaba y se puede deshacer.
+  Quedan en `.historial/`, junto al lienzo, hasta 64 MB y 100 versiones. Al pasarse se borran las más viejas, nunca una con nombre.
+  No guarda las imágenes de los personajes.
+- **Variantes:** en el mismo botón, crea una copia con nombre para probar otro rumbo. Cada variante y el lienzo principal avanzan
+  por separado, con su propio historial, y se cambia de una a otra con un toque. Quedan en `.variantes/`; Unity sigue viendo solo
+  el principal. «Unir» agrega al lienzo abierto lo que otra tiene y ahí falta, sin cambiar ni quitar nada: si una tarjeta dice otra
+  cosa en las dos, quedan ambas, y Ctrl+Z lo deshace. «Borrar» la quita de la lista y se puede traer de vuelta con su historial
+  mientras la app siga abierta, con un número si ya hay otra que se llama igual; sus archivos quedan en
+  `.variantes/<lienzo>/.borradas/`.
+- **Imágenes y sprites:** una tarjeta puede llevar una PNG o una hoja de sprites, que se mueve en el lienzo. Si la editas en otro
+  programa, la tarjeta se actualiza sola en un segundo. Al elegir una de otra carpeta se copia a `recursos/`; «Ver archivo» muestra
+  la que hay que editar.
+- **Modelos 3D:** un `.glb` gira dentro de su tarjeta, con la forma y el color de sus materiales. No muestra texturas ni animaciones,
+  ni abre mallas comprimidas. Entre imágenes y modelos caben 240 cuadros a la vez, unos seis modelos; los demás se ven quietos hasta que
+  haya lugar.
+- **Documentos:** una tarjeta puede llevar un archivo `.md` o `.txt`; muestra el principio y se actualiza igual que las imágenes.
+  Entiende UTF-8, UTF-16 con marca y Windows-1252, y nunca cambia el archivo.
+- **Buscar:** Ctrl+F o la lupa. Busca en nombres, textos y documentos, sin importar mayúsculas ni acentos, y te lleva a la tarjeta.
 - **Personajes en pixel art:** crea sus hojas de sprites con Antigravity, usando tu propia sesión y tu propia cuota.
-  LYRK no lee ni guarda esa sesión.
+  Lyrk no lee ni guarda esa sesión. Si cierras la app mientras crea uno, antes pregunta si quieres esperarlo. Si pides otra caminata, la que había se queda igual y la nueva es `caminar2`, también en Unity.
 - **Unity:** un paquete convierte cada lienzo en un recurso con diálogos, opciones y animaciones ya cortadas.
 
 ## Cómo funciona
 
 ```
-app (lienzo) ──▶ lienzo.json + personajes/*.png ──▶ paquete de Unity ──▶ tu juego
+app (lienzo) ──▶ lienzo.json + sus imágenes ──▶ paquete de Unity ──▶ tu juego
      └──▶ personajes/generar.py ──▶ Antigravity ──▶ limpiar.py (fondo, píxeles y paleta)
 ```
 
 | Carpeta | Contenido |
 |---|---|
 | `app/` | La ventana, el modelo de datos y el guardado. `app/c/` tiene lo que Blood aún no ofrece en Windows |
+| `versiones/` | Guarda versiones de cualquier archivo. No sabe de lienzos, así que otra app puede copiar la carpeta tal cual |
+| `fuentes/` | Las letras de la app. Debe ir junto a `lyrk.exe` |
 | `personajes/` | Genera la hoja y la convierte en pixel art con transparencia |
 | `unity/com.taller.lienzo/` | Paquete para Unity 6000.3. Su [guía](unity/com.taller.lienzo/README.md) explica cómo usarlo |
-| `parches/` | Cambios que Blood 0.0.20 necesita para la ventana en Windows |
+| `parches/` | Cambios que Blood 0.0.23 necesita para la ventana en Windows |
 
 El lienzo solo pasa datos: nunca escribe en tu proyecto de Unity ni ejecuta el juego.
 
 ## Compilar
 
-Necesitas Blood 0.0.20 con su código fuente, LLVM y Python con Pillow y NumPy.
+Necesitas Git, `curl` y Clang (LLVM). En Windows usa Git Bash y ten también las herramientas de C++ de Visual Studio y
+Python con Pillow y NumPy.
 
 ```sh
-export BLOOD_DIR=/ruta/a/blood
-git -C "$BLOOD_DIR" apply "$PWD/parches/blood-0.0.20-windows.patch"   # una sola vez
 ./construir.sh revisar    # revisa el código
 ./construir.sh probar     # pruebas
 ./construir.sh compilar   # crea lyrk.exe
+./construir.sh medir      # cuánto tarda con 5,000 tarjetas, sin ventana
 ```
+
+La primera vez, `preparar.sh` descarga Blood 0.0.23 a `blood/`, comprueba que sea exactamente la versión esperada y le
+aplica los parches. Pesa unos 120 MB. Para usar otro Blood 0.0.23 ya preparado, indica su carpeta en `BLOOD_DIR`.
+
+En Linux se puede revisar, probar y compilar, pero faltan partes de la ventana y crear personajes.
 
 ## Falta
 
 - Probar el paquete dentro del editor de Unity.
-- Linux y macOS.
+- La ventana completa en Linux, y macOS.
 
 El código de terceros y sus licencias están en [AVISOS.md](AVISOS.md).

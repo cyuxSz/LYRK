@@ -1,0 +1,200 @@
+/// Fondos de los temas: pixel art que la app dibuja al elegir el tema, sin imágenes guardadas.
+namespace taller.fondo
+
+pub const W: i64 = 480
+pub const H: i64 = 300
+const BAYER: [f32; 16] = [0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0]
+const TAU: f32 = 6.2831853
+
+/// Píxeles RGBA, de arriba abajo.
+pub struct Art { pub w: i64, pub h: i64, pub px: Vec<u8> }
+
+priv fn Art.blank(w: i64, h: i64, hex: u32) -> Art {
+    let a = Art { w, h, px: std.Vec.filled<u8>((w * h * 4).to_u64(), 255u8) }
+    a.block(0, 0, w - 1, h - 1, hex)
+    a
+}
+
+priv fn Art.dot(mut a: Art, x: i64, y: i64, hex: u32) {
+    if x < 0 || y < 0 || x >= a.w || y >= a.h { return }
+    let at = ((y * a.w + x) * 4).to_u64()
+    a.px[at] = ((hex >> 16u32) & 255u32).to_u8()
+    a.px[at + 1] = ((hex >> 8u32) & 255u32).to_u8()
+    a.px[at + 2] = (hex & 255u32).to_u8()
+}
+
+priv fn Art.block(mut a: Art, x0: i64, y0: i64, x1: i64, y1: i64, hex: u32) {
+    for y in y0..y1 + 1 { for x in x0..x1 + 1 { a.dot(x, y, hex) } }
+}
+
+priv fn Art.disc(mut a: Art, x: f32, y: f32, r: f32, hex: u32) {
+    let reach = whole(r) + 1
+    let (cx, cy) = (whole(x), whole(y))
+    for j in cy - reach..cy + reach + 1 { for i in cx - reach..cx + reach + 1 {
+        let (u, v) = (i.to_f32() + 0.5 - x, j.to_f32() + 0.5 - y)
+        if u * u + v * v <= r * r { a.dot(i, j, hex) }
+    } }
+}
+
+priv fn Art.line(mut a: Art, x0: f32, y0: f32, x1: f32, y1: f32, hex: u32) {
+    let n = most(most(std.f32.abs(x1 - x0), std.f32.abs(y1 - y0)), 1.0)
+    let steps = whole(n)
+    for i in 0..steps + 1 {
+        let t = i.to_f32() / steps.to_f32()
+        a.dot(whole(x0 + (x1 - x0) * t + 0.5), whole(y0 + (y1 - y0) * t + 0.5), hex)
+    }
+}
+
+priv fn Art.star(mut a: Art, x: i64, y: i64, n: i64, hex: u32, core: u32) {
+    a.block(x - n, y, x + n, y, hex)
+    a.block(x, y - n, x, y + n, hex)
+    a.block(x - n / 3, y - n / 3, x + n / 3, y + n / 3, core)
+}
+
+/// Convierte 0..1 en una paleta corta; entre dos colores intercala píxeles.
+priv fn Art.shade(mut a: Art, x: i64, y: i64, value: f32, colors: [u32]) {
+    let at = std.f32.clamp(value, 0.0, 0.999) * (colors.len() - 1).to_f32()
+    let k = std.f32.floor(at)
+    let up: u64 = if at - k > BAYER[((y % 4) * 4 + x % 4).to_u64()] / 16.0 { 1 } else { 0 }
+    a.dot(x, y, colors[whole(k).to_u64() + up])
+}
+
+priv fn whole(x: f32) -> i64 { std.f32.floor(x).to_i64() }
+priv fn most(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+
+/// Número entre 0 y 1 que depende solo de sus tres entradas: el fondo sale siempre igual.
+priv fn roll(seed: u32, i: i64, j: i64) -> f32 {
+    let n = seed.wrapping_mul(0x9e3779b1u32) ^ i.to_u32().wrapping_mul(0x85ebca6bu32) ^ j.to_u32().wrapping_mul(0xc2b2ae35u32)
+    n = (n ^ (n >> 15u32)).wrapping_mul(0x2c1b3c6du32)
+    n = (n ^ (n >> 12u32)).wrapping_mul(0x297a2d39u32)
+    n = n ^ (n >> 15u32)
+    (n >> 8u32).to_f32() / 16777216.0
+}
+
+/// Ruido suave entre 0 y 1 con manchas de `cell` píxeles.
+priv fn noise(seed: u32, cell: i64, x: i64, y: i64) -> f32 {
+    let (i, j) = (x / cell, y / cell)
+    let (u, v) = ((x % cell).to_f32() / cell.to_f32(), (y % cell).to_f32() / cell.to_f32())
+    let (u, v) = (u * u * (3.0 - 2.0 * u), v * v * (3.0 - 2.0 * v))
+    let top = roll(seed, i, j) * (1.0 - u) + roll(seed, i + 1, j) * u
+    let low = roll(seed, i, j + 1) * (1.0 - u) + roll(seed, i + 1, j + 1) * u
+    top * (1.0 - v) + low * v
+}
+
+/// 0 en el centro y 1 en las esquinas: el dibujo no estorba a las tarjetas.
+priv fn edge(x: i64, y: i64) -> f32 {
+    std.f32.clamp(std.f32.hypot(x.to_f32() / 240.0 - 1.0, y.to_f32() / 150.0 - 1.0) - 0.42, 0.0, 1.0)
+}
+
+priv fn sky() -> Art {
+    let a = Art.blank(W, H, 0x11122eu32)
+    let colors: [u32; 6] = [0x11122eu32, 0x11122eu32, 0x1a1a40u32, 0x262251u32, 0x352a63u32, 0x47336fu32]
+    for y in 0..H { for x in 0..W {
+        let cloud = noise(4u32, 90, x, y) * 0.55 + noise(5u32, 38, x, y) * 0.3 + noise(6u32, 14, x, y) * 0.15
+        a.shade(x, y, std.f32.clamp((cloud - 0.36) * 2.6, 0.0, 1.0) * std.f32.clamp(edge(x, y) * 1.9, 0.0, 1.0), colors)
+    } }
+    let faint: [u32; 4] = [0x59609au32, 0x59609au32, 0x8b93c9u32, 0xd5dafau32]
+    for n in 0..150i64 {
+        a.dot(whole(roll(8u32, n, 0) * 480.0), whole(roll(8u32, n, 1) * 300.0), faint[whole(roll(8u32, n, 2) * 4.0).to_u64()])
+    }
+    for g in [(104.0f32, 62.0f32, 27.0f32, 9.0f32, -0.5f32), (74.0f32, 226.0f32, 15.0f32, 7.0f32, -0.45f32), (398.0f32, 236.0f32, 19.0f32, 8.0f32, 0.4f32)] {
+        let (sn, cs) = (std.f32.sin(g.4), std.f32.cos(g.4))
+        for n in 0..420i64 {
+            let t = std.f32.pow(roll(whole(g.0).to_u32(), n, 0), 0.7)
+            let loose = (roll(whole(g.0).to_u32(), n, 1) + roll(whole(g.0).to_u32(), n, 2) - 1.0) * 0.4
+            let turn = t * 5.5 + (n % 2).to_f32() * TAU / 2.0 + loose
+            let (u, v) = (std.f32.cos(turn) * g.2 * t, std.f32.sin(turn) * g.3 * t)
+            a.dot(whole(g.0 + u * cs - v * sn), whole(g.1 + u * sn + v * cs), if t < 0.25 { 0xf3d9b0u32 } else if t < 0.6 { 0xa98bd0u32 } else { 0x6a5aa8u32 })
+        }
+    }
+    for s in [(38i64, 26i64, 5i64, 0x9a8fe0u32), (452i64, 44i64, 4i64, 0xc39beau32), (42i64, 262i64, 5i64, 0xf0c98au32), (300i64, 20i64, 3i64, 0x9fc3ffu32), (440i64, 158i64, 3i64, 0x9fc3ffu32), (190i64, 282i64, 3i64, 0xc39beau32), (24i64, 128i64, 2i64, 0x9fc3ffu32)] {
+        a.star(s.0, s.1, s.2, s.3, 0xfff4dcu32)
+    }
+    a
+}
+
+const DARK: u32 = 0x2f5a35u32
+const MID: u32 = 0x4f8a48u32
+const LIGHT: u32 = 0x86b95du32
+
+priv fn Art.leaf(mut a: Art, x: f32, y: f32, turn: f32, n: f32) {
+    let (sn, cs) = (std.f32.sin(turn), std.f32.cos(turn))
+    let reach = whole(n) + 2
+    for j in whole(y) - reach..whole(y) + reach { for i in whole(x) - reach..whole(x) + reach {
+        let (dx, dy) = (i.to_f32() + 0.5 - x, j.to_f32() + 0.5 - y)
+        let t = (dx * cs + dy * sn) / n
+        if t < 0.0 || t > 1.0 { continue }
+        let off = std.f32.abs(dy * cs - dx * sn) / (std.f32.sin(TAU / 2.0 * t) * n * 0.3 + 0.01)
+        if off < 0.68 { a.dot(i, j, MID) } else if off <= 1.1 { a.dot(i, j, DARK) }
+    } }
+    a.line(x, y, x + cs * n * 0.8, y + sn * n * 0.8, LIGHT)
+}
+
+priv fn Art.flower(mut a: Art, x: f32, y: f32, hex: u32) {
+    for ring in [(3.2f32, 0x5b4a63u32), (2.2f32, hex)] {
+        for k in 0..5i64 {
+            let t = k.to_f32() * TAU / 5.0 - TAU / 4.0
+            a.disc(x + std.f32.cos(t) * 3.4, y + std.f32.sin(t) * 3.4, ring.0, ring.1)
+        }
+    }
+    a.block(whole(x) - 1, whole(y) - 1, whole(x) + 1, whole(y) + 1, 0xf0b440u32)
+}
+
+/// Enredadera sobre una curva de cuatro puntos; se adelgaza hacia la punta y lleva una hoja cada `every` pasos.
+struct Vine { x: [f32; 4], y: [f32; 4], fat: f32, every: i64, bloom: i64, tint: u32 }
+
+priv fn curve(p: [f32; 4], t: f32) -> f32 {
+    let u = 1.0 - t
+    u * u * u * p[0] + 3.0 * u * u * t * p[1] + 3.0 * u * t * t * p[2] + t * t * t * p[3]
+}
+
+priv fn Art.vine(mut a: Art, v: Vine, seed: u32) {
+    let k = 1i64
+    while k * v.every < 158 {
+        let t = (k * v.every).to_f32() / 160.0
+        let ahead = std.f32.atan2(curve(v.y, t + 0.01) - curve(v.y, t - 0.01), curve(v.x, t + 0.01) - curve(v.x, t - 0.01))
+        a.leaf(curve(v.x, t), curve(v.y, t), ahead + (if k % 2 == 1 { 0.95 } else { -0.95 }), 12.0 + roll(seed, k, 9) * 5.0)
+        k += 1
+    }
+    for coat in [(1.0f32, DARK, 0.0f32), (0.62f32, MID, 0.0f32), (0.24f32, LIGHT, -0.25f32)] {
+        for i in 0..161i64 {
+            let t = i.to_f32() / 160.0
+            a.disc(curve(v.x, t), curve(v.y, t) + coat.2 * v.fat, most(v.fat * (1.0 - 0.7 * t) * coat.0, 0.6), coat.1)
+        }
+    }
+    if v.bloom > 0 { a.flower(curve(v.x, v.bloom.to_f32() / 160.0), curve(v.y, v.bloom.to_f32() / 160.0), v.tint) }
+}
+
+priv fn garden() -> Art {
+    let a = Art.blank(W, H, 0xd3e9c0u32)
+    let colors: [u32; 4] = [0xe4f1cdu32, 0xd3e9c0u32, 0xc2e0b5u32, 0xb0d6abu32]
+    for y in 0..H { for x in 0..W {
+        a.shade(x, y, 0.15 + 0.55 * y.to_f32() / 300.0 + 0.35 * noise(3u32, 150, x, y) - 0.25 * (1.0 - x.to_f32() / 480.0), colors)
+    } }
+    a.vine(Vine { x: [-6.0, 50.0, 52.0, 76.0], y: [86.0, 80.0, 24.0, -8.0], fat: 5.0, every: 24, bloom: 0, tint: 0u32 }, 1u32)
+    a.vine(Vine { x: [-6.0, 60.0, 100.0, 148.0], y: [50.0, 70.0, 40.0, 6.0], fat: 3.6, every: 20, bloom: 118, tint: 0xdfe6ffu32 }, 2u32)
+    a.vine(Vine { x: [20.0, 44.0, 6.0, 16.0], y: [72.0, 100.0, 126.0, 158.0], fat: 2.6, every: 26, bloom: 150, tint: 0xdfe6ffu32 }, 3u32)
+    a.vine(Vine { x: [486.0, 440.0, 446.0, 420.0], y: [78.0, 70.0, 26.0, -8.0], fat: 5.0, every: 24, bloom: 70, tint: 0xdfe6ffu32 }, 4u32)
+    a.vine(Vine { x: [484.0, 430.0, 400.0, 366.0], y: [40.0, 52.0, 34.0, 6.0], fat: 3.4, every: 22, bloom: 130, tint: 0xd9b3eau32 }, 5u32)
+    a.vine(Vine { x: [462.0, 440.0, 476.0, 462.0], y: [66.0, 96.0, 116.0, 146.0], fat: 2.6, every: 26, bloom: 150, tint: 0xf2a08cu32 }, 6u32)
+    a.vine(Vine { x: [-6.0, 40.0, 30.0, 66.0], y: [210.0, 230.0, 280.0, 308.0], fat: 5.4, every: 24, bloom: 60, tint: 0xd9b3eau32 }, 7u32)
+    a.vine(Vine { x: [-6.0, 60.0, 100.0, 150.0], y: [268.0, 292.0, 262.0, 292.0], fat: 3.8, every: 20, bloom: 96, tint: 0xdfe6ffu32 }, 8u32)
+    a.vine(Vine { x: [486.0, 442.0, 470.0, 416.0], y: [196.0, 216.0, 262.0, 308.0], fat: 5.2, every: 24, bloom: 60, tint: 0xf2a08cu32 }, 9u32)
+    a.vine(Vine { x: [484.0, 436.0, 410.0, 360.0], y: [262.0, 250.0, 296.0, 290.0], fat: 3.6, every: 20, bloom: 120, tint: 0xf0b440u32 }, 10u32)
+    for p in [(196.0f32, 34.0f32, 0.6f32), (300.0f32, 26.0f32, 2.4f32), (402.0f32, 92.0f32, 0.9f32), (96.0f32, 196.0f32, 2.2f32), (246.0f32, 284.0f32, 0.4f32)] { a.leaf(p.0, p.1, p.2, 10.0) }
+    for n in 0..16i64 {
+        a.star(20 + whole(roll(5u32, n, 0) * 440.0), 20 + whole(roll(5u32, n, 1) * 260.0), if n % 3 == 0 { 2 } else { 1 }, 0xf7fbdcu32, 0xffffffu32)
+    }
+    a
+}
+
+/// Mosaico que se repite: 8 × 8 puntos.
+priv fn dots() -> Art {
+    let a = Art.blank(416, 416, 0xf3f4f6u32)
+    for j in 0..8i64 { for i in 0..8i64 { a.disc(i.to_f32() * 52.0 + 26.0, j.to_f32() * 52.0 + 26.0, 2.1, 0xb9bdc7u32) } }
+    a
+}
+
+pub fn paint(theme: u64) -> Art {
+    match theme { 1 => garden(), 2 => dots(), _ => sky() }
+}

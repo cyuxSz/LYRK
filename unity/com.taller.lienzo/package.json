@@ -1,8 +1,8 @@
 {
   "name": "com.taller.lienzo",
-  "version": "0.1.0",
-  "displayName": "Taller",
-  "description": "Lee los lienzos de Taller y los actualiza cada vez que se guardan.",
+  "version": "0.2.0",
+  "displayName": "LYRK",
+  "description": "Lee los lienzos de LYRK y los actualiza cada vez que se guardan.",
   "unity": "6000.3",
   "dependencies": {
     "com.unity.2d.sprite": "1.0.0",
