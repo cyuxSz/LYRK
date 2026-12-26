@@ -100,8 +100,10 @@ def sin_carpeta(casa, lienzo):
         shutil.move(lienzo.parent, Path(casa, "otra"))
         escribir(p.pid, h, "Segunda")
         terminar(p)
-        aceptar(p, 4)
-        comprueba("Primera" in leer(lienzo) and "Segunda" in leer(lienzo), "si la carpeta ya no está, se crea otra vez y se guarda")
+        comprueba(aceptar(p, 5), "avisa que la carpeta ya no estaba")
+        # Lo último que se escribió se guarda un momento después del aviso.
+        espera("que se guarde en la carpeta nueva", lambda: "Primera" in leer(lienzo) and "Segunda" in leer(lienzo))
+        comprueba(True, "si la carpeta ya no está, se crea otra vez y se guarda")
         u.PostMessageW(h, CLOSE, 0, 0)
         comprueba(p.wait(20) == 0, "cierra bien")
     finally:
