@@ -217,8 +217,6 @@ pub struct App {
     pub failed: bool = false
     /// `ultimo.txt` que el próximo guardado bueno debe apuntar a este lienzo; vacío si ya lo hace.
     pub recent: str = ""
-    /// Cómo quedó el archivo del lienzo, para notar si otro programa lo cambia.
-    pub disk: taller.inicio.Seen = taller.inicio.Seen {}
     /// Lo que hay que avisar de un guardado cuando ya no se esté escribiendo.
     pub notice: str = ""
     /// Lo que va escrito en el campo abierto, que todavía no entra a su tarjeta, y si falta que llegue al disco.

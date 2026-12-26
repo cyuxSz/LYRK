@@ -116,6 +116,15 @@ pub fn see(path: str) -> Seen needs { std.sys.Fs } {
     } catch { _ => Seen { sure: false } }
 }
 
+/// Cómo quedó `path` después de guardar `text` ahí. Si ya no se puede leer o tiene otra cosa, lo de la app sigue siendo `text`: el
+/// siguiente guardado lo compara con eso y aparta lo del otro programa.
+pub fn wrote(path: str, text: str) -> Seen needs { std.sys.Fs } {
+    let mark = versiones.huella(std.bytes.of_str(text).view_of())
+    let now = see(path)
+    if now.sure && now.mark == mark { return now }
+    Seen { mark: move mark }
+}
+
 priv fn folder(path: str) -> str { try { std.text.rsplit_once(path, "/")?.before.clone() } catch { _ => "." } }
 
 /// Va antes de guardar en `path`. Si otro programa cambió el lienzo desde `seen`, lo suyo queda como una variante, porque guardar encima

@@ -305,3 +305,48 @@ test "al cerrar sin poder guardar queda una copia que no pisa nada" {
         assert taller.inicio.rescue("d/LYRK", "usb/.variantes/juego/Otro final.json", text_of("V")) == "d/LYRK/juego · Otro final rescatado.json"
     }
 }
+
+test "un cambio de otro programa justo después de guardar también se nota" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.create_dir("d")?
+        let path = "d/a.json"
+        let none = ""
+        let mine = text_of("Mío")
+        assert taller.inicio.save(path, mine, mut none) == ""
+        assert taller.inicio.before_save(path, taller.inicio.wrote(path, mine))? == ""
+        // Lo cambió antes de que la app volviera a leerlo, o no lo dejaba leer.
+        let blind = taller.inicio.Seen {}
+        provide { Bloqueado("a.json") } { blind = taller.inicio.wrote(path, mine) }
+        assert taller.inicio.before_save(path, blind)? == ""
+        put(path, "Escrito por otro")?
+        for seen in [taller.inicio.wrote(path, mine), blind] { assert std.text.contains(taller.inicio.before_save(path, seen)?, "«De otro programa»") }
+        assert title("d/.variantes/a/De otro programa.json") == "Escrito por otro"
+    }
+}
+
+/// Un disco que apunta cuando se le pide esperar a que lo escrito quede, y que puede no saber hacerlo.
+priv layer Espera(file: bool, dir: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        if !file { fail std.sys.io_of(std.os.EINVAL, "") }
+        std.sys.Fs.sync(fd, how)?
+        std.sys.Fs.write("d/espero", [1u8])?
+    }
+    fn sync_dir_os(folder: std.path.OsPath) fails { std.sys.IoError } {
+        if !dir { fail std.sys.io_of(std.os.EINVAL, folder.display_safe()) }
+    }
+    ..
+}
+
+test "el lienzo está en el disco antes de reemplazar al anterior, y si el disco no sabe esperar se guarda igual" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("d")?
+        let none = ""
+        provide { Espera(false, true) } { assert taller.inicio.save("d/a.json", text_of("Uno"), mut none) == "" }
+        assert title("d/a.json") == "Uno" && !std.sys.Fs.exists("d/espero")?
+        provide { Espera(true, false) } { assert taller.inicio.save("d/a.json", text_of("Dos"), mut none) == "" }
+        assert title("d/a.json") == "Dos" && title("d/a.json.bak") == "Uno" && std.sys.Fs.exists("d/espero")?
+        // No quedan archivos a medias.
+        assert std.sys.Fs.list("d")?.len() == 3
+    }
+}
