@@ -42,7 +42,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
     firmes, _ = titulos(lienzo)
     comprueba(len(firmes) == MUCHAS, "el lienzo tiene 5,000 tarjetas")
 
-    a_medias = llegaron = 0
+    # Primero se escribe la copia y después el lienzo, cada uno en un archivo aparte que al final toma su lugar.
+    COPIA, LIENZO = ".lienzo.json.bak.blood-tmp-", ".lienzo.json.blood-tmp-"
+    cortes, llegaron = {COPIA: 0, LIENZO: 0}, 0
     for n in range(VUELTAS):
         p, h = abrir(casa)
         try:
@@ -58,21 +60,23 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
                 time.sleep(random.uniform(0.4, 1.0))
             else:
                 # En cuanto aparece el archivo que se está escribiendo.
-                while time.time() < fin and archivos(lienzo.parent) <= antes and lienzo.stat().st_mtime_ns == fecha:
+                busca = COPIA if n % 4 == 0 else LIENZO
+                while time.time() < fin and not any(f.startswith(busca) for f in archivos(lienzo.parent) - antes) and lienzo.stat().st_mtime_ns == fecha:
                     pass
                 comprueba(time.time() < fin, f"vuelta {n}: empezó a guardar")
         finally:
             p.kill()
             p.wait()
-        sueltos = archivos(lienzo.parent) - antes - {"lienzo.json", "lienzo.json.bak", "ultimo.txt"}
-        a_medias += bool(sueltos)
+        for f in archivos(lienzo.parent) - antes:
+            for donde in cortes:
+                cortes[donde] += f.startswith(donde)
         ahora, cables = titulos(lienzo)
         if not firmes <= ahora or not cables:
             comprueba(False, f"vuelta {n}: faltan {len(firmes - ahora)} tarjetas o algún cable")
         llegaron += nuevo in ahora
         firmes = ahora
-    comprueba(True, f"{VUELTAS} cortes: {a_medias} a mitad de un guardado, y {llegaron} cuando lo nuevo ya estaba en el disco; no se perdió nada")
-    comprueba(a_medias, "algún corte cayó a mitad de un guardado")
+    comprueba(True, f"{VUELTAS} cortes: {cortes[COPIA]} al escribir la copia, {cortes[LIENZO]} al escribir el lienzo, y {llegaron} cuando lo nuevo ya estaba en el disco; no se perdió nada")
+    comprueba(cortes[COPIA] and cortes[LIENZO], "algún corte cayó en cada parte del guardado")
 
     p, h = abrir(casa)
     escribir(p.pid, h, "Final")
@@ -81,4 +85,3 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
     ahora, cables = titulos(lienzo)
     comprueba(firmes < ahora and "Final" in ahora and cables, "queda todo, con sus cables")
     comprueba(list(Path(lienzo.parent, ".historial", "lienzo").glob("*.version")), "y el historial sigue guardando versiones")
-    print("quedan sueltos:", sorted(archivos(lienzo.parent) - {"lienzo.json", "lienzo.json.bak", "ultimo.txt"}))
