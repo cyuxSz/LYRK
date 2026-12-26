@@ -149,6 +149,8 @@ pub fn before_save(path: str, seen: Seen) -> str needs { std.sys.Fs } fails { st
     for n in 1..1000u64 {
         let name = if n == 1 { "De otro programa" } else { "De otro programa $n" }
         let to = taller.variantes.file(path, name)
+        // La abierta puede ser justo una de estas: ahí va a quedar lo de la app.
+        if std.text.ascii_lower_str(to) == std.text.ascii_lower_str(path) { continue }
         let done = "Otro programa cambió tu lienzo mientras lo tenías abierto. Lo tuyo ya se guardó, y lo que cambió el otro quedó como la variante «$name». Está en Historial, en Variantes."
         // Si el guardado falló después de apartarlo, no se aparta dos veces.
         if taller.guardado.leer(to)? is .Some(old) { if old.view_of() == b.view_of() { return done } else { continue } }

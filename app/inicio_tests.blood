@@ -350,3 +350,15 @@ test "el lienzo está en el disco antes de reemplazar al anterior, y si el disco
         assert std.sys.Fs.list("d")?.len() == 3
     }
 }
+
+test "si lo abierto es la variante de otro programa, lo que cambie otro no se confunde con ella" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/.variantes/a")?
+        let path = "d/.variantes/a/De otro programa.json"
+        put(path, "Mío")?
+        let seen = taller.inicio.see(path)
+        put(path, "Escrito por otro")?
+        assert std.text.contains(taller.inicio.before_save(path, seen)?, "«De otro programa 2»")
+        assert title("d/.variantes/a/De otro programa 2.json") == "Escrito por otro"
+    }
+}

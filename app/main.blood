@@ -36,6 +36,7 @@ priv fn save(mut past: taller.pasado.Past, mut s: taller.vista.App) -> str needs
     if why.len == 0 {
         let old = s.lend()
         why = past.save(s.doc, mut s.recent)
+        if old is .Some(_) { past.unsettle() }
         s.give_back(move old)
     }
     s.saved(why.len == 0)
@@ -63,7 +64,7 @@ priv fn leave(mut past: taller.pasado.Past, mut s: taller.vista.App, dir: str, b
         })
     if done && s.doc.rev == s.saved_rev { past.close(s.doc) } else if done {
         let to = taller.inicio.rescue(dir, path, s.doc.to_json())
-        alert(if to.len > 0 { "Tu lienzo no se pudo guardar en su sitio. Quedó una copia completa en:\n$to" } else { "Tampoco se pudo dejar una copia en:\n$dir" })
+        alert(if to.len > 0 { "Tu lienzo no se pudo guardar en su sitio. Quedó una copia de sus tarjetas y cables en:\n$to\n\nLas imágenes y los documentos siguen en la carpeta de tu lienzo." } else { "Tampoco se pudo dejar una copia en:\n$dir" })
     }
     if done { tell(mut s) }
     done

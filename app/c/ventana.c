@@ -96,8 +96,8 @@ static LRESULT CALLBACK marco(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         // al guardar, la app termina y Windows sigue; si falla, el motivo queda a la vista.
         case WM_QUERYENDSESSION: {
             if (g_aviso) return FALSE;
-            // También se detiene si se está creando un personaje, para preguntar antes de perderlo.
-            bool creando = taller_make_state() == 1;
+            // También se detiene si se está creando un personaje, para preguntar antes de perderlo, o si ya terminó y aún no llega a su tarjeta.
+            bool creando = taller_make_state() != 0;
             if (!g_falta && g_estado == 0 && !creando) return TRUE;
             terminar();
             ShutdownBlockReasonCreate(h, creando ? L"Se está creando un personaje." : L"Guardando el lienzo…");

@@ -109,6 +109,10 @@ pub fn Past.save(mut p: Past, doc: taller.modelo.Doc, mut recent: str) -> str ne
     why
 }
 
+/// Lo último que se guardó llevaba un texto a medio escribir, que puede terminar en nada. Al cerrar se compara otra vez con la última
+/// versión; si es igual no se repite.
+pub fn Past.unsettle(mut p: Past) { p.rev = 18446744073709551615 }
+
 /// Cambia el nombre de una versión; vacío se lo quita. Devuelve por qué no se pudo, o vacío.
 pub fn Past.name(p: Past, id: u64, name: str) -> str needs { std.sys.Fs } {
     try { let _ = versiones.nombrar(folder(p.path), id, name)?; "" } catch { std.sys.IoError { kind, path: donde } => taller.guardado.motivo(std.sys.io(kind, donde)), f => motive(f) }
