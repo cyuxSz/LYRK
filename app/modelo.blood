@@ -322,22 +322,30 @@ priv fn alike(a: Card, b: Card) -> bool { Card { id: a.id, x: a.x, y: a.y, ..b.c
 pub fn Doc.join(mut d: Doc, other: Doc) -> (Vec<u64>, u64) {
     let c = Change {}
     let made: Vec<u64> = []
-    // Con qué id queda aquí cada tarjeta de `other`.
+    // Con qué id queda aquí cada tarjeta de `other`. Una de aquí solo puede ser una de allá.
     let ids: Vec<u64> = []
+    let taken: Vec<bool> = []
+    for _ in d.cards { taken.push(false) }
     for b in other.cards {
-        let (x, y) = (b.x, b.y)
-        if d.find(b.id) is .Some(i) {
-            if alike(d.cards[i], b) { ids.push(b.id); continue }
-            x += 30.0
-            y += 30.0
+        ids.push(0)
+        if d.find(b.id) is .Some(i) { if alike(d.cards[i], b) { taken[i] = true; ids[ids.len() - 1] = b.id } }
+    }
+    for k in 0..other.cards.len() {
+        if ids[k] != 0 { continue }
+        let b = other.cards[k].clone()
+        // Si ya se había sumado antes, en su lugar o al lado, no se repite.
+        let busy = false
+        for i in 0..d.cards.len() {
+            let same = d.cards[i].x == b.x && d.cards[i].y == b.y
+            if !same && !(d.cards[i].x == b.x + 30.0 && d.cards[i].y == b.y + 30.0) { continue }
+            if !taken[i] && alike(d.cards[i], b) { taken[i] = true; ids[k] = d.cards[i].id; break }
+            if same { busy = true }
         }
-        // Si ya se había sumado antes, no se repite.
-        let twin: u64 = 0
-        for a in d.cards { if a.x == x && a.y == y && alike(a, b) { twin = a.id; break } }
-        if twin != 0 { ids.push(twin); continue }
-        c.cards_after.push(Card { id: d.next, x, y, ..b.clone() })
+        if ids[k] != 0 { continue }
+        let aside: f32 = if busy { 30.0 } else { 0.0 }
+        ids[k] = d.next
         made.push(d.next)
-        ids.push(d.next)
+        c.cards_after.push(Card { id: d.next, x: b.x + aside, y: b.y + aside, ..b })
         d.next += 1
     }
     for w in other.wires {

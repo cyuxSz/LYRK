@@ -147,6 +147,7 @@ test "una variante borrada sale de la lista y vuelve igual, con su copia y su hi
         assert taller.variantes.bring_back(MAIN, d) == "" && taller.variantes.list(MAIN).0 == ["Triste"]
         assert std.sys.Fs.read(at)? == text && std.sys.Fs.exists("$at.bak")? && versiones.listar(taller.pasado.folder(at))?.versiones.len() == 2
         assert !std.sys.Fs.exists("${d.place}/lienzo.json")?
+        assert (try { let _ = taller.variantes.drop(MAIN, "No está")?; true } catch { _ => false }) == false
     }
 }
 
@@ -188,6 +189,22 @@ test "unir agrega lo que falta sin tocar lo de aquí, no se repite y se deshace 
     assert again.len() == 0 && none == 0
     assert mine.undo_step() && mine.cards == cards && mine.wires == wires
     assert mine.redo_step() && mine.cards.len() == 6 && before.len > 0
+}
+
+test "unir dos veces no repite aunque los ids choquen, y dos tarjetas iguales siguen siendo dos" {
+    let mine = doc("Pueblo")
+    let theirs = taller.modelo.from_json(mine.to_json())?
+    // Allá se borró la 2: las nuevas son la 3 y la 4, y aquí van a ser la 2 y la 3.
+    let gone = theirs.add(0, 0, 300.0, 0.0, "Borrada")
+    theirs.remove([gone])
+    for name in ["Puente", "Río"] { let _ = theirs.add(0, 0, if name == "Río" { 600.0 } else { 300.0 }, 0.0, name) }
+    // Y una igual a otra, encima de ella y unida con cable.
+    let twin = theirs.add(0, 0, 0.0, 0.0, "Pueblo")
+    theirs.toggle_wire(1, twin)
+    let (made, wires) = mine.join(theirs)
+    assert made.len() == 3 && wires == 1 && mine.cards.len() == 4 && mine.wires == [taller.modelo.Wire { a: 1, b: made[2] }]
+    let (again, more) = mine.join(theirs)
+    assert again.len() == 0 && more == 0 && mine.cards.len() == 4
 }
 
 test "un personaje que cambió no le quita su diálogo al de aquí" {
