@@ -159,11 +159,11 @@ pub fn before_save(path: str, seen: Seen, mut apart: Apart) -> str needs { std.s
     }
     if apart.name.len > 0 {
         let to = taller.variantes.file(path, apart.name)
-        // Si alguien más la cambió, ya es trabajo suyo: se usa otra.
+        // Si alguien más la cambió, aunque sea ahora mismo, ya es trabajo suyo: se usa otra.
+        let was = taller.guardado.fecha(to)
         if taller.guardado.leer(to)? is .Some(old) { if versiones.huella(old.view_of()) == apart.mark {
             if old.view_of() == b.view_of() { return "" }
-            if taller.pasado.keep_file(to, old.view_of()).len == 0 {
-                std.sys.Fs.write_atomic(to, b.view_of())?
+            if taller.pasado.keep_file(to, old.view_of()).len == 0 && taller.guardado.reemplazar(to, b.view_of(), was)? {
                 apart.mark = versiones.huella(b.view_of())
                 return ""
             }
@@ -176,10 +176,11 @@ pub fn before_save(path: str, seen: Seen, mut apart: Apart) -> str needs { std.s
         if std.text.ascii_lower_str(to) == std.text.ascii_lower_str(path) { continue }
         let done = "Otro programa cambió tu lienzo mientras lo tenías abierto. Lo tuyo ya se guardó, y lo que cambió el otro quedó como la variante «$name». Está en Historial, en Variantes."
         // Si el guardado falló después de apartarlo, no se aparta dos veces.
-        if taller.guardado.leer(to)? is .Some(old) { if old.view_of() == b.view_of() { apart = Apart { name: name.clone(), mark: versiones.huella(b.view_of()) }; return done } else { continue } }
+        if taller.guardado.leer(to)? is .Some(old) { if old.view_of() == b.view_of() { return done } else { continue } }
         if std.sys.Fs.exists("$to.bak")? { continue }
         std.sys.Fs.make_dir_all(folder(to))?
-        std.sys.Fs.write_atomic(to, b.view_of())?
+        // Otra PC puede haber tomado el nombre en este momento.
+        if !taller.guardado.reemplazar(to, b.view_of(), taller.guardado.Fecha {})? { continue }
         apart = Apart { name: name.clone(), mark: versiones.huella(b.view_of()) }
         return done
     }
