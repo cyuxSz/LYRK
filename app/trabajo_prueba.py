@@ -4,7 +4,8 @@ Uso: python trabajo_prueba.py lyrk.exe
 Usa carpetas de usuario temporales: no toca los lienzos de la cuenta."""
 import json, shutil, sys, tempfile, time
 from pathlib import Path
-from ventana_prueba import KEYDOWN, abrir, comprueba, escribir, espera, u, ventana
+from ctypes import wintypes as w
+from ventana_prueba import COMMAND, KEYDOWN, abrir, comprueba, escribir, espera, k, u, ventana
 
 CLOSE, ESCAPE = 0x10, 27
 
@@ -108,8 +109,35 @@ def sin_carpeta(casa, lienzo):
             p.wait()
 
 
+def sin_poder_guardar(casa, lienzo):
+    p, h = abrir(casa)
+    preso = None
+    try:
+        escribir(p.pid, h, "Primera")
+        terminar(p)
+        espera("el primer guardado", lambda: "Primera" in leer(lienzo))
+        time.sleep(1)
+        preso = k.CreateFileW(str(lienzo), 0x80000000, 0, None, 3, 0, None)
+        comprueba(preso != w.HANDLE(-1).value, "lienzo bloqueado por otro programa")
+        escribir(p.pid, h, "Segunda")
+        u.PostMessageW(h, CLOSE, 0, 0)
+        aviso = espera("la pregunta", lambda: ventana(p.pid, "#32770"))
+        u.PostMessageW(aviso, COMMAND, 7, 0)
+        espera("que se cierre la pregunta", lambda: ventana(p.pid, "#32770") != aviso)
+        aceptar(p, 5)
+        comprueba(p.wait(20) == 0, "«No» cierra")
+        copias = [f for f in lienzo.parent.glob("*rescatado*.json") if "Primera" in leer(f) and "Segunda" in leer(f)]
+        comprueba(copias, "al cerrar sin poder guardar queda una copia completa")
+    finally:
+        if preso:
+            k.CloseHandle(preso)
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+
+
 malas = 0
-for prueba in (a_media_frase, otro_programa, sin_carpeta):
+for prueba in (a_media_frase, otro_programa, sin_carpeta, sin_poder_guardar):
     print("--", prueba.__name__, flush=True)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
         lienzo = Path(casa, "Documents", "LYRK", "lienzo.json")

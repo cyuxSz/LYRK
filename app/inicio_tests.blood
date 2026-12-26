@@ -238,3 +238,70 @@ test "un lienzo nuevo no borra la copia que quedaba de otro ni un archivo que no
         provide { Bloqueado("b.json") } { assert (try { let _ = taller.inicio.start_new("d/b.json")?; true } catch { _ => false }) == false }
     }
 }
+
+test "si otro programa cambia el lienzo abierto, lo suyo queda como variante" {
+    provide { std.sys.MemFs } {
+        let path = "d/LYRK/lienzo.json"
+        std.sys.Fs.make_dir_all("d/LYRK")?
+        put(path, "Mío")?
+        let seen = taller.inicio.see(path)
+        assert taller.inicio.before_save(path, seen)? == ""
+        put(path, "Escrito por otro")?
+        let theirs = raw(path)
+        let to = "d/LYRK/.variantes/lienzo/De otro programa.json"
+        // Si después falla el guardado y se repite, no se aparta dos veces.
+        for _ in 0..2u64 { assert std.text.contains(taller.inicio.before_save(path, seen)?, "«De otro programa»") }
+        assert raw(to) == theirs && taller.variantes.list(path).0.len() == 1
+        // Otra vez, con otro contenido, no pisa la anterior.
+        put(path, "Escrito por otro más")?
+        assert std.text.contains(taller.inicio.before_save(path, seen)?, "«De otro programa 2»") && raw(to) == theirs
+        // Lo que guarda la app no cuenta como de otro.
+        put(path, "Mío, segunda parte")?
+        assert taller.inicio.before_save(path, taller.inicio.see(path))? == "" && taller.variantes.list(path).0.len() == 2
+        // Si lo dejó dañado, también se conserva.
+        std.sys.Fs.write(path, std.bytes.of_str("a medias"))?
+        assert std.text.contains(taller.inicio.before_save(path, seen)?, "lienzo.json.danado") && raw("$path.danado") == "a medias"
+        // Si al abrir no se pudo saber cómo estaba, no se inventa un cambio.
+        provide { Bloqueado("lienzo.json") } { seen = taller.inicio.see(path) }
+        assert taller.inicio.before_save(path, seen)? == ""
+    }
+}
+
+test "si no se puede apartar lo de otro programa, no se guarda encima" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("d")?
+        put("d/a.json", "Mío")?
+        let seen = taller.inicio.see("d/a.json")
+        put("d/a.json", "Escrito por otro")?
+        provide { Bloqueado("a.json") } { assert (try { let _ = taller.inicio.before_save("d/a.json", seen)?; true } catch { _ => false }) == false }
+        assert title("d/a.json") == "Escrito por otro"
+    }
+}
+
+test "si la carpeta ya no está se crea otra vez y se avisa una sola vez" {
+    provide { std.sys.MemFs } {
+        let path = "d/LYRK/lienzo.json"
+        std.sys.Fs.make_dir_all("d/LYRK")?
+        put(path, "Mío")?
+        let seen = taller.inicio.see(path)
+        std.sys.Fs.remove_tree("d/LYRK")?
+        assert std.text.contains(taller.inicio.before_save(path, seen)?, path)
+        let none = ""
+        assert taller.inicio.save(path, text_of("Mío"), mut none) == "" && title(path) == "Mío"
+        assert taller.inicio.before_save(path, taller.inicio.see(path))? == ""
+        // Un lienzo que nunca se había guardado no tiene nada que avisar.
+        std.sys.Fs.remove_tree("d/LYRK")?
+        assert taller.inicio.before_save(path, taller.inicio.see(path))? == "" && taller.inicio.save(path, text_of("Mío"), mut none) == ""
+    }
+}
+
+test "al cerrar sin poder guardar queda una copia que no pisa nada" {
+    provide { std.sys.MemFs } {
+        let path = "usb/juego.json"
+        for (n, to) in [(1u64, "d/LYRK/juego rescatado.json"), (2u64, "d/LYRK/juego rescatado 2.json")] {
+            assert taller.inicio.rescue("d/LYRK", path, text_of("Vez $n")) == to && title(to) == "Vez $n"
+        }
+        assert title("d/LYRK/juego rescatado.json") == "Vez 1"
+        assert taller.inicio.rescue("d/LYRK", "usb/.variantes/juego/Otro final.json", text_of("V")) == "d/LYRK/juego · Otro final rescatado.json"
+    }
+}
