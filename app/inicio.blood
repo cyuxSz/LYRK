@@ -25,9 +25,18 @@ pub struct Start { pub path: str, pub doc: taller.modelo.Doc, pub warning: str =
 priv fn set_aside(path: str, b: [u8], end: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let t = taller.guardado.turno("${folder(path)}/apartados")?
     defer taller.guardado.soltar(move t)
+    let locked: u64 = 0
     for n in 1..1000u64 {
         let to = if n == 1 { "$path.$end" } else { "$path.$end$n" }
-        if taller.guardado.leer(to)? is .Some(old) { if old.view_of() != b { continue } } else { std.sys.Fs.write_atomic(to, b)? }
+        let before = try { taller.guardado.leer(to)? } catch {
+            std.sys.IoError { kind, path: donde } => {
+                // Uno que otro programa tiene ocupado no impide usar el siguiente. Si son muchos, el problema es el disco.
+                locked += 1
+                if locked == 20 { fail std.sys.io(kind, donde) }
+                continue
+            }
+        }
+        if before is .Some(old) { if old.view_of() != b { continue } } else { std.sys.Fs.write_atomic(to, b)? }
         return to
     }
     fail std.sys.io(std.sys.IoKind.Exists, path)
