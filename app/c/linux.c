@@ -29,6 +29,7 @@ void taller_pending(int32_t hay) { (void)hay; }
 
 /// Sin diálogos en Linux no hay a quién preguntar: lo dice en la terminal y cierra (2).
 int32_t taller_ask(const uint8_t *texto, uint64_t largo, int32_t volver) { (void)volver; taller_alert(texto, largo); return 2; }
+int32_t taller_ask_making(const uint8_t *texto, uint64_t largo) { taller_alert(texto, largo); return 1; }
 
 // Editor de texto del sistema.
 void taller_edit_font(const uint8_t *archivo, uint64_t an, const uint8_t *familia, uint64_t fn) { (void)archivo; (void)an; (void)familia; (void)fn; }

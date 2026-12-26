@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><RollForward>LatestMajor</RollForward><LangVersion>9</LangVersion><Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings><EnableDefaultCompileItems>false</EnableDefaultCompileItems><InvariantGlobalization>true</InvariantGlobalization></PropertyGroup>
-  <PropertyGroup Condition="'$(Antes)'=='1'"><DefineConstants>$(DefineConstants);ANTES</DefineConstants></PropertyGroup>
-  <ItemGroup>
-    <Compile Include="Falso.cs;Programa.cs;../unity/com.taller.lienzo/Runtime/Lienzo.cs;../unity/com.taller.lienzo/Runtime/Variables.cs" />
-    <Compile Include="Antes.txt" Condition="'$(Antes)'=='1'" />
-    <Compile Include="../unity/com.taller.lienzo/Editor/Sincronizar.cs;../unity/com.taller.lienzo/Tests/PruebasLienzo.cs" Condition="'$(Antes)'!='1'" />
-  </ItemGroup>
-</Project>
