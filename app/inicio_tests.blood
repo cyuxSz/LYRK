@@ -362,3 +362,26 @@ test "si lo abierto es la variante de otro programa, lo que cambie otro no se co
         assert title("d/.variantes/a/De otro programa 2.json") == "Escrito por otro"
     }
 }
+
+/// Otro programa guarda en `path` mientras la app espera a que lo suyo esté en el disco.
+priv layer Entremetido(path: str): std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        std.sys.Fs.sync(fd, how)?
+        std.sys.Fs.write(path, std.bytes.of_str(text_of("Escrito por otro")))?
+    }
+    ..
+}
+
+test "lo que otro programa guarda a mitad de un guardado de la app no se pisa" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("d")?
+        put("d/a.json", "Mío")?
+        let none = ""
+        provide { Entremetido("d/a.json") } { assert taller.inicio.save("d/a.json", text_of("Mío, segunda parte"), mut none).len > 0 }
+        assert title("d/a.json") == "Escrito por otro"
+        // No queda nada a medias, y después se puede guardar.
+        assert std.sys.Fs.list("d")?.len() == 2
+        assert taller.inicio.save("d/a.json", text_of("Mío, segunda parte"), mut none) == "" && title("d/a.json") == "Mío, segunda parte"
+    }
+}
