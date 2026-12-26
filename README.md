@@ -38,7 +38,7 @@ y por ahora solo funciona en Windows.
 - **Documentos:** una tarjeta puede llevar un archivo `.md` o `.txt`; muestra el principio y se actualiza igual que las imágenes.
 - **Buscar:** Ctrl+F o la lupa. Busca en nombres, textos y documentos, sin importar mayúsculas ni acentos, y te lleva a la tarjeta.
 - **Personajes en pixel art:** crea sus hojas de sprites con Antigravity, usando tu propia sesión y tu propia cuota.
-  Lyrk no lee ni guarda esa sesión.
+  Lyrk no lee ni guarda esa sesión. Si pides otra caminata, la que había se queda igual y la nueva es `caminar2`, también en Unity.
 - **Unity:** un paquete convierte cada lienzo en un recurso con diálogos, opciones y animaciones ya cortadas.
 
 ## Cómo funciona

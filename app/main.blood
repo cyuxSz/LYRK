@@ -167,7 +167,7 @@ priv fn start(s: taller.vista.App, i: u64, dir: str, walk: bool) -> str needs { 
         if card.body.len == 0 { alert("Describe primero al personaje en el texto de su tarjeta, debajo del nombre."); return "" }
         who = try { taller.personajes.reserve(dir, slug(card.title))? } catch { e => { alert("No se pudo crear la carpeta del personaje: ${taller.guardado.motivo(e)}."); return "" } }
     }
-    let action = if walk { "caminar" } else { "espera" }
+    let action = try { taller.personajes.vacant("$dir/personajes/$who", if walk { "caminar" } else { "espera" })? } catch { e => { alert("No se pudo revisar la carpeta del personaje: ${taller.guardado.motivo(e)}."); return "" } }
     let a = std.bytes.of_str(if walk { "" } else { card.body.clone() })
     let b = std.bytes.of_str("$dir/personajes/$who")
     let c = std.bytes.of_str(action)
@@ -500,9 +500,11 @@ pub fn main() -> u8 {
                 } else if app.doc.find(making) is .Some(i) {
                     drop_pictures(mut r, mut app)
                     // Caminar se suma a la carpeta; la hoja principal sigue siendo la primera.
-                    if app.doc.cards[i].sheet.len == 0 || !std.text.ends_with(sheet_made, "/caminar.png") {
+                    if app.doc.cards[i].sheet.len == 0 || std.text.ends_with(sheet_made, "/espera.png") {
                         let old = app.doc.cards[i].clone()
                         app.doc.edit(taller.modelo.Card { sheet: sheet_made.clone(), ..old }, false)
+                    } else if !std.text.ends_with(sheet_made, "/caminar.png") {
+                        alert("Este personaje ya tenía una caminata y no se tocó. La nueva quedó aparte, en:\n$sheet_made")
                     }
                 }
             }

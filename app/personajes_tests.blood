@@ -44,6 +44,21 @@ test "una hoja no entra en la carpeta que está llenando el generador" {
     }
 }
 
+test "otra caminata no reemplaza la que ya estaba" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/ana")?
+        assert taller.personajes.vacant("d/ana", "caminar")? == "caminar"
+        // Lo que dejó un intento fallido no ocupa el nombre.
+        put("d/ana/caminar.crudo.jpg", "x")?
+        assert taller.personajes.vacant("d/ana", "caminar")? == "caminar"
+        put("d/ana/caminar.png", "retocada a mano")?
+        assert taller.personajes.vacant("d/ana", "caminar")? == "caminar2"
+        put("d/ana/caminar2.json", "{}")?
+        assert taller.personajes.vacant("d/ana", "caminar")? == "caminar3" && taller.personajes.vacant("d/ana", "espera")? == "espera"
+        assert raw("d/ana/caminar.png") == "retocada a mano"
+    }
+}
+
 /// Un disco donde la carpeta `luis` no se deja mirar.
 priv layer Cerrada: std.sys.Fs needs { std.sys.Fs } {
     fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
