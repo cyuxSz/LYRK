@@ -1,0 +1,67 @@
+/// Con qué letras está escrito un documento. Los del Bloc de notas y otros programas viejos no siempre son UTF-8.
+/// Es solo para mostrarlo: nada de aquí vuelve al archivo.
+namespace taller.letras
+
+/// Lo que Windows-1252 pone del 128 al 159; del 160 en adelante es igual a Unicode. 65533 es un lugar vacío.
+const HIGH: [u32; 32] = [8364u32, 65533u32, 8218u32, 402u32, 8222u32, 8230u32, 8224u32, 8225u32, 710u32, 8240u32, 352u32, 8249u32, 338u32, 65533u32, 381u32, 65533u32,
+    65533u32, 8216u32, 8217u32, 8220u32, 8221u32, 8226u32, 8211u32, 8212u32, 732u32, 8482u32, 353u32, 8250u32, 339u32, 65533u32, 382u32, 376u32]
+
+/// Agrega una letra en UTF-8.
+priv fn put(mut out: Vec<u8>, c: u32) {
+    if c < 128u32 { out.push(c.to_u8()); return }
+    if c < 2048u32 { out.push((192u32 | (c >> 6u32)).to_u8()) } else {
+        if c < 65536u32 { out.push((224u32 | (c >> 12u32)).to_u8()) } else {
+            out.push((240u32 | (c >> 18u32)).to_u8())
+            out.push((128u32 | ((c >> 12u32) & 63u32)).to_u8())
+        }
+        out.push((128u32 | ((c >> 6u32) & 63u32)).to_u8())
+    }
+    out.push((128u32 | (c & 63u32)).to_u8())
+}
+
+/// `high` es dónde está el byte alto de cada par: 1 si va primero el bajo. Un byte suelto al final no cuenta.
+priv fn wide(b: [u8], high: u64) -> str {
+    let out: Vec<u8> = []
+    let at: u64 = 2
+    while at + 1 < b.len {
+        let c = (b[at + high].to_u32() << 8u32) | b[at + 1 - high].to_u32()
+        at += 2
+        if c >= 55296u32 && c < 57344u32 {
+            // Los emojis ocupan dos pares. Medio emoji no es ninguna letra.
+            let low = if c < 56320u32 && at + 1 < b.len { (b[at + high].to_u32() << 8u32) | b[at + 1 - high].to_u32() } else { 0u32 }
+            if low >= 56320u32 && low < 57344u32 { c = 65536u32 + ((c - 55296u32) << 10u32) + (low - 56320u32); at += 2 } else { c = 65533u32 }
+        }
+        put(mut out, c)
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Tiene más bytes que no caben en UTF-8 que letras de varios bytes bien escritas. Un archivo en UTF-8 con algún byte dañado no.
+priv fn old(b: [u8]) -> bool {
+    let (good, bad) = (0u64, 0u64)
+    let at: u64 = 0
+    while at < b.len {
+        let c = b[at]
+        at += 1
+        if c < 128u8 { continue }
+        let more: u64 = if c >= 194u8 && c < 224u8 { 1 } else if c >= 224u8 && c < 240u8 { 2 } else if c >= 240u8 && c < 245u8 { 3 } else { 0 }
+        let n: u64 = 0
+        while n < more && at + n < b.len && (b[at + n] & 192u8) == 128u8 { n += 1 }
+        if more > 0 && n == more { good += 1; at += more } else { bad += 1 }
+    }
+    bad > good
+}
+
+/// El texto de un archivo, sin la marca con que algunos programas lo empiezan: UTF-8, UTF-16 con marca o Windows-1252.
+pub fn read(b: [u8]) -> str {
+    if b.len >= 3 && b[0] == 239u8 && b[1] == 187u8 && b[2] == 191u8 { return std.text.from_utf8_lossy(b[3..b.len]) }
+    if b.len >= 2 && b[0] == 255u8 && b[1] == 254u8 { return wide(b, 1) }
+    if b.len >= 2 && b[0] == 254u8 && b[1] == 255u8 { return wide(b, 0) }
+    if !old(b) { return std.text.from_utf8_lossy(b) }
+    let out: Vec<u8> = []
+    for i in 0..b.len {
+        let c = b[i].to_u32()
+        put(mut out, if c >= 128u32 && c < 160u32 { HIGH[c.to_u64() - 128] } else { c })
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
