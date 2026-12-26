@@ -31,7 +31,9 @@ y por ahora solo funciona en Windows.
   No guarda las imágenes de los personajes.
 - **Variantes:** en el mismo botón, crea una copia con nombre para probar otro rumbo. Cada variante y el lienzo principal avanzan
   por separado, con su propio historial, y se cambia de una a otra con un toque. Quedan en `.variantes/`; Unity sigue viendo solo
-  el principal.
+  el principal. «Unir» agrega al lienzo abierto lo que otra tiene y ahí falta, sin cambiar ni quitar nada: si una tarjeta dice otra
+  cosa en las dos, quedan ambas, y Ctrl+Z lo deshace. «Borrar» la quita de la lista y se puede traer de vuelta con su historial
+  mientras la app siga abierta; sus archivos quedan en `.variantes/<lienzo>/.borradas/`.
 - **Imágenes y sprites:** una tarjeta puede llevar una PNG o una hoja de sprites, que se mueve en el lienzo. Si la editas en otro
   programa, la tarjeta se actualiza sola en un segundo. Al elegir una de otra carpeta se copia a `recursos/`; «Ver archivo» muestra
   la que hay que editar.
