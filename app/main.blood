@@ -456,9 +456,10 @@ pub fn main() -> u8 {
                     let from = if ask is .Paper { pick("Elegir documento", home_of(path), "md", "txt") } else { pick("Elegir imagen", home_of(path), "png", if hero { "" } else { "glb" }) }
                     if from.len > 0 && app.picked.len() == 1 {
                         if app.doc.find(app.picked[0]) is .Some(i) {
-                            // Las de un personaje van con sus demás acciones, donde Unity las busca.
+                            // Las de un personaje van con sus demás acciones, donde Unity las busca. La del que se está creando no se toca.
+                            let busy = if app.work.len > 0 { file_name(folder(sheet_made)) } else { "" }
                             let why = ""
-                            let got = try { Option<str>.Some(if app.doc.cards[i].kind == "personaje" { taller.personajes.adopt(home_of(path), from)? } else { taller.hojas.bring(home_of(path), from)? }) } catch { e => { why = taller.guardado.motivo(e); .None } }
+                            let got = try { Option<str>.Some(if app.doc.cards[i].kind == "personaje" { taller.personajes.adopt(home_of(path), from, busy)? } else { taller.hojas.bring(home_of(path), from)? }) } catch { e => { why = taller.guardado.motivo(e); .None } }
                             if got is .Some(sheet) {
                                 drop_pictures(mut r, mut app)
                                 let old = app.doc.cards[i].clone()
