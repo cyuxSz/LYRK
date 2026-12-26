@@ -54,6 +54,12 @@ def muchos():
             foto(h, "13-muchos")
             comprueba(all(sum(n for _, n in t) > 100 for v in vistas for t in v), "con ocho modelos ninguno desaparece")
             comprueba(sum(len({v[n] for v in vistas}) > 3 for n in range(8)) == 6, "seis giran y dos se quedan quietos")
+            # Al borrar uno que gira queda lugar para uno de los quietos.
+            tocar(h, lugares[0][0] + 160, lugares[0][1] + 100)
+            u.PostMessageW(h, KEYDOWN, 0x2E, 1)
+            espera("que se borre", lambda: not tarjetas()[0])
+            espera("que uno quieto empiece a girar", lambda: sum(a != b for a, b in zip(tarjetas(), time.sleep(0.5) or tarjetas())) >= 6)
+            comprueba(True, "al quedar lugar, un modelo quieto vuelve a girar")
             u.PostMessageW(h, CLOSE, 0, 0)
             comprueba(p.wait(20) == 0, "cierra bien")
         finally:
