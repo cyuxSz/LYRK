@@ -477,3 +477,21 @@ test "en un disco de red tampoco se pisa lo de otro, ni la variante que alguien 
         assert std.text.contains(taller.inicio.before_save(path, seen, mut fresh)?, "«De otro programa 3»") && title(to) == "Escrito por otro"
     }
 }
+
+test "una variante que no se deja leer no impide guardar el lienzo" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.create_dir("d")?
+        let path = "d/a.json"
+        put(path, "Mío")?
+        let p = taller.pasado.Past.new(path, doc_of("Mío"))
+        p.disk = taller.inicio.see(path)
+        let none = ""
+        put(path, "Del otro, primera vez")?
+        assert p.save_apart(doc_of("Mío, uno"), mut none).0 == ""
+        put(path, "Del otro, segunda vez")?
+        // La que ya se usaba está ocupada: lo nuevo va a otra.
+        provide { Bloqueado("De otro programa.json") } { assert p.save_apart(doc_of("Mío, dos"), mut none).0 == "" }
+        assert title(path) == "Mío, dos" && title("d/.variantes/a/De otro programa 2.json") == "Del otro, segunda vez"
+        assert title("d/.variantes/a/De otro programa.json") == "Del otro, primera vez"
+    }
+}

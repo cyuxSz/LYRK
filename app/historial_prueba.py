@@ -130,6 +130,23 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
         comprueba(variante.read_bytes() == suyo, "vuelve igual")
         cerrar(p, h)
 
+        # Un doble clic en «Borrar» no se lleva también la que sube a ese lugar.
+        otra = Path(variante.parent, "Otro final.json")
+        otra.write_bytes(suyo)
+        p, h = abrir(casa)
+        tocar(h, *HISTORIAL)
+        tocar(h, *VARIANTES)
+        time.sleep(0.5)
+        for _ in range(2):
+            for m, b in ((DOWN, 1), (UP, 0)):
+                u.PostMessageW(h, m, b, BORRAR[1] << 16 | BORRAR[0])
+                time.sleep(0.1)
+        espera("que se borre con doble clic", lambda: not variante.exists())
+        time.sleep(1)
+        foto(h, "10-doble-clic")
+        cerrar(p, h)
+        comprueba(otra.read_bytes() == suyo, "un doble clic borra solo una")
+
         # Una versión dañada no estorba.
         Path(lienzo.parent, ".historial/lienzo/2.version").write_bytes(b"roto")
         p, h = abrir(casa)

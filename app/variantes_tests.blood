@@ -248,3 +248,15 @@ test "en la lista se une o se borra otra variante, nunca la abierta ni el princi
     s.join(other)
     assert s.doc.cards.len() == 2 && std.text.contains(s.told, "ya está todo")
 }
+
+test "la variante abierta se reconoce aunque su nombre se haya escrito con otras mayúsculas" {
+    let s = taller.vista.App.new(doc("Pueblo"))
+    s.variants = ["Alegre", "Triste"]
+    s.variant = "triste"
+    for msg in [taller.vista.Msg.Join { n: 2 }, taller.vista.Msg.Drop { n: 2 }, taller.vista.Msg.Into { n: 2 }] {
+        taller.vista.update(mut s, msg)
+        assert s.ask is .None
+    }
+    taller.vista.update(mut s, .Drop { n: 1 })
+    assert s.ask is .Drop && s.target == "Alegre"
+}
