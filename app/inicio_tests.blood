@@ -217,3 +217,24 @@ test "un lienzo que no es UTF-8 se aparta entero en vez de abrirse con letras ca
         assert std.sys.Fs.read("d/a.json.danado")? == bad
     }
 }
+
+test "un lienzo nuevo no borra la copia que quedaba de otro ni un archivo que no se pudo abrir" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("d")?
+        let none = ""
+        // Del primero solo queda su copia; el segundo es de una versión más nueva.
+        put("d/a.json.bak", "Copia")?
+        let newer = "{\"formato\":99,\"tarjetas\":[],\"cables\":[]}"
+        std.sys.Fs.write("d/b.json", std.bytes.of_str(newer))?
+        for (path, to) in [("d/a.json", "d/a.json.anterior"), ("d/b.json", "d/b.json.danado")] {
+            let was = if path == "d/b.json" { newer.clone() } else { raw("d/a.json.bak") }
+            let o = taller.inicio.start_new(path)?
+            assert o.doc.cards.len() == 0 && std.text.contains(o.warning, to)
+            for t in ["Uno", "Dos", "Tres"] { assert taller.inicio.save(path, text_of(t), mut none) == "" }
+            assert raw(to) == was && title(path) == "Tres"
+        }
+        // Donde no hay nada, o hay un lienzo que sirve y que va al historial, no se aparta ni se avisa.
+        for path in ["d/c.json", "d/b.json"] { assert taller.inicio.start_new(path)?.warning == "" }
+        provide { Bloqueado("b.json") } { assert (try { let _ = taller.inicio.start_new("d/b.json")?; true } catch { _ => false }) == false }
+    }
+}
