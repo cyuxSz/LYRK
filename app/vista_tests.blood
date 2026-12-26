@@ -407,3 +407,60 @@ test "el recorrido cabe en la ventana más chica con nueve opciones y texto larg
     w.input_with(mut s, .Up { x: 369.0, y: 20.0 }, taller.vista.draw, hear)
     assert s.path.len() == 0
 }
+
+priv fn save_now(mut s: taller.vista.App, ok: bool) -> str {
+    let old = s.lend()
+    let text = s.doc.cards[0].title.clone()
+    s.give_back(move old)
+    s.saved(ok)
+    text
+}
+
+test "lo que se está escribiendo se guarda sin entrar todavía a la tarjeta" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let id = s.doc.add(0, 0, 0.0, 0.0, "Puente")
+    s.saved(true)
+    s.picked = [id]
+    taller.vista.update(mut s, .Edit)
+    s.start_typing(s.edit_text(0))
+    let rev = s.doc.rev
+    s.typing("Puente")
+    assert !s.should_save()
+    s.typing("Puente roto")
+    assert s.should_save()
+    // Si el disco falla no se insiste en cada vuelta, solo cuando se vuelve a leer el campo.
+    assert save_now(mut s, false) == "Puente roto" && !s.should_save()
+    s.typing("Puente roto")
+    assert s.should_save() && save_now(mut s, true) == "Puente roto"
+    s.typing("Puente roto")
+    assert !s.should_save()
+    // La tarjeta y lo que se puede deshacer siguen igual.
+    assert s.doc.cards[0].title == "Puente" && s.doc.rev == rev && s.editing == id
+    // Otro guardado mientras se escribe tampoco se lo quita al disco.
+    s.doc.restyle([id], .None, .Some(3))
+    assert save_now(mut s, true) == "Puente roto" && s.doc.cards[0].color == 3
+    s.finish_edit(id, "Puente roto")
+    assert s.doc.cards[0].title == "Puente roto" && s.status() is .Pending
+    taller.vista.update(mut s, .Undo)
+    assert s.doc.cards[0].title == "Puente" && s.doc.cards[0].color == 3
+}
+
+test "si al final no cambió nada, el disco vuelve a quedar como la tarjeta" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let id = s.doc.add(0, 0, 0.0, 0.0, "Puente")
+    s.saved(true)
+    s.editing = id
+    s.start_typing("Puente")
+    s.typing("Otra cosa")
+    let _ = save_now(mut s, true)
+    let rev = s.doc.rev
+    s.finish_edit(id, "Puente")
+    assert s.doc.rev == rev && s.status() is .Pending && s.needs_clock()
+    for _ in 0..6u64 { taller.vista.update(mut s, .Tick) }
+    assert s.should_save() && save_now(mut s, true) == "Puente" && s.status() is .Saved
+    // Abrir y cerrar sin escribir no guarda nada.
+    s.editing = id
+    s.start_typing("Puente")
+    s.finish_edit(id, "Puente")
+    assert s.status() is .Saved
+}

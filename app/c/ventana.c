@@ -280,15 +280,27 @@ int32_t taller_edit_state(void) { return g_estado; }
 
 void taller_edit_finish(void) { terminar(); }
 
+/// Lo que hay en `g_texto`, en UTF-8 y con saltos de línea de uno.
+static uint64_t entregar(uint8_t *out, uint64_t cap) {
+    int j = 0;
+    for (int i = 0; g_texto[i]; i++) if (g_texto[i] != L'\r') g_texto[j++] = g_texto[i];
+    return j ? (uint64_t)WideCharToMultiByte(CP_UTF8, 0, g_texto, j, (char *)out, (int)cap, NULL, NULL) : 0;
+}
+
+/// Lo que va escrito, sin cerrar el campo.
+uint64_t taller_edit_peek(uint8_t *out, uint64_t cap) {
+    if (g_estado != 1) return 0;
+    GetWindowTextW(g_edit, g_texto, MAX_TEXTO + 1);
+    return entregar(out, cap);
+}
+
 /// Entrega el texto y quita el campo. Devuelve los bytes escritos en `out`.
 uint64_t taller_edit_take(uint8_t *out, uint64_t cap) {
     if (g_estado != 2) return 0;
     g_estado = 0;
-    int j = 0;
-    for (int i = 0; g_texto[i]; i++) if (g_texto[i] != L'\r') g_texto[j++] = g_texto[i];
-    int n = j ? WideCharToMultiByte(CP_UTF8, 0, g_texto, j, (char *)out, (int)cap, NULL, NULL) : 0;
+    uint64_t n = entregar(out, cap);
     quitar();
-    return (uint64_t)n;
+    return n;
 }
 
 // ---- Programa aparte que crea personajes: corre sin ventana y se puede cancelar. ----

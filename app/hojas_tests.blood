@@ -275,3 +275,20 @@ test "quitar la imagen se deshace" {
     taller.vista.update(mut s, .Undo)
     assert s.doc.cards[0].sheet == "recursos/a.png"
 }
+
+test "una imagen que no cupo se vuelve a pedir en cuanto hay lugar" {
+    let s = app()
+    assert !s.cramped() && !s.fits_now(0)
+    // Los modelos ocupan casi todo y el último se quedó con un solo cuadro.
+    for path in ["b.glb", "c.glb"] {
+        let p = taller.vista.Picture { path: path.clone(), image: ui.ImageId.none(), w: 1.0, h: 1.0, whole: 36 }
+        for _ in 0..(if path == "b.glb" { 230u64 } else { 1u64 }) { p.frames.push(ui.ImageId.none()) }
+        s.pictures.push(move p)
+    }
+    assert s.cramped() && !s.fits_now(1) && !s.fits_now(2)
+    s.pictures[1].frames = [ui.ImageId.none()]
+    assert s.fits_now(2)
+    // Una dañada no se vuelve a leer cada segundo: solo cuando cambia.
+    s.pictures[2].whole = 1
+    assert !s.fits_now(2)
+}

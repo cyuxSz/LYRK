@@ -38,6 +38,7 @@ int32_t taller_edit_open(double x, double y, double w, double h, double letra, u
 }
 int32_t taller_edit_state(void) { return 0; }
 void taller_edit_finish(void) {}
+uint64_t taller_edit_peek(uint8_t *out, uint64_t cap) { (void)out; (void)cap; return 0; }
 uint64_t taller_edit_take(uint8_t *out, uint64_t cap) { (void)out; (void)cap; return 0; }
 
 // Generador de personajes.

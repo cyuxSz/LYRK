@@ -29,6 +29,10 @@ pub const MAX_LETTERS: u64 = 30000
 const TEXT_ZOOM: f32 = 0.45
 /// Pulsos del reloj sin cambios antes de guardar.
 const CALM: u64 = 5
+/// Cada cuánto llega al disco lo que se está escribiendo en una tarjeta, en nanosegundos.
+pub const DRAFT: u64 = 5000000000
+/// En `App.saved_rev`, lo del disco no es ningún cambio del lienzo. Ninguna cuenta llega hasta aquí.
+const NEVER: u64 = 18446744073709551615
 /// Problemas del guion que se listan a la vez.
 const ROWS: u64 = 8
 const REVIEW_W: f32 = 310.0
@@ -148,6 +152,8 @@ pub struct Picture {
     pub peek: str = ""
     pub at: u64 = 0
     wait: u64 = 0
+    /// Cuadros que tiene su archivo. Si `frames` tiene menos, no cupieron o apenas se están dibujando.
+    pub whole: u64 = 0
     /// Cómo estaba el archivo al leerlo la última vez, se haya podido o no.
     pub stamp: taller.hojas.Stamp = taller.hojas.Stamp {}
 }
@@ -211,6 +217,16 @@ pub struct App {
     pub failed: bool = false
     /// `ultimo.txt` que el próximo guardado bueno debe apuntar a este lienzo; vacío si ya lo hace.
     pub recent: str = ""
+    /// Cómo quedó el archivo del lienzo, para notar si otro programa lo cambia.
+    pub disk: taller.inicio.Seen = taller.inicio.Seen {}
+    /// Lo que hay que avisar de un guardado cuando ya no se esté escribiendo.
+    pub notice: str = ""
+    /// Lo que va escrito en el campo abierto, que todavía no entra a su tarjeta, y si falta que llegue al disco.
+    draft: Option<str> = .None
+    draft_due: bool = false
+    /// Lo que el disco ya tiene de ese campo, y si es algo que la tarjeta no tiene.
+    kept: str = ""
+    ahead: bool = false
     seen_rev: u64 = 0
     calm: u64 = 0
     /// La rueda fina de un panel táctil manda pedazos; se juntan hasta completar un paso.
@@ -249,6 +265,22 @@ pub fn App.room(s: App, path: str) -> u64 {
     if used < MAX_IMAGES { MAX_IMAGES - used } else { 0 }
 }
 
+/// A esa imagen le faltan cuadros porque no cupieron.
+priv fn Picture.cut(p: Picture) -> bool { p.frames.len() < p.whole && p.solid is .None }
+
+/// Alguna se quedó quieta o sin verse por falta de lugar.
+pub fn App.cramped(s: App) -> bool {
+    for p in s.pictures { if p.cut() { return true } }
+    false
+}
+
+/// La imagen `i` no cupo entera, pero ahora sí hay lugar.
+pub fn App.fits_now(s: App, i: u64) -> bool {
+    if !s.pictures[i].cut() { return false }
+    let room = s.room(s.pictures[i].path)
+    room >= s.pictures[i].whole || (room > 0 && s.pictures[i].frames.len() == 0)
+}
+
 /// De `n` cuadros, cuántos se suben: todos o, si no caben, solo el primero.
 pub fn share(n: u64, room: u64) -> u64 { if n <= room { n } else if room > 0 { 1 } else { 0 } }
 
@@ -283,10 +315,42 @@ priv fn App.beat(mut s: App, ms: u64) {
     }
 }
 
-pub fn App.should_save(s: App) -> bool { s.doc.rev != s.saved_rev && s.calm >= CALM && s.drag is .None }
+pub fn App.should_save(s: App) -> bool { s.drag is .None && (s.draft_due || (s.doc.rev != s.saved_rev && s.calm >= CALM)) }
+
+/// Se abrió el campo de una tarjeta con ese texto.
+pub fn App.start_typing(mut s: App, text: str) { s.end_typing(); s.kept = text.clone() }
+
+/// Lo que lleva escrito el campo. Si el disco no lo tiene, hay que guardarlo.
+pub fn App.typing(mut s: App, text: str) { s.draft_due = text != s.kept; s.draft = .Some(text.clone()) }
+
+/// Se cerró el campo. Lo que se guardó a medias ya no es lo que dice el lienzo, así que hay que guardar otra vez.
+priv fn App.end_typing(mut s: App) {
+    if s.ahead { s.saved_rev = NEVER }
+    s.draft = .None
+    s.draft_due = false
+    s.ahead = false
+}
+
+/// Pone en su tarjeta lo que va escrito, solo mientras se guarda, y devuelve cómo estaba para `give_back`. No es un paso de deshacer.
+pub fn App.lend(mut s: App) -> Option<taller.modelo.Card> {
+    let .Some(text) = s.draft.clone() else { return .None }
+    let .Some(i) = s.doc.find(s.editing) else { return .None }
+    let old = s.doc.cards[i].clone()
+    s.doc.cards[i] = written(old, text)
+    .Some(move old)
+}
+
+pub fn App.give_back(mut s: App, move old: Option<taller.modelo.Card>) {
+    if old is .Some(card) { if s.doc.find(card.id) is .Some(i) { s.doc.cards[i] = card.clone() } }
+}
 
 pub fn App.saved(mut s: App, ok: bool) {
-    if ok { s.saved_rev = s.doc.rev }
+    if ok {
+        s.saved_rev = s.doc.rev
+        if s.draft.clone() is .Some(text) { s.ahead = true; s.kept = text.clone() }
+    }
+    // Si falló, se intenta otra vez cuando toque volver a leer el campo.
+    s.draft_due = false
     s.failed = !ok
     s.calm = 0
     s.stale = true
@@ -310,26 +374,33 @@ priv fn inset(shape: u64) -> (f32, f32) {
     match shape { 1 => (26.0, 14.0), 2 => (40.0, 26.0), 3 => (54.0, 32.0), _ => (14.0, 12.0) }
 }
 
-/// El primer renglón es el título y el resto el texto. En el guion, las reglas entre corchetes se separan de los dos.
-pub fn App.finish_edit(mut s: App, id: u64, text: str) {
-    if s.doc.find(id) is .Some(i) {
-        let old = s.doc.cards[i].clone()
-        let needs: Vec<taller.reglas.Rule> = []
-        let sets: Vec<taller.reglas.Rule> = []
-        let title = ""
-        let body = ""
-        let rows: u64 = 0
-        let script = taller.guion.is_script(old.kind)
-        for line in std.text.split(text, "\n") {
-            match if script { taller.reglas.read(line) } else { taller.reglas.Line.Text } {
-                .Need { rule } => { needs.push(rule.clone()); continue }
-                .Set { rule } => { sets.push(rule.clone()); continue }
-                _ => {}
-            }
-            if rows == 0 { title = line.clone() } else if rows == 1 { body = line.clone() } else { body = "$body\n$line" }
-            rows += 1
+/// La tarjeta con lo que se escribió. El primer renglón es el título y el resto el texto. En el guion, las reglas entre corchetes se
+/// separan de los dos.
+priv fn written(old: taller.modelo.Card, text: str) -> taller.modelo.Card {
+    let needs: Vec<taller.reglas.Rule> = []
+    let sets: Vec<taller.reglas.Rule> = []
+    let title = ""
+    let body = ""
+    let rows: u64 = 0
+    let script = taller.guion.is_script(old.kind)
+    for line in std.text.split(text, "\n") {
+        match if script { taller.reglas.read(line) } else { taller.reglas.Line.Text } {
+            .Need { rule } => { needs.push(rule.clone()); continue }
+            .Set { rule } => { sets.push(rule.clone()); continue }
+            _ => {}
         }
-        s.doc.edit(taller.modelo.Card { title: move title, body: move body, needs: move needs, sets: move sets, ..old }, false)
+        if rows == 0 { title = line.clone() } else if rows == 1 { body = line.clone() } else { body = "$body\n$line" }
+        rows += 1
+    }
+    taller.modelo.Card { title: move title, body: move body, needs: move needs, sets: move sets, ..old.clone() }
+}
+
+/// El campo se cerró: su texto entra a la tarjeta.
+pub fn App.finish_edit(mut s: App, id: u64, text: str) {
+    s.end_typing()
+    if s.doc.find(id) is .Some(i) {
+        let next = written(s.doc.cards[i], text)
+        s.doc.edit(move next, false)
     }
     s.recheck()
     if s.editing == id { s.editing = 0 }

@@ -21,7 +21,9 @@ y por ahora solo funciona en Windows.
 - **Recorrer el guion:** muestra la historia como la verá quien juegue, con quién habla y qué se puede elegir. Empieza en la
   tarjeta seleccionada o en el inicio, y el lienzo sigue el camino. Tecla R; Enter o los números para avanzar.
 - **Guardado automático** en un JSON legible dentro de `Documentos/LYRK`, con copia por si el archivo se daña. Los lienzos
-  de `Documentos/Taller`, el nombre anterior, se siguen abriendo desde ahí.
+  de `Documentos/Taller`, el nombre anterior, se siguen abriendo desde ahí. Lo que escribes en una tarjeta llega al disco cada cinco
+  segundos, aunque no la hayas cerrado. Si otro programa cambia el lienzo mientras lo tienes abierto, lo suyo queda como una variante;
+  si la carpeta ya no está, se crea otra vez; y si al cerrar no se puede guardar, queda una copia en `Documentos/LYRK`.
 - **Historial:** el botón de la barra lista las versiones guardadas con su fecha y lo que cambió («3 tarjetas nuevas, 1 cable
   borrado»). Se guardan solas al empezar a cambiar un lienzo, cada diez minutos de trabajo y al cerrarlo; también puedes guardar una
   con nombre. Al tocar una dice qué cambió desde entonces y deja volver a ella: antes guarda cómo estaba y se puede deshacer.
@@ -34,7 +36,8 @@ y por ahora solo funciona en Windows.
   programa, la tarjeta se actualiza sola en un segundo. Al elegir una de otra carpeta se copia a `recursos/`; «Ver archivo» muestra
   la que hay que editar.
 - **Modelos 3D:** un `.glb` gira dentro de su tarjeta, con la forma y el color de sus materiales. No muestra texturas ni animaciones,
-  ni abre mallas comprimidas. Entre imágenes y modelos caben 240 cuadros a la vez, unos seis modelos; los demás se ven quietos.
+  ni abre mallas comprimidas. Entre imágenes y modelos caben 240 cuadros a la vez, unos seis modelos; los demás se ven quietos hasta que
+  haya lugar.
 - **Documentos:** una tarjeta puede llevar un archivo `.md` o `.txt`; muestra el principio y se actualiza igual que las imágenes.
   Entiende UTF-8, UTF-16 con marca y Windows-1252, y nunca cambia el archivo.
 - **Buscar:** Ctrl+F o la lupa. Busca en nombres, textos y documentos, sin importar mayúsculas ni acentos, y te lleva a la tarjeta.
