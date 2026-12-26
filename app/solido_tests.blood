@@ -67,6 +67,10 @@ test "un archivo cortado, cambiado o que da vueltas no rompe nada" {
         if taller.solido.read(bad.view_of()) is .Some(m) { assert m.triangles() <= 2 }
     }
     assert taller.solido.read(square("{\"children\":[0]}").view_of()) is .None
+    // Miles de hijos repetidos: cada vuelta agregaría otros tantos pendientes.
+    let many = "0"
+    for _ in 0..4000u64 { many = "$many,0" }
+    assert taller.solido.read(square("{\"children\":[$many]}").view_of()) is .None
     assert taller.solido.read(square("{\"mesh\":7}").view_of()) is .None
     assert taller.solido.read(square("{\"translation\":[1,1,1]}").view_of()) is .None
 }

@@ -199,7 +199,8 @@ pub fn read(b: [u8]) -> Option<Model> {
         let (n, up) = try { todo.pop()? } catch { _ => break }
         // Un archivo dañado puede dar vueltas sin fin.
         visits += 1
-        if visits > MAX_VISITS || n >= r.nodes.len() { return .None }
+        // Lo pendiente también cuenta: unos pocos nodos con miles de hijos repetidos llenarían la memoria.
+        if n >= r.nodes.len() || visits + todo.len() + r.nodes[n].children.len() > MAX_VISITS { return .None }
         let node = r.nodes[n].clone()
         let place = up.after(node.place())
         if node.mesh != NONE { if node.mesh >= r.meshes.len() || !r.add(data, r.meshes[node.mesh], place, mut out) { return .None } }
