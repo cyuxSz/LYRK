@@ -120,13 +120,16 @@ pub fn is_paper(path: str) -> bool {
     std.text.ends_with(low, ".md") || std.text.ends_with(low, ".txt")
 }
 
-/// El texto de un documento, o `None` si no está. Falla si está y no se deja leer.
+/// El texto de un documento, o `None` si no está. Solo se lee: el archivo se queda con sus bytes. Falla si está y no se deja leer.
 pub fn paper(path: str) -> Option<taller.buscar.Paper> needs { std.sys.Fs } fails { std.sys.IoError } {
     let .Some(b) = taller.guardado.leer(path)? else { return .None }
-    let n = if b.len() > MAX_TEXT { MAX_TEXT } else { b.len() }
-    // Sin la marca con que algunos programas empiezan sus archivos.
-    let from: u64 = if n >= 3 && b[0] == 239u8 && b[1] == 187u8 && b[2] == 191u8 { 3 } else { 0 }
-    let text = std.text.replace(std.text.from_utf8_lossy(b.view_of()[from..n]), "\r\n", "\n")
+    let n = b.len()
+    if n > MAX_TEXT {
+        n = MAX_TEXT
+        // El corte no parte una letra de UTF-8.
+        while n > MAX_TEXT - 3 && (b[n] & 192u8) == 128u8 { n -= 1 }
+    }
+    let text = std.text.replace(taller.letras.read(b.view_of()[0..n]), "\r\n", "\n")
     .Some(taller.buscar.Paper { path: path.clone(), flat: taller.buscar.plain(text), text })
 }
 

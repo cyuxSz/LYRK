@@ -193,6 +193,47 @@ namespace Taller.Tests
             }
         }
 
+        [Test]
+        public void UnaImagenQuePasaAPersonajeLlegaDesdeRecursos()
+        {
+            string id = Guid.NewGuid().ToString("N"), carpeta = Path.Combine(Path.GetTempPath(), "taller-prueba-" + id);
+            string recursos = Path.Combine(carpeta, "recursos"), lienzo = Path.Combine(carpeta, id + ".json"), asset = $"{Sincronizar.Destino}/{id}.taller";
+            string suya = $"{Sincronizar.Destino}/recursos/{id}.png", otra = $"{Sincronizar.Destino}/recursos/{id}b.png";
+            Directory.CreateDirectory(recursos);
+            try
+            {
+                Hoja(recursos, id, 10);
+                Hoja(recursos, id + "b", 10);
+                string json = Json.Replace("\"sheet\":\"\"", $"\"sheet\":\"recursos/{id}.png\"");
+                // Mientras es una nota, su imagen no hace falta en el juego.
+                File.WriteAllText(lienzo, json.Replace("\"personaje\"", "\"nota\""));
+                Sincronizar.Traer(carpeta);
+                Assert.IsFalse(File.Exists(suya));
+                File.WriteAllText(lienzo, json);
+                Sincronizar.Traer(carpeta);
+                Assert.IsTrue(File.Exists(suya));
+                Assert.IsFalse(File.Exists(otra));
+                Assert.AreEqual(0, Sincronizar.Traer(carpeta));
+                // La de otra tarjeta también llega, pero no es una acción de esta.
+                File.WriteAllText(Path.Combine(carpeta, id + "b.json"), json.Replace(id, id + "b"));
+                Sincronizar.Traer(carpeta);
+                Assert.IsTrue(File.Exists(otra));
+                var p = AssetDatabase.LoadAssetAtPath<Lienzo>(asset).Buscar(1);
+                Assert.AreEqual(1, p.acciones.Count);
+                Assert.AreEqual(id, p.acciones[0].nombre);
+                Assert.AreEqual(3, p.acciones[0].cuadros.Length);
+                // Editarla en su lugar llega igual.
+                Hoja(recursos, id, 12);
+                Sincronizar.Traer(carpeta);
+                Assert.AreEqual(12, AssetDatabase.LoadAssetAtPath<Lienzo>(asset).Buscar(1).acciones[0].cuadros[0].rect.width);
+            }
+            finally
+            {
+                foreach (var a in new[] { asset, $"{Sincronizar.Destino}/{id}b.taller", suya, otra, Path.ChangeExtension(suya, ".json"), Path.ChangeExtension(otra, ".json") }) AssetDatabase.DeleteAsset(a);
+                Directory.Delete(carpeta, true);
+            }
+        }
+
         static void Hoja(string carpeta, string accion, int ancho)
         {
             var t = new Texture2D(ancho * 3, 20);

@@ -22,6 +22,15 @@ test "dos hojas con el mismo nombre quedan en carpetas distintas" {
     }
 }
 
+test "una hoja de recursos/ no se lleva las de las demás tarjetas" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/recursos")?
+        for f in ["ana.png", "ana.json", "luis.png", "luis.json"] { put("d/recursos/$f", f)? }
+        assert taller.personajes.adopt("d", "d/recursos/ana.png", "")? == "personajes/ana/ana.png"
+        assert raw("d/personajes/ana/ana.json") == "ana.json" && std.sys.Fs.list("d/personajes/ana")?.len() == 2
+    }
+}
+
 test "un personaje nuevo no usa la carpeta de una hoja propia" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("d/personajes/ana")?

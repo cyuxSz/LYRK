@@ -36,6 +36,7 @@ y por ahora solo funciona en Windows.
 - **Modelos 3D:** un `.glb` gira dentro de su tarjeta, con la forma y el color de sus materiales. No muestra texturas ni animaciones,
   ni abre mallas comprimidas. Entre imágenes y modelos caben 240 cuadros a la vez, unos seis modelos; los demás se ven quietos.
 - **Documentos:** una tarjeta puede llevar un archivo `.md` o `.txt`; muestra el principio y se actualiza igual que las imágenes.
+  Entiende UTF-8, UTF-16 con marca y Windows-1252, y nunca cambia el archivo.
 - **Buscar:** Ctrl+F o la lupa. Busca en nombres, textos y documentos, sin importar mayúsculas ni acentos, y te lleva a la tarjeta.
 - **Personajes en pixel art:** crea sus hojas de sprites con Antigravity, usando tu propia sesión y tu propia cuota.
   Lyrk no lee ni guarda esa sesión. Si pides otra caminata, la que había se queda igual y la nueva es `caminar2`, también en Unity.
@@ -44,7 +45,7 @@ y por ahora solo funciona en Windows.
 ## Cómo funciona
 
 ```
-app (lienzo) ──▶ lienzo.json + personajes/*.png ──▶ paquete de Unity ──▶ tu juego
+app (lienzo) ──▶ lienzo.json + sus imágenes ──▶ paquete de Unity ──▶ tu juego
      └──▶ personajes/generar.py ──▶ Antigravity ──▶ limpiar.py (fondo, píxeles y paleta)
 ```
 

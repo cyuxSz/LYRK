@@ -95,6 +95,54 @@ test "un documento se lee, se resume en su tarjeta y se trae con su extensión" 
     }
 }
 
+/// Lo que se lee de un documento con estos bytes.
+priv fn told(bytes: Vec<u8>) -> str {
+    provide { std.sys.MemFs } {
+        try {
+            std.sys.Fs.make_dir_all("d")?
+            std.sys.Fs.write("d/a.txt", bytes)?
+            if taller.hojas.paper("d/a.txt")? is .Some(p) { p.text.clone() } else { "" }
+        } catch { _ => "" }
+    }
+}
+
+test "un documento que no es UTF-8 se lee con sus letras" {
+    // «Canción» en UTF-16, con la marca de cada orden, y en Windows-1252.
+    assert told([255u8, 254u8, 67u8, 0u8, 97u8, 0u8, 110u8, 0u8, 99u8, 0u8, 105u8, 0u8, 243u8, 0u8, 110u8, 0u8, 32u8, 0u8, 60u8, 216u8, 178u8, 223u8]) == "Canción 🎲"
+    assert told([254u8, 255u8, 0u8, 67u8, 0u8, 97u8, 0u8, 110u8, 0u8, 99u8, 0u8, 105u8, 0u8, 243u8, 0u8, 110u8, 0u8, 32u8, 216u8, 60u8, 223u8, 178u8]) == "Canción 🎲"
+    // Acaba en «é»: ahí no falta nada, así se guarda en Windows-1252.
+    assert told([147u8, 209u8, 97u8, 110u8, 100u8, 250u8, 148u8, 32u8, 150u8, 32u8, 53u8, 32u8, 128u8, 44u8, 32u8, 99u8, 97u8, 102u8, 233u8]) == "“Ñandú” – 5 €, café"
+    // Una marca sola o un byte de más no cierran la app.
+    assert told([255u8, 254u8]) == "" && told([255u8, 254u8, 65u8]) == "" && told([254u8, 255u8, 0u8, 65u8, 216u8]) == "A"
+}
+
+test "un documento en UTF-8 no se confunde con otra cosa" {
+    assert told(std.bytes.of_str("“Ñandú” – 5 €, café 🎲")) == "“Ñandú” – 5 €, café 🎲"
+    // Con un byte dañado, lo demás se sigue leyendo bien.
+    let hurt = std.bytes.of_str("Canción, ñandú")
+    hurt.push(255u8)
+    assert std.text.starts_with(told(hurt), "Canción, ñandú")
+    // Uno muy largo se corta entre dos letras y no a la mitad de una.
+    let long = std.Vec.with_capacity<u8>(262150)
+    long.push(97u8)
+    while long.len() < 262150 { long.push(195u8); long.push(177u8) }
+    let text = told(long)
+    assert text.len == 262143 && std.text.ends_with(text, "ñ")
+}
+
+test "leer y traer un documento no cambia sus bytes" {
+    provide { std.sys.MemFs } {
+        for d in ["d", "x"] { std.sys.Fs.make_dir_all(d)? }
+        let old: Vec<u8> = [67u8, 97u8, 110u8, 99u8, 105u8, 243u8, 110u8]
+        std.sys.Fs.write("x/a.txt", old)?
+        assert taller.hojas.bring("d", "x/a.txt")? == "recursos/a.txt"
+        let .Some(p) = taller.hojas.paper("d/recursos/a.txt")? else { assert false; return }
+        // Se encuentra sin acentos, como cualquier otro.
+        assert p.text == "Canción" && p.flat == "cancion"
+        assert std.sys.Fs.read("d/recursos/a.txt")? == old && std.sys.Fs.read("x/a.txt")? == old
+    }
+}
+
 test "un documento sin espacios también se resume" {
     let long = ""
     for _ in 0..200u64 { long = "${long}ñandú" }
