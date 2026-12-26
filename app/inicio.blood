@@ -23,9 +23,20 @@ pub struct Start { pub path: str, pub doc: taller.modelo.Doc, pub warning: str =
 
 /// Copia `b` a un nombre libre junto a `path`, terminado en `end`, para que guardar no lo borre. Devuelve ese nombre.
 priv fn set_aside(path: str, b: [u8], end: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let t = taller.guardado.turno("${folder(path)}/apartados")?
+    defer taller.guardado.soltar(move t)
+    let locked: u64 = 0
     for n in 1..1000u64 {
         let to = if n == 1 { "$path.$end" } else { "$path.$end$n" }
-        if taller.guardado.leer(to)? is .Some(old) { if old.view_of() != b { continue } } else { std.sys.Fs.write_atomic(to, b)? }
+        let before = try { taller.guardado.leer(to)? } catch {
+            std.sys.IoError { kind, path: donde } => {
+                // Uno que otro programa tiene ocupado no impide usar el siguiente. Si son muchos, el problema es el disco.
+                locked += 1
+                if locked == 20 { fail std.sys.io(kind, donde) }
+                continue
+            }
+        }
+        if before is .Some(old) { if old.view_of() != b { continue } } else { std.sys.Fs.write_atomic(to, b)? }
         return to
     }
     fail std.sys.io(std.sys.IoKind.Exists, path)
@@ -86,7 +97,13 @@ pub fn save(path: str, text: str, mut recent: str) -> str needs { std.sys.Fs } {
 /// Lo mismo, pero solo si el archivo sigue como en `was`.
 pub fn save_over(path: str, text: str, was: taller.guardado.Fecha, mut recent: str) -> str needs { std.sys.Fs } {
     let bytes = std.bytes.of_str(text)
-    try { if !taller.guardado.guardar(path, bytes.view_of(), was, readable)? { return CHANGED } } catch { e => return taller.guardado.motivo(e) }
+    try {
+        if taller.variantes.main_of(path) != path {
+            let t = taller.variantes.reserve(path)?
+            defer taller.guardado.soltar(move t)
+            if taller.guardado.fecha(path) != was || !taller.guardado.guardar(path, bytes.view_of(), was, readable)? { return CHANGED }
+        } else if !taller.guardado.guardar(path, bytes.view_of(), was, readable)? { return CHANGED }
+    } catch { e => return taller.guardado.motivo(e) }
     if recent.len > 0 {
         let to = std.bytes.of_str(path)
         try { std.sys.Fs.write_atomic(recent, to.view_of())?; recent = "" } catch { _ => {} }
@@ -161,6 +178,8 @@ pub fn before_save(path: str, seen: Seen, mut apart: Apart) -> str needs { std.s
         let to = set_aside(path, b.view_of(), "danado")?
         return "Otro programa cambió tu lienzo mientras lo tenías abierto y lo que dejó no se puede abrir. Lo tuyo ya se guardó. Lo que dejó está en:\n$to"
     }
+    let t = taller.variantes.reserve(path)?
+    defer taller.guardado.soltar(move t)
     if apart.name.len > 0 {
         let to = taller.variantes.file(path, apart.name)
         // Si alguien más la cambió, aunque sea ahora mismo, ya es trabajo suyo: se usa otra. También si no se deja leer o cambiar.
@@ -192,10 +211,7 @@ pub fn before_save(path: str, seen: Seen, mut apart: Apart) -> str needs { std.s
             }
         }
         if before is .Some(old) { if old.view_of() == b.view_of() { return done } else { continue } }
-        if std.sys.Fs.exists("$to.bak")? { continue }
-        std.sys.Fs.make_dir_all(folder(to))?
-        // Otra PC puede haber tomado el nombre en este momento.
-        if !taller.guardado.reemplazar(to, b.view_of(), taller.guardado.Fecha {})? { continue }
+        if !taller.guardado.nueva(to, b.view_of())? { continue }
         apart = Apart { name: name.clone(), mark: versiones.huella(b.view_of()) }
         return done
     }
@@ -207,6 +223,8 @@ pub fn rescue(dir: str, path: str, text: str) -> str needs { std.sys.Fs } {
     let bytes = std.bytes.of_str(text)
     try {
         std.sys.Fs.make_dir_all(dir)?
+        let t = taller.guardado.turno("$dir/rescates")?
+        defer taller.guardado.soltar(move t)
         for n in 1..1000u64 {
             let to = if n == 1 { "$dir/${taller.variantes.title(path)} rescatado.json" } else { "$dir/${taller.variantes.title(path)} rescatado $n.json" }
             if std.sys.Fs.exists(to)? || std.sys.Fs.exists("$to.bak")? { continue }

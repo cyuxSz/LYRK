@@ -1,0 +1,65 @@
+/// Archivos que se sueltan en la ventana: se copian junto al lienzo y quedan en tarjetas.
+namespace taller.soltar
+
+/// Los que se toman de una vez; copiar cientos dejaría la ventana sin responder.
+pub const MOST: u64 = 40
+
+/// Lo soltado en un punto de la ventana. `total` cuenta también las rutas que no cupieron en el aviso de Windows.
+pub struct Batch { pub x: f32, pub y: f32, pub total: u64, pub files: Vec<str> = [] }
+
+/// Lee lo que entrega `taller_dropped`: «|x y total» y una ruta por renglón. Ninguna ruta de Windows lleva «|».
+pub fn read(text: str) -> Vec<Batch> {
+    let out: Vec<Batch> = []
+    for line in std.text.split(text, "\n") {
+        if line.len == 0 { continue }
+        if !std.text.starts_with(line, "|") {
+            if out.len() > 0 { out[out.len() - 1].files.push(std.text.replace(line, "\\", "/")) }
+            continue
+        }
+        let n: Vec<u64> = []
+        let head = line[1..line.len].clone()
+        for word in std.text.split(head, " ") { n.push(try { std.text.parse_u64(word)? } catch { _ => 0u64 }) }
+        if n.len() == 3 { out.push(Batch { x: n[0].to_f32(), y: n[1].to_f32(), total: n[2] }) }
+    }
+    out
+}
+
+priv fn name(path: str) -> str { try { std.text.rsplit_once(path, "/")?.after.clone() } catch { _ => path.clone() } }
+priv fn bare(path: str) -> str { try { std.text.rsplit_once(path, ".")?.before.clone() } catch { _ => path.clone() } }
+
+pub fn is_image(path: str) -> bool { std.text.ends_with(std.text.ascii_lower_str(path), ".png") }
+
+/// El JSON con los cuadros de una PNG que viene en el mismo grupo: se copia con ella.
+priv fn beside(path: str, all: Vec<str>) -> bool {
+    let low = std.text.ascii_lower_str(path)
+    if !std.text.ends_with(low, ".json") { return false }
+    for p in all { if std.text.ascii_lower_str(p) == "${low[0..low.len - 5]}.png" { return true } }
+    false
+}
+
+/// Uno solo sobre una tarjeta que lo puede llevar queda en ella; lo demás, en tarjetas nuevas. Todo es un solo paso de deshacer.
+/// `dir` es la carpeta de los recursos y `busy` la del personaje que se está creando. Devuelve lo que hay que avisar, o vacío.
+pub fn take(mut s: taller.vista.App, b: Batch, dir: str, busy: str) -> str needs { std.sys.Fs } {
+    let good: Vec<str> = []
+    let other: u64 = 0
+    for p in b.files {
+        if is_image(p) || taller.hojas.is_solid(p) || taller.hojas.is_paper(p) { good.push(p.clone()) } else if !beside(p, b.files) { other += 1 }
+    }
+    let left = if b.total > b.files.len() { b.total - b.files.len() } else { 0 }
+    if good.len() > MOST { left += good.len() - MOST; good.truncate(MOST) }
+    let note = ""
+    let to = if good.len() == 1 { s.taker(b.x, b.y, is_image(good[0])) } else { Option<u64>.None }
+    let ready: Vec<(str, str)> = []
+    for p in good {
+        try {
+            let hero = if to is .Some(id) { if s.doc.find(id) is .Some(i) { s.doc.cards[i].kind == "personaje" } else { false } } else { false }
+            // La hoja de un personaje va con sus demás acciones, donde Unity las busca.
+            let sheet = if hero { taller.personajes.adopt(dir, p, busy)? } else { taller.hojas.bring(dir, p)? }
+            ready.push((bare(name(p)), sheet))
+        } catch { e => { note = "$note\nNo se pudo copiar «${name(p)}»: ${taller.guardado.motivo(e)}." } }
+    }
+    if ready.len() > 0 { if to is .Some(id) { s.put_in(id, ready[0].1) } else { s.put_files(b.x, b.y, ready) } }
+    if other > 0 { note = "$note\n${taller.cambios.count(other, "archivo no se agregó", "archivos no se agregaron")}: el lienzo acepta PNG, GLB, MD y TXT." }
+    if left > 0 { note = "$note\n${taller.cambios.count(left, "archivo quedó", "archivos quedaron")} fuera: se agregan hasta $MOST a la vez." }
+    std.text.trim(note).clone()
+}

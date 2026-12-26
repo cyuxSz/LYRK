@@ -16,6 +16,7 @@ extern service Desktop {
     priv fn alert(text: [u8]) = "taller_alert";
     priv fn ask(text: [u8], back: i32) -> i32 = "taller_ask";
     priv fn ask_making(text: [u8]) -> i32 = "taller_ask_making";
+    priv fn dropped(mut out: [u8]) -> u64 = "taller_dropped";
     priv fn pending(any: i32) = "taller_pending";
     priv fn maker() -> i32 = "taller_maker";
     priv fn make(desc: [u8], dir: [u8], action: [u8], reference: [u8]) -> i32 = "taller_make";
@@ -124,14 +125,20 @@ priv fn past_ask(ask: taller.vista.Ask, mut past: taller.pasado.Past, mut s: tal
                 s.dropped.push(taller.variantes.drop(past.path, s.target)?)
                 s.told = "Se borró «${s.target}»."
                 s.dropped_at = std.sys.Clock.now()
-            } catch { e => { why = "No se pudo borrar «${s.target}»: ${taller.guardado.motivo(e)}." } }
+            } catch {
+                taller.variantes.Pending { path, kind } => { why = "No se pudo devolver todo a su sitio: ${taller.guardado.motivo(std.sys.io(kind, path))}. Quedó aquí:\n$path" }
+                e => { why = "No se pudo borrar «${s.target}»: ${taller.guardado.motivo(e)}." }
+            }
         }
         .Back => {
             if taller.variantes.last_dropped(s.dropped, past.path) is .Some(d) {
                 try {
                     let name = taller.variantes.bring_back(d)?
                     s.told = if name == d.name { "Volvió «$name», con su historial." } else { "Volvió con su historial como «$name», porque ya hay otra «${d.name}»." }
-                } catch { e => { why = "No se pudo traer de vuelta «${d.name}»: ${taller.guardado.motivo(e)}." } }
+                } catch {
+                    taller.variantes.Pending { path, kind } => { why = "No se pudo devolver todo a su sitio: ${taller.guardado.motivo(std.sys.io(kind, path))}. Quedó aquí:\n$path" }
+                    e => { why = "No se pudo traer de vuelta «${d.name}»: ${taller.guardado.motivo(e)}." }
+                }
             }
         }
         _ => {}
@@ -141,16 +148,21 @@ priv fn past_ask(ask: taller.vista.Ask, mut past: taller.pasado.Past, mut s: tal
     if why.len > 0 { alert(why) }
 }
 
+/// Al confirmar el nombre se abre la variante, salvo que ya se haya pedido otra cosa.
+pub fn create_variant(path: str, mut s: taller.vista.App) -> str needs { std.sys.Fs } {
+    let name = s.label.clone()
+    s.label = ""
+    let failed = taller.variantes.create(path, name, s.doc)
+    if failed.len == 0 && s.ask is .None { s.target = name; s.ask = .Switch }
+    failed
+}
+
 /// Guarda el nombre que se acaba de escribir. Va aparte de lo que se pidió: cerrar la ventana a media palabra no lo pierde.
 priv fn name_past(mut past: taller.pasado.Past, mut s: taller.vista.App) needs { std.sys.Fs, std.sys.Clock, Desktop } {
     if s.label.len == 0 { return }
     if s.named == taller.vista.VARIANT {
-        let name = s.label.clone()
-        s.label = ""
-        let failed = taller.variantes.create(past.path, name, s.doc)
-        if failed.len > 0 { alert("No se pudo crear la variante: $failed."); return }
-        s.target = name
-        s.ask = .Switch
+        let failed = create_variant(past.path, mut s)
+        if failed.len > 0 { alert("No se pudo crear la variante: $failed.") }
         return
     }
     let why = if s.named == 0 { past.keep(s.doc, s.label) } else { past.name(s.named, s.label) }
@@ -383,6 +395,18 @@ priv fn keep(path: str, word: str) needs { std.sys.Fs } {
     try { std.sys.Fs.write_atomic(path, bytes.view_of())? } catch { _ => {} }
 }
 
+/// Recoge los archivos que se soltaron en la ventana.
+priv fn take_dropped(mut s: taller.vista.App, dir: str, busy: str, mut room: Vec<u8>) needs { std.sys.Fs, Desktop } {
+    // A medio arrastre cambiarían las tarjetas que se están moviendo; siguen ahí para la siguiente vuelta.
+    if !(s.drag is .None) { return }
+    let n = Desktop.dropped(mut room)
+    if n == 0 { return }
+    for b in taller.soltar.read(std.text.from_utf8_lossy(room.view_of()[0..n])) {
+        let note = taller.soltar.take(mut s, b, dir, busy)
+        if note.len > 0 { s.notice = if s.notice.len == 0 { move note } else { "${s.notice}\n\n$note" } }
+    }
+}
+
 /// Pasa el texto entre la tarjeta y el campo de Windows. Devuelve la tarjeta que tiene el campo abierto.
 priv fn sync_text(mut s: taller.vista.App, open: u64, mut room: Vec<u8>) -> u64 needs { Desktop } {
     if open != 0 {
@@ -476,6 +500,7 @@ pub fn main() -> u8 {
                 app.typing(std.text.from_utf8_lossy(room.view_of()[0..n]))
             }
             app.front = Desktop.front() != 0
+            take_dropped(mut app, home_of(path), if app.work.len > 0 { file_name(folder(sheet_made)) } else { "" }, mut room)
             if app.look { app.look = false; refresh_pictures(mut r, mut app, home_of(path)) }
             let ask = app.ask
             app.ask = .None

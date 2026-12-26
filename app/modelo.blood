@@ -174,6 +174,7 @@ pub fn Doc.apply(mut d: Doc, move c: Change) {
 
 /// Pone las tarjetas y cables de `other`, en su mismo orden, como un solo paso que se puede deshacer. No reusa ids.
 pub fn Doc.replace(mut d: Doc, other: Doc) {
+    if other.next > d.next { d.next = other.next }
     d.apply(Change { cards_before: d.cards.clone(), cards_after: other.cards.clone(), wires_before: d.wires.clone(), wires_after: other.wires.clone(), whole: true })
 }
 
@@ -205,6 +206,19 @@ pub fn Doc.create(mut d: Doc, move card: Card, from: u64) -> u64 {
     if from != 0 { c.wires_after.push(Wire { a: from, b: id }) }
     d.apply(move c)
     id
+}
+
+/// Agrega varias tarjetas con ids nuevos, en un solo paso.
+pub fn Doc.create_all(mut d: Doc, cards: Vec<Card>) -> Vec<u64> {
+    let c = Change {}
+    let made: Vec<u64> = []
+    for card in cards {
+        c.cards_after.push(Card { id: d.next, ..card.clone() })
+        made.push(d.next)
+        d.next += 1
+    }
+    if made.len() > 0 { d.apply(move c) }
+    made
 }
 
 /// El personaje que dice este diálogo: el que tiene un cable hacia él.
