@@ -406,11 +406,12 @@ test "si otro programa cambia el lienzo mientras se guarda, lo suyo se aparta y 
         let p = taller.pasado.Past.new(path, doc_of("Mío"))
         p.disk = taller.inicio.see(path)
         let none = ""
-        // Mientras no pare no se guarda encima, pero lo suyo ya está aparte.
-        provide { Entremetido(path) } { assert p.save_apart(doc_of("Mío, segunda parte"), mut none).0 == taller.inicio.CHANGED }
-        assert title(path) == "Escrito por otro" && title("d/.variantes/a/De otro programa.json") == "Escrito por otro"
-        let (why, note) = p.save_apart(doc_of("Mío, segunda parte"), mut none)
-        assert why == "" && std.text.contains(note, "«De otro programa»") && title(path) == "Mío, segunda parte"
+        // El primer intento lo nota al reemplazar; el segundo encuentra lo mismo, ya apartado, y guarda.
+        provide { Entremetido(path) } {
+            let (why, note) = p.save_apart(doc_of("Mío, segunda parte"), mut none)
+            assert why == "" && std.text.contains(note, "«De otro programa»")
+        }
+        assert title(path) == "Mío, segunda parte" && title("d/.variantes/a/De otro programa.json") == "Escrito por otro"
         assert taller.variantes.list(path).0.len() == 1
     }
 }
