@@ -31,12 +31,13 @@ pub fn vacant(who: str, action: str) -> str needs { std.sys.Fs } fails { std.sys
 
 struct Copy { name: str, bytes: Vec<u8> }
 
-/// La hoja, su JSON y las demás acciones de su carpeta: las que tienen imagen y JSON.
-priv fn sheets(src: str, file: str) -> Vec<Copy> needs { std.sys.Fs } fails { std.sys.IoError } {
+/// La hoja, su JSON y, salvo que vaya sola, las demás acciones de su carpeta: las que tienen imagen y JSON.
+priv fn sheets(src: str, file: str, alone: bool) -> Vec<Copy> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<Copy> = [Copy { name: file.clone(), bytes: std.sys.Fs.read("$src/$file")? }]
     for e in std.sys.Fs.list(src)? {
         if !std.text.ends_with(std.text.ascii_lower_str(e.name), ".json") { continue }
         let stem = e.name[0..e.name.len - 5].clone()
+        if alone && std.text.ascii_lower_str("$stem.png") != std.text.ascii_lower_str(file) { continue }
         let .Some(png) = taller.guardado.leer("$src/$stem.png")? else { continue }
         if std.text.ascii_lower_str("$stem.png") != std.text.ascii_lower_str(file) { out.push(Copy { name: "$stem.png", bytes: move png }) }
         out.push(Copy { name: e.name.clone(), bytes: std.sys.Fs.read("$src/${e.name}")? })
@@ -63,8 +64,10 @@ pub fn adopt(dir: str, from: str, busy: str) -> str needs { std.sys.Fs } fails {
     let stem = try { std.text.rsplit_once(file, ".")?.before.clone() } catch { _ => file.clone() }
     // Suelta en una carpeta cualquiera, la hoja le da nombre a la del personaje.
     let who = stem.clone()
-    if taller.guardado.leer("$src/$stem.json")? is .Some(_) { who = try { std.text.rsplit_once(src, "/")?.after.clone() } catch { _ => stem.clone() } }
-    let files = sheets(src, file)?
+    // En `recursos/` están juntas las de todas las tarjetas: no son acciones de este personaje.
+    let alone = src == "$dir/recursos"
+    if !alone { if taller.guardado.leer("$src/$stem.json")? is .Some(_) { who = try { std.text.rsplit_once(src, "/")?.after.clone() } catch { _ => stem.clone() } } }
+    let files = sheets(src, file, alone)?
     for n in 1..1000u64 {
         let name = numbered(who, n)
         let to = "$dir/personajes/$name"
