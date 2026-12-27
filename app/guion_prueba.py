@@ -49,6 +49,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
         texto = leer_guion(p, h, LEER + 48, documento)
         comprueba("## La puerta" in texto and "- Opción: [Pagar](#t3), si oro \\>= 5" in texto and "[Irse](#t4)" in texto, "el documento trae la historia y sus condiciones")
 
+        tocar(h, *REVISAR)  # Crear el documento cierra la lista.
         tocar(h, *VARIABLES)
         tocar(h, *RENOMBRAR)
         campo = u.FindWindowExW(espera("el campo del nombre", lambda: ventana(p.pid, "TallerTexto")), None, "EDIT", None)
