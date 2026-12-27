@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copia la app al árbol de Blood y la revisa, prueba o compila. La primera vez prepara Blood.
-# Uso: ./construir.sh [revisar|probar|compilar|medir]   (BLOOD_DIR es opcional: usa otro Blood 0.0.23)
+# Uso: ./construir.sh [revisar|probar|compilar|medir]   (BLOOD_DIR es opcional: usa otro Blood 0.0.24)
 set -e
 AQUI="$(cd "$(dirname "$0")" && pwd)"
 case "$1" in revisar | probar | compilar | medir) ;; *) echo "Uso: ./construir.sh [revisar|probar|compilar|medir]" >&2; exit 2 ;; esac
@@ -22,9 +22,9 @@ case "$1" in
   medir)
     # Solo la entrada de un paquete puede usar el reloj y la consola, así que aquí la app arranca midiendo.
     printf '%s\n' 'namespace taller' '' 'fn main() -> u8 {' '    provide { std.sys.SystemStdio, std.sys.Clock.Live, std.sys.SystemFs } { return taller.medir.run() }' '}' > apps/taller/main.blood
-    "$BLOOD" build --release taller.main -o "$(ruta "$BLOOD_DIR")/medir$EXE"
+    "$BLOOD" build --release --lto=full taller.main -o "$(ruta "$BLOOD_DIR")/medir$EXE"
     "$BLOOD_DIR/medir$EXE" ;;
   compilar)
-    "$BLOOD" build --release taller.main -o "$(ruta "$AQUI")/lyrk$EXE"
+    "$BLOOD" build --release --lto=full taller.main -o "$(ruta "$AQUI")/lyrk$EXE"
     [ -z "$EXE" ] || python "$(ruta "$AQUI")/app/icono/acabado.py" "$(ruta "$AQUI")/lyrk.exe" ;;
 esac
