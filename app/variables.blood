@@ -1,0 +1,65 @@
+/// Las variables del guion: qué tarjetas las cambian, cuáles las piden, y cómo cambiarles el nombre en todas a la vez.
+namespace taller.variables
+
+pub struct Var {
+    pub v: str
+    /// Tarjetas, una vez cada una aunque la usen en varias reglas.
+    pub sets: Vec<u64> = []
+    pub needs: Vec<u64> = []
+}
+
+/// El lugar de esa variable; si es nueva, la agrega.
+priv fn seat(mut out: Vec<Var>, mut at: std.Map<str, u64>, v: str) -> u64 {
+    let i = at.get_cloned(v) ?? out.len()
+    if i == out.len() { out.push(Var { v: v.clone() }); at.insert(v.clone(), i) }
+    i
+}
+
+/// Las de una misma tarjeta llegan seguidas.
+priv fn note(mut list: Vec<u64>, id: u64) { if list.len() == 0 || list[list.len() - 1] != id { list.push(id) } }
+
+priv fn has(rules: Vec<taller.reglas.Rule>, v: str) -> bool {
+    for r in rules { if r.v == v { return true } }
+    false
+}
+
+/// Todas, en el orden en que aparecen.
+pub fn find(d: taller.modelo.Doc) -> Vec<Var> {
+    let out: Vec<Var> = []
+    let at = std.Map.new<str, u64>()
+    for c in d.cards {
+        if !taller.guion.is_script(c.kind) { continue }
+        for r in c.needs { let i = seat(mut out, mut at, r.v); note(mut out[i].needs, c.id) }
+        for r in c.sets { let i = seat(mut out, mut at, r.v); note(mut out[i].sets, c.id) }
+    }
+    out
+}
+
+/// Las tarjetas que la usan, en el orden del lienzo.
+pub fn uses(d: taller.modelo.Doc, v: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in d.cards { if taller.guion.is_script(c.kind) && (has(c.needs, v) || has(c.sets, v)) { out.push(c.id) } }
+    out
+}
+
+priv fn renamed(rules: Vec<taller.reglas.Rule>, from: str, to: str) -> Vec<taller.reglas.Rule> {
+    let out: Vec<taller.reglas.Rule> = []
+    for r in rules { out.push(if r.v == from { taller.reglas.Rule { v: to.clone(), ..r.clone() } } else { r.clone() }) }
+    out
+}
+
+/// Cambia el nombre en todas las tarjetas, en un solo paso. Si ya hay otra con ese nombre pasan a ser la misma.
+/// `false` si no sirve como nombre.
+pub fn rename(mut d: taller.modelo.Doc, from: str, to: str) -> bool {
+    if !taller.reglas.is_name(to) { return false }
+    if from == to { return true }
+    let c = taller.modelo.Change {}
+    for id in uses(d, from) {
+        let .Some(i) = d.find(id) else { continue }
+        let old = d.cards[i].clone()
+        c.cards_after.push(taller.modelo.Card { needs: renamed(old.needs, from, to), sets: renamed(old.sets, from, to), ..old.clone() })
+        c.cards_before.push(move old)
+    }
+    if c.cards_after.len() > 0 { d.apply(move c) }
+    true
+}

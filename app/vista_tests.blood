@@ -331,6 +331,88 @@ test "la revisión de un lienzo enorme cabe en el cuadro" {
     assert sh.core.fb.quads.len() <= 4096 && sh.core.fb.strokes.len() <= 4096 && sh.core.fb.tris.len() <= 4096
 }
 
+/// Cinco tarjetas del guion que usan `n` variables cada una.
+priv fn ruled(n: u64) -> taller.vista.App {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    for k in 0..5u64 {
+        let sets: Vec<taller.reglas.Rule> = []
+        for i in 0..n { sets.push(taller.reglas.Rule { v: "v$i", op: "=", n: 1 }) }
+        let _ = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: k.to_f32() * 300.0, y: 0.0, title: "T$k", body: "", kind: "dialogo", sets: move sets }, 0)
+    }
+    s
+}
+
+test "la revisión lleva de una tarjeta a otra de la misma variable y le cambia el nombre" {
+    let s = ruled(1)
+    taller.vista.update(mut s, .Show { list: .Review })
+    assert s.vars.len() == 1 && !s.by_var
+    taller.vista.update(mut s, .Vars { on: true })
+    for id in [1u64, 2, 3, 4, 5, 1] {
+        taller.vista.update(mut s, .Use { n: 0, w: 1280.0, h: 800.0 })
+        assert s.picked == [id]
+    }
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // «Renombrar», a la derecha del primer renglón.
+    w.input_with(mut s, .Down { x: 549.0, y: 150.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 549.0, y: 150.0 }, taller.vista.draw, hear)
+    assert s.editing == taller.vista.NAMING && s.name_text() == "v0"
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    let rev = s.doc.rev
+    s.finish_name("dos palabras")
+    assert s.editing == 0 && s.doc.rev == rev && s.notice.len > 0
+    s.notice = ""
+    // Vacío cancela.
+    taller.vista.update(mut s, .Rename { n: 0 })
+    s.finish_name("")
+    assert s.doc.rev == rev && s.notice.len == 0
+    taller.vista.update(mut s, .Rename { n: 0 })
+    s.finish_name("monedas")
+    assert s.doc.rev == rev + 1 && s.vars.len() == 1 && s.vars[0].v == "monedas" && s.label.len == 0 && s.notice.len == 0
+    // Sin variables regresa a los problemas.
+    taller.vista.update(mut s, .All)
+    taller.vista.update(mut s, .Remove)
+    assert s.vars.len() == 0 && !s.by_var
+}
+
+test "muchas variables van por hojas" {
+    let s = ruled(20)
+    taller.vista.update(mut s, .Show { list: .Review })
+    taller.vista.update(mut s, .Vars { on: true })
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    for want in [6u64, 12, 18, 18] {
+        taller.vista.update(mut s, .Turn { older: true, by: 6 })
+        assert s.first == want
+        let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    }
+    taller.vista.update(mut s, .Vars { on: false })
+    assert s.first == 0
+}
+
+test "la revisión señala la tarjeta cuyo archivo no está" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    for path in ["recursos/no.png", "recursos/si.png"] {
+        let _ = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: "Mapa", body: "", sheet: path.clone() }, 0)
+        s.pictures.push(taller.vista.Picture { path: path.clone(), image: ui.ImageId.none(), w: 1.0, h: 1.0, lost: path == "recursos/no.png" })
+    }
+    taller.vista.update(mut s, .Show { list: .Review })
+    assert s.review.cards == 0 && s.review.issues.len() == 1 && s.review.issues[0].id == 1 && s.review.issues[0].what is .Lost
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    s.pictures[0].lost = false
+    s.inspect()
+    assert s.review.issues.len() == 0
+}
+
 test "las tareas se marcan desde la revisión, y deshacer las regresa" {
     let s = taller.vista.App.new(taller.modelo.Doc.new())
     let door = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: "Puerta", body: "[x] idea\n[ ] dibujar\n[ ] animar" }, 0)

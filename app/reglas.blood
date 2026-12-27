@@ -24,7 +24,7 @@ pub enum Line {
 }
 
 /// Una palabra que no empieza con número. Las letras con acento valen.
-priv fn is_name(s: str) -> bool {
+pub fn is_name(s: str) -> bool {
     if s.len == 0 || s == "si" || s == "sí" || s == "no" { return false }
     for i in 0..s.len {
         let b = std.text.byte(s, i)

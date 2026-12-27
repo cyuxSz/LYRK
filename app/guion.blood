@@ -29,6 +29,8 @@ pub enum Fault {
     NeverSet
     /// Un renglón entre corchetes que no se tomó como regla.
     BadRule
+    /// El archivo de la tarjeta no está en su carpeta. Lo señala la ventana, que es quien lo busca.
+    Lost
 }
 
 pub fn Fault.text(f: Fault) -> str {
@@ -46,6 +48,7 @@ pub fn Fault.text(f: Fault) -> str {
         .MayStop => "Si nada se cumple, se queda sin salida"
         .NeverSet => "Pide una variable que nada cambia"
         .BadRule => "Tiene una regla que el juego no lee"
+        .Lost => "No se encuentra su archivo"
     }
 }
 

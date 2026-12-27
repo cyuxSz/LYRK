@@ -134,7 +134,7 @@ priv fn Export.add(mut out: Export, mut table: Table, key: str, who: str, origin
 }
 
 /// Primero cada camino de arriba abajo, sin repetir las vueltas. Después, las tarjetas sueltas.
-priv fn order(d: taller.modelo.Doc) -> Vec<u64> {
+pub fn order(d: taller.modelo.Doc) -> Vec<u64> {
     let next: Vec<Vec<u64>> = []
     for _ in 0..d.cards.len() { next.push([]) }
     for w in d.wires {

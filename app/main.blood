@@ -284,6 +284,7 @@ priv fn start(s: taller.vista.App, i: u64, dir: str, walk: bool) -> str needs { 
 priv fn show_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p: taller.vista.Picture, dir: str, room: u64) -> bool needs { std.sys.Fs, ui.WindowHost } {
     // Antes de leer: si cambia mientras tanto, se vuelve a leer.
     p.stamp = taller.hojas.stamp("$dir/${p.path}")
+    p.lost = p.stamp.png == 0 && p.stamp.png_len == 0
     // Si otro programa lo tiene abierto, soltarlo no cambia su fecha: hay que volver a intentar.
     try { read_picture(mut r, mut p, "$dir/${p.path}", room)? } catch { _ => { p.stamp = taller.hojas.AGAIN; false } }
 }
@@ -349,6 +350,7 @@ priv fn load_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s
         s.pictures.push(move p)
         s.stale = true
         if s.list is .Find && taller.hojas.is_paper(path) { s.seek() }
+        if s.list is .Review { s.inspect() }
     }
 }
 
@@ -377,7 +379,9 @@ priv fn refresh_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mu
     for i in 0..s.pictures.len() {
         if taller.hojas.stamp("$dir/${s.pictures[i].path}") == s.pictures[i].stamp && !s.fits_now(i) { continue }
         let room = s.room(s.pictures[i].path)
+        let was = s.pictures[i].lost
         if show_picture(mut r, mut s.pictures[i], dir, room) { s.stale = true; if s.list is .Find { s.seek() } }
+        if s.pictures[i].lost != was { s.stale = true; if s.list is .Review { s.inspect() } }
     }
 }
 
@@ -563,6 +567,7 @@ pub fn main() -> u8 {
                     if why.len > 0 { alert("No se pudo guardar el lienzo. La tabla sigue igual.\n$why") }
                     else { alert(taller.textos.update(path, app.doc)) }
                 }
+                .Script => if app.variant.len == 0 { alert(taller.lectura.update(path, app.doc)) }
                 .List | .Compare | .Restore | .Unname | .Join | .Drop | .Back => past_ask(ask, mut past, mut app)
                 .New | .Open | .Switch => {
                     let to = if ask is .Switch { taller.variantes.file(path, app.target) } else if ask is .New { pick_new(if home_of(path) == "$home/Documents/Taller" { dir.clone() } else { home_of(path) }) } else { pick("Abrir lienzo", home_of(path), ["json"]) }

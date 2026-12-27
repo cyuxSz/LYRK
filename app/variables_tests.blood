@@ -1,0 +1,48 @@
+namespace taller.variables_tests
+
+priv fn rule(v: str, op: str, n: i64) -> taller.reglas.Rule { taller.reglas.Rule { v: v.clone(), op: op.clone(), n } }
+
+priv fn card(kind: str, needs: Vec<taller.reglas.Rule>, sets: Vec<taller.reglas.Rule>) -> taller.modelo.Card {
+    taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: "T", body: "", kind: kind.clone(), needs: needs.clone(), sets: sets.clone() }
+}
+
+/// 1 cambia oro dos veces, 2 lo pide y cambia llave, 3 pide lave, que nadie cambia. La 4 es una nota: sus reglas no cuentan.
+priv fn shop() -> taller.modelo.Doc {
+    let d = taller.modelo.Doc.new()
+    let _ = d.create(card("dialogo", [], [rule("oro", "=", 10), rule("oro", "+", 5)]), 0)
+    let _ = d.create(card("decision", [rule("oro", ">=", 5)], [rule("llave", "=", 1), rule("oro", "-", 5)]), 0)
+    let _ = d.create(card("dialogo", [rule("lave", "!=", 0), rule("lave", "<", 9)], []), 0)
+    let _ = d.create(card("nota", [], [rule("oro", "=", 1)]), 0)
+    d
+}
+
+test "cada variable dice qué tarjetas la cambian y cuáles la piden, una vez cada una" {
+    let all = taller.variables.find(shop())
+    assert all.len() == 3
+    assert all[0].v == "oro" && all[0].sets == [1, 2] && all[0].needs == [2]
+    assert all[1].v == "llave" && all[1].sets == [2] && all[1].needs.len() == 0
+    assert all[2].v == "lave" && all[2].sets.len() == 0 && all[2].needs == [3]
+    assert taller.variables.uses(shop(), "oro") == [1, 2] && taller.variables.uses(shop(), "plata").len() == 0
+    assert taller.variables.find(taller.modelo.Doc.new()).len() == 0
+}
+
+test "cambiar el nombre llega a todas las reglas en un solo paso" {
+    let d = shop()
+    let rev = d.rev
+    assert taller.variables.rename(mut d, "oro", "monedas") && d.rev == rev + 1
+    assert d.cards[0].sets == [rule("monedas", "=", 10), rule("monedas", "+", 5)]
+    assert d.cards[1].needs == [rule("monedas", ">=", 5)] && d.cards[1].sets == [rule("llave", "=", 1), rule("monedas", "-", 5)]
+    // La nota no es del guion: se queda como estaba.
+    assert d.cards[3].sets == [rule("oro", "=", 1)]
+    assert d.undo_step() && taller.variables.find(d)[0].v == "oro"
+}
+
+test "ponerle el nombre de otra las une, y un nombre que no sirve no cambia nada" {
+    let d = shop()
+    assert taller.variables.rename(mut d, "lave", "llave")
+    let all = taller.variables.find(d)
+    assert all.len() == 2 && all[1].sets == [2] && all[1].needs == [3]
+    let rev = d.rev
+    for bad in ["", "si", "no", "sí", "2oro", "mi oro", "oro]", "oro=1"] { assert !taller.variables.rename(mut d, "oro", bad) }
+    assert taller.variables.rename(mut d, "oro", "oro") && d.rev == rev
+}
