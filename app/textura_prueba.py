@@ -115,6 +115,8 @@ def caso(textura):
 
 if __name__ == "__main__":
     base, reposo = caso(False)
+    # Unos 97 MB sin tarjeta gráfica. Al cambiar de Blood ya subió una vez a 145 sin que nada fallara.
+    comprueba(reposo <= 120 * MB, "la app abierta usa hasta 120 MB")
     pico, estable = caso(True)
     comprueba(estable - reposo <= 16 * MB, "la textura añade hasta 16 MB estables")
     comprueba(pico - base <= 160 * MB, "la textura añade hasta 160 MB al máximo")
