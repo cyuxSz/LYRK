@@ -14,6 +14,8 @@ y por ahora solo funciona en Windows.
 - **Cables:** arrastra desde el punto del borde de una tarjeta para crear la siguiente.
 - **Revisar el guion:** cuenta inicios y finales, y lista los caminos rotos: decisiones sin opciones, diálogos sueltos,
   vueltas sin salida o salidas que Unity no usaría. Al tocar uno, el lienzo va a su tarjeta.
+- **Traducir:** «Revisar» → «Textos para traducir» crea una tabla CSV con lo que ve quien juega, para abrirla en Excel. Al volver a
+  crearla conserva las traducciones y señala lo que falta o cambió. Unity la lee.
 - **Tareas:** en una nota o un personaje, un renglón que empieza con `[ ]` es un pendiente y con `[x]` ya está hecho. «Revisar» muestra
   cuántas van y las que faltan: al tocar la casilla se marca, y al tocar el texto el lienzo va a su tarjeta.
 - **Variables:** en un diálogo o una decisión escribe reglas entre corchetes, una por renglón. `[oro = 10]`, `[oro + 5]` y

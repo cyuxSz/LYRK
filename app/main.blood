@@ -504,6 +504,7 @@ pub fn main() -> u8 {
         defer r.close()
         let app = taller.vista.App.new(move opened.doc)
         app.name = taller.variantes.title(path)
+        app.variant = taller.variantes.name_of(path)
         let past = taller.pasado.Past.new(path, app.doc)
         if opened.aside { app.recent = "$dir/ultimo.txt" }
         past.disk = move seen
@@ -557,6 +558,11 @@ pub fn main() -> u8 {
                 // Al final de la vuelta, cuando ya no puede haber más cambios.
                 .Quit => {}
                 .Save => { let _ = save(mut past, mut app) }
+                .Texts => if app.variant.len == 0 {
+                    let why = if app.doc.rev != app.saved_rev { save(mut past, mut app) } else { "" }
+                    if why.len > 0 { alert("No se pudo guardar el lienzo. La tabla sigue igual.\n$why") }
+                    else { alert(taller.textos.update(path, app.doc)) }
+                }
                 .List | .Compare | .Restore | .Unname | .Join | .Drop | .Back => past_ask(ask, mut past, mut app)
                 .New | .Open | .Switch => {
                     let to = if ask is .Switch { taller.variantes.file(path, app.target) } else if ask is .New { pick_new(if home_of(path) == "$home/Documents/Taller" { dir.clone() } else { home_of(path) }) } else { pick("Abrir lienzo", home_of(path), ["json"]) }
@@ -584,6 +590,7 @@ pub fn main() -> u8 {
                                 app.dropped = move dropped
                                 app.font = face
                                 app.name = taller.variantes.title(to)
+                                app.variant = taller.variantes.name_of(to)
                                 app.maker = maker
                                 path = move to
                                 past = taller.pasado.Past.new(path, app.doc)

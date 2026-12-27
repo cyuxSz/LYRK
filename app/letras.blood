@@ -1,5 +1,4 @@
 /// Con qué letras está escrito un documento. Los del Bloc de notas y otros programas viejos no siempre son UTF-8.
-/// Es solo para mostrarlo: nada de aquí vuelve al archivo.
 namespace taller.letras
 
 /// Lo que Windows-1252 pone del 128 al 159; del 160 en adelante es igual a Unicode. 65533 es un lugar vacío.
@@ -58,6 +57,10 @@ pub fn read(b: [u8]) -> str {
     if b.len >= 2 && b[0] == 255u8 && b[1] == 254u8 { return wide(b, 1) }
     if b.len >= 2 && b[0] == 254u8 && b[1] == 255u8 { return wide(b, 0) }
     if !old(b) { return std.text.from_utf8_lossy(b) }
+    windows_1252(b)
+}
+
+pub fn windows_1252(b: [u8]) -> str {
     let out: Vec<u8> = []
     for i in 0..b.len {
         let c = b[i].to_u32()

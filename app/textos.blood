@@ -1,0 +1,221 @@
+/// Textos del juego y sus traducciones. Las claves siguen a la tarjeta aunque se mueva.
+namespace taller.textos
+
+const MAX_BYTES: u64 = 16_777_216
+const MAX_CELLS: u64 = 500_000
+
+pub struct Table {
+    head: Vec<str>
+    order: Vec<str> = []
+    rows: std.Map<str, Vec<str>>
+}
+
+pub fn blank() -> Table {
+    Table { head: ["clave", "quien", "original", "estado", "en"], rows: std.Map.new<str, Vec<str>>() }
+}
+
+/// Excel puede interpretar estos comienzos como fórmulas. Se duplica un apóstrofo propio.
+priv fn protect(s: str) -> bool {
+    let i: u64 = 0
+    while i < s.len && std.text.byte(s, i) <= 32u8 { i += 1 }
+    if i == s.len { return false }
+    let b = std.text.byte(s, i)
+    b == '=' || b == '+' || b == '-' || b == '@' || (i == 0 && b == '\'')
+}
+
+priv fn plain(move value: str) -> str {
+    let s = move value
+    if s.len > 0 && std.text.byte(s, 0) == '\'' && protect(s[1..s.len]) { return s[1..s.len].clone() }
+    s
+}
+
+priv fn header(row: Vec<str>) -> bool {
+    if row.len() < 5 || row[0] != "clave" || row[1] != "quien" || row[2] != "original" || row[3] != "estado" { return false }
+    let seen = std.Set.new<str>()
+    for name in row { if std.text.trim(name).len == 0 || !seen.insert(std.text.lower(std.text.trim(name))) { return false } }
+    true
+}
+
+priv fn valid(key: str) -> bool {
+    let p = try { std.text.split_once(key, ".")? } catch { _ => return false }
+    let id = try { std.text.parse_u64(p.before)? } catch { _ => return false }
+    id != 0 && p.before == "$id" && (p.after == "titulo" || p.after == "texto")
+}
+
+/// Sin marca se prefiere UTF-8 si todos los bytes son válidos.
+pub fn read(data: [u8]) -> Option<Table> {
+    if data.len > MAX_BYTES || std.bytes.count_byte(data, 0u8) > 0 { return .None }
+    let at = csv.bom_len(data)
+    let old = !std.bytes.is_valid_utf8(data)
+    if old && at > 0 { return .None }
+    let semi = (data.len > at + 5 && data[at + 5] == ';') || (data.len > at + 7 && data[at] == '"' && data[at + 7] == ';')
+    let opts = csv.Options { delimiter: if semi { ';' } else { ',' }, strict_quotes: true, max_fields_per_row: 256 }
+    let cur = csv.Cursor.new(at, 1)
+    let rec = csv.OwnedRecord.new()
+    let table = blank()
+    let cells: u64 = 0
+    loop {
+        let got = try { cur.next_record(data, opts, mut rec)? } catch { _ => return .None }
+        if got is .None { break }
+        if cells + rec.len() > MAX_CELLS || (cells > 0 && rec.len() > table.head.len()) { return .None }
+        let row: Vec<str> = []
+        for i in 0..rec.len() {
+            let s = if old { taller.letras.windows_1252(rec.field(i)) } else { std.text.from_utf8_lossy(rec.field(i)) }
+            if old && std.text.contains(s, "\u{fffd}") { return .None }
+            row.push(plain(move s))
+        }
+        if cells == 0 {
+            if !header(row) { return .None }
+            table.head = move row
+            cells += rec.len()
+        } else {
+            cells += rec.len()
+            // Excel puede quitar las últimas celdas de una fila si están vacías, y dejar filas vacías al final.
+            while row.len() < table.head.len() { row.push("") }
+            if std.text.trim(row[0]).len == 0 {
+                let blank_row = true
+                for s in row { if std.text.trim(s).len > 0 { blank_row = false; break } }
+                if blank_row { continue }
+            }
+            if !valid(row[0]) || table.rows.contains(row[0]) { return .None }
+            let key = row[0].clone()
+            table.order.push(key.clone())
+            table.rows.insert(move key, move row)
+        }
+    }
+    if cells == 0 { .None } else { .Some(move table) }
+}
+
+pub struct Export {
+    pub data: std.bytes.Bytes
+    pub total: u64 = 0
+    pub missing: u64 = 0
+    pub changed: u64 = 0
+    cells: u64 = 0
+}
+
+priv fn Export.write(mut out: Export, row: Vec<str>) -> bool {
+    out.cells += row.len()
+    if out.cells > MAX_CELLS { return false }
+    for i in 0..row.len() {
+        if i > 0 { out.data.push_byte(',') }
+        let s = row[i]
+        if out.data.len() + s.len > MAX_BYTES || std.bytes.count_byte(s, 0u8) > 0 { return false }
+        if protect(s) { csv.write_field(mut out.data, "'$s", csv.Options.rfc4180()) }
+        else { csv.write_field(mut out.data, s, csv.Options.rfc4180()) }
+    }
+    out.data.push_str("\r\n")
+    out.data.len() <= MAX_BYTES
+}
+
+priv fn Export.add(mut out: Export, mut table: Table, key: str, who: str, original: str) -> bool {
+    if original.len == 0 { return true }
+    if out.data.len() + who.len + original.len > MAX_BYTES { return false }
+    let was = table.rows.remove(key)
+    let changed = false
+    let row: Vec<str> = []
+    if move was is .Some(before) {
+        // Sin ninguna traducción no hay nada que revisar: solo falta.
+        for i in 4..before.len() { if before[i].len > 0 { changed = before[2] != original || std.text.contains(before[3], "cambió"); break } }
+        row = move before
+    } else {
+        row = std.Vec.filled<str>(table.head.len(), "")
+        row[0] = key.clone()
+    }
+    row[1] = who.clone()
+    row[2] = original.clone()
+    row[3] = ""
+    if changed { row[3] = "cambió"; out.changed += 1 }
+    else {
+        for i in 4..row.len() { if row[i].len == 0 { row[3] = "falta"; out.missing += 1; break } }
+    }
+    out.total += 1
+    out.write(row)
+}
+
+/// Primero cada camino de arriba abajo, sin repetir las vueltas. Después, las tarjetas sueltas.
+priv fn order(d: taller.modelo.Doc) -> Vec<u64> {
+    let next: Vec<Vec<u64>> = []
+    for _ in 0..d.cards.len() { next.push([]) }
+    for w in d.wires {
+        let .Some(a) = d.find(w.a) else { continue }
+        let .Some(b) = d.find(w.b) else { continue }
+        if taller.guion.is_script(d.cards[a].kind) && taller.guion.is_script(d.cards[b].kind) { next[a].push(b) }
+    }
+    let seen = std.Vec.filled<bool>(d.cards.len(), false)
+    let todo: Vec<u64> = []
+    let out: Vec<u64> = []
+    if taller.guion.start(d) is .Some(id) { if d.find(id) is .Some(i) { todo.push(i) } }
+    while todo.len() > 0 {
+        let i = try { todo.pop()? } catch { _ => break }
+        if seen[i] { continue }
+        seen[i] = true
+        out.push(i)
+        // La última en entrar es la primera en salir.
+        next[i].sort_by { a, b =>
+            if d.cards[a].y > d.cards[b].y { .Less }
+            else if d.cards[a].y < d.cards[b].y { .Greater }
+            else if d.cards[a].id > d.cards[b].id { .Less }
+            else if d.cards[a].id < d.cards[b].id { .Greater }
+            else { .Equal }
+        }
+        for k in 0..next[i].len() { todo.push(next[i][k]) }
+    }
+    for i in 0..d.cards.len() { if !seen[i] && taller.guion.is_script(d.cards[i].kind) { out.push(i) } }
+    out
+}
+
+/// Al sacar cada clave de la tabla anterior, solo quedan al final las que ya no se usan.
+pub fn merge(d: taller.modelo.Doc, move previous: Table) -> Option<Export> {
+    let table = move previous
+    let out = Export { data: std.bytes.Bytes.new() }
+    out.data.push_str("\u{feff}")
+    if !out.write(table.head) { return .None }
+    let voices = std.Set.new<u64>()
+    let path = order(d)
+    for i in path {
+        let id = d.cards[i].id
+        let who = ""
+        if d.speaker(id) is .Some(j) {
+            let voice = d.cards[j].id
+            who = d.cards[j].title.clone()
+            if voices.insert(voice) && !out.add(mut table, "${voice}.titulo", "", who) { return .None }
+        }
+        if !out.add(mut table, "${id}.titulo", who, d.cards[i].title) { return .None }
+        if !out.add(mut table, "${id}.texto", who, d.cards[i].body) { return .None }
+    }
+    for key in table.order {
+        let was = table.rows.remove(key)
+        if move was is .Some(row) {
+            // Si el texto regresa, sigue pendiente de revisar.
+            row[3] = if std.text.contains(row[3], "cambió") { "cambió y ya no está" } else { "ya no está" }
+            if !out.write(row) { return .None }
+        }
+    }
+    .Some(move out)
+}
+
+pub fn update(path: str, d: taller.modelo.Doc) -> str needs { std.sys.Fs } {
+    if taller.variantes.main_of(path) != path || !std.text.ends_with(std.text.ascii_lower_str(path), ".json") { return "Abre el lienzo principal para crear la tabla." }
+    let file = "${path[0..path.len - 5]}.textos.csv"
+    let era = taller.guardado.fecha(file)
+    let before = try { Option<std.bytes.Bytes>.Some(std.sys.Fs.read_regular_bounded(file, MAX_BYTES)?) } catch {
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => .None,
+        e => return "No se pudo leer la tabla. ${taller.guardado.motivo(e)}.\n$file",
+    }
+    let table = blank()
+    let exists = false
+    if move before is .Some(data) {
+        let .Some(parsed) = read(data.view_of()) else { return "No se entiende la tabla. Se dejó intacta.\n$file" }
+        table = move parsed
+        exists = true
+    }
+    let .Some(out) = merge(d, move table) else { return "La tabla es demasiado grande o tiene texto inválido. No se guardó." }
+    let absent = taller.guardado.Fecha {}
+    let ok = try {
+        if exists { era != absent && taller.guardado.reemplazar(file, out.data.view_of(), era)? }
+        else { era == absent && taller.guardado.nueva(file, out.data.view_of())? }
+    } catch { e => return "No se pudo guardar la tabla. Si está abierta en Excel, ciérrala y vuelve a intentarlo.\n${taller.guardado.motivo(e)}.\n$file" }
+    if !ok { return "La tabla cambió mientras se preparaba. Vuelve a intentarlo.\n$file" }
+    "${taller.cambios.count(out.total, "texto", "textos")} · Faltan ${out.missing} · Cambiaron ${out.changed}\n$file"
+}

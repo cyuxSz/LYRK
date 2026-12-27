@@ -124,7 +124,7 @@ pub enum Msg {
 
 /// Lo que solo puede hacer Windows o el disco; `main` lo recoge después de cada vuelta.
 @derive(Copy, Eq, Show)
-pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, Reveal, List, Compare, Restore, Unname, Switch, Paper, Join, Drop, Back, Paint }
+pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, Reveal, List, Compare, Restore, Unname, Switch, Paper, Join, Drop, Back, Paint, Texts }
 
 /// Lista abierta debajo de su botón.
 @derive(Copy, Eq, Show)
@@ -1510,8 +1510,9 @@ priv fn draw_review(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
                 }
             }
             if total > shown { v.text_box("mas", "Y ${total - shown} más, que aparecen al arreglar estas", .Fixed(REVIEW_W), .Hug, small) }
+            if s.variant.len == 0 { choice(mut v, t, "textos", "Textos para traducir", REVIEW_W, false, .Window { what: .Texts }) }
             // Las que caben debajo de los problemas; siempre al menos una.
-            let free = h - BAR - 130.0 - shown.to_f32() * 48.0
+            let free = h - BAR - 170.0 - shown.to_f32() * 48.0
             let fit: u64 = if free < 108.0 { 1 } else { (free / 54.0).to_u64() }
             draw_tasks(mut v, s, w, h, if fit > ROWS { ROWS } else { fit })
         }
