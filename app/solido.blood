@@ -204,7 +204,7 @@ priv fn Root.block(r: Root, b: [u8], a: Accessor, size: u64) -> Option<(u64, u64
     .Some((s.offset + a.offset, step))
 }
 
-/// El color de cada muestra pesa según su opacidad.
+/// El color de cada muestra pesa según su opacidad; si todas son transparentes, pesan igual.
 priv fn shrink(full: image.Image, w: u64, h: u64) -> image.Image {
     let (width, height) = (full.w.to_u64(), full.h.to_u64())
     let pixels = std.Vec.with_capacity<u8>(w * h * 4)
@@ -217,6 +217,7 @@ priv fn shrink(full: image.Image, w: u64, h: u64) -> image.Image {
         for x in 0..w {
             let (left, right) = (x * width / w, (x + 1) * width / w)
             let (red, green, blue, alpha) = (0u64, 0u64, 0u64, 0u64)
+            let plain: [u64; 3] = [0, 0, 0]
             for j in top..bottom { for i in left..right {
                 let at = (j * width + i) * 4
                 let a = full.pixels[at + 3].to_u64()
@@ -224,9 +225,11 @@ priv fn shrink(full: image.Image, w: u64, h: u64) -> image.Image {
                 green += full.pixels[at + 1].to_u64() * a
                 blue += full.pixels[at + 2].to_u64() * a
                 alpha += a
+                for k in 0..3u64 { plain[k] += full.pixels[at + k].to_u64() }
             } }
-            let weight: u64 = if alpha == 0 { 1 } else { alpha }
             let count = (bottom - top) * (right - left)
+            if alpha == 0 { (red, green, blue) = (plain[0], plain[1], plain[2]) }
+            let weight = if alpha == 0 { count } else { alpha }
             pixels.push((red / weight).to_u8())
             pixels.push((green / weight).to_u8())
             pixels.push((blue / weight).to_u8())
@@ -236,10 +239,13 @@ priv fn shrink(full: image.Image, w: u64, h: u64) -> image.Image {
     image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }
 }
 
-struct Cache { slots: Vec<u64>, opened: u64 = 0, saved: u64 = 0 }
+struct Cache { slots: Vec<u64>, seen: u64 = 0, opened: u64 = 0, saved: u64 = 0 }
 
 priv fn Cache.load(mut cache: Cache, bytes: [u8]) -> Option<image.Image> {
     if bytes.len < 2 || (bytes[0] != 0x89u8 && bytes[0] != 0xffu8) { return .None }
+    // Miles de imágenes pueden señalar los mismos datos: entre todas no se recorre más que un archivo entero.
+    if bytes.len > MAX_BYTES - cache.seen { return .None }
+    cache.seen += bytes.len
     let caps = image.Caps { max_pixels: MAX_IMAGE * MAX_IMAGE }
     let .Some(head) = image.probe(bytes, caps) else { return .None }
     if head.format != .Png && head.format != .Jpeg { return .None }

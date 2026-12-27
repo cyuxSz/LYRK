@@ -43,6 +43,7 @@ struct Finish {
     external: bool = false
     layers: u64 = 1
     shared: bool = false
+    same: bool = false
     behind: bool = false
     mode: u64 = 4
 }
@@ -69,9 +70,13 @@ priv fn painted(pic: Vec<u8>, opt: Finish) -> Vec<u8> {
     for i in 0..opt.layers {
         let sep = if i == 0 { "" } else { "," }
         if !opt.shared || i == 0 {
-            let at = data.len()
+            // Con `same` cada capa tiene su imagen, pero todas señalan los mismos datos.
+            let at = if opt.same { 60 + len + (4 - len % 4) % 4 } else { data.len() }
             views = "$views,{\"byteOffset\":$at,\"byteLength\":${pic.len()}}"
-            data.push_bytes(pic.view_of())
+            if !opt.same || i == 0 {
+                while data.len() < at { data.push(0u8) }
+                data.push_bytes(pic.view_of())
+            }
             while data.len() % 4 != 0 { data.push(0u8) }
             let src = if opt.external { "\"uri\":\"otra.png\"" } else { "\"bufferView\":${3 + i}" }
             images = "$images$sep{$src,\"mimeType\":\"$mime\"}"
@@ -148,7 +153,7 @@ test "el color multiplica la textura con la raíz del factor" {
     let data = painted(corners(), Finish { factor: "[0.25,1,0,1]" })
     let .Some(m) = taller.solido.read(data.view_of()) else { assert false; return }
     let f = taller.solido.draw(m, 0)
-    let i = (110 * 160 + 110) * 4
+    let i: u64 = (110 * 160 + 110) * 4
     let twice = 2 * f.pixels[i].to_u64()
     assert twice > 120 && twice <= f.pixels[i + 1].to_u64() && twice + 1 >= f.pixels[i + 1].to_u64()
     assert f.pixels[(50 * 160 + 50) * 4 + 1] == 0u8
@@ -157,8 +162,8 @@ test "el color multiplica la textura con la raíz del factor" {
 test "la máscara deja ver el fondo y la mezcla se dibuja opaca" {
     let pic = png(2u32, 1u32, [255u8, 0u8, 0u8, 127u8, 255u8, 0u8, 0u8, 128u8])
     let mask = "\"alphaMode\":\"MASK\","
-    let left = (80 * 160 + 50) * 4
-    let right = (80 * 160 + 110) * 4
+    let left: u64 = (80 * 160 + 50) * 4
+    let right: u64 = (80 * 160 + 110) * 4
     let .Some(m) = taller.solido.read(painted(pic, Finish { alpha: mask.clone() }).view_of()) else { assert false; return }
     let f = taller.solido.draw(m, 0)
     assert f.pixels[left + 3] == 0u8 && f.pixels[right + 3] == 255u8
@@ -202,14 +207,38 @@ test "al reducir a 256 el color transparente no mancha" {
     let .Some(m) = taller.solido.read(data.view_of()) else { assert false; return }
     assert m.texture_bytes() == 256 * 4
     let f = taller.solido.draw(m, 0)
-    let i = (80 * 160 + 80) * 4
+    let i: u64 = (80 * 160 + 80) * 4
     assert f.pixels[i] > 120u8 && f.pixels[i + 1] == 0u8
+    // Sin máscara la transparencia no cuenta: el color se conserva también al reducir.
+    let clear: Vec<u8> = []
+    for _ in 0..512u64 { clear.push_bytes([255u8, 0u8, 0u8, 0u8]) }
+    let .Some(hidden) = taller.solido.read(painted(png(512u32, 1u32, move clear), Finish {}).view_of()) else { assert false; return }
+    let g = taller.solido.draw(hidden, 0)
+    assert g.pixels[i] > 120u8 && g.pixels[i + 1] == 0u8 && g.pixels[i + 3] == 255u8
+}
+
+test "muchas imágenes dañadas no se recorren sin límite" {
+    // Un PNG de un píxel con relleno: cada una cuesta sus bytes, no su píxel. Con 40 de 2 MB ya se pasa del límite.
+    let pic = png(1u32, 1u32, [0u8, 255u8, 0u8, 255u8])
+    let good = pic.clone()
+    pic.push_bytes(std.Vec.filled<u8>(2 * 1024 * 1024, 0u8).view_of())
+    let small = painted(good, Finish { layers: 40 })
+    let .Some(all) = taller.solido.read(small.view_of()) else { assert false; return }
+    assert all.texture_bytes() == 40 * 4
+    let data = painted(pic, Finish { layers: 40, same: true })
+    let .Some(m) = taller.solido.read(data.view_of()) else { assert false; return }
+    assert m.triangles() == 80 && m.texture_bytes() < 32 * 4
 }
 
 test "un JPEG grande se abre reducido y las líneas no abren su textura" {
-    let pic = image.jpeg_encode(image.Image { w: 2048u32, h: 16u32, pixels: std.Vec.filled<u8>(2048 * 16 * 4, 255u8) }, 90u32)?
+    let px: Vec<u8> = []
+    for _ in 0..2048 * 16u64 { px.push_bytes([250u8, 10u8, 10u8, 255u8]) }
+    let pic = image.jpeg_encode(image.Image { w: 2048u32, h: 16u32, pixels: move px }, 90u32)?
     let .Some(m) = taller.solido.read(painted(pic, Finish {}).view_of()) else { assert false; return }
     assert m.texture_bytes() == 256 * 2 * 4
+    let f = taller.solido.draw(m, 0)
+    let i: u64 = (80 * 160 + 80) * 4
+    assert f.pixels[i] > 120u8 && f.pixels[i + 1] < 30u8
     let .Some(lines) = taller.solido.read(painted(pic, Finish { mode: 1, behind: true }).view_of()) else { assert false; return }
     assert lines.triangles() == 2 && lines.texture_bytes() == 0
 }
@@ -230,7 +259,7 @@ test "cortar o cambiar cualquier byte de un modelo con textura no rompe nada" {
         assert taller.solido.read(good.view_of()[0..i]) is .None
         let bad = good.clone()
         bad[i] = bad[i] ^ 85u8
-        if taller.solido.read(bad.view_of()) is .Some(changed) { assert changed.triangles() <= 2 }
+        if taller.solido.read(bad.view_of()) is .Some(changed) { assert changed.triangles() <= 2 && taller.solido.draw(changed, 0).w == 160u32 }
     }
 }
 
@@ -247,8 +276,8 @@ test "solo un exceso de caras superpuestas corta el dibujo del cuadro" {
     let full = taller.solido.draw(pair, 0)
     assert taller.solido.draw(few, 0).pixels == full.pixels
     let cut = taller.solido.draw(many, 0)
-    let left = (80 * 160 + 45) * 4 + 3
-    let right = (80 * 160 + 115) * 4 + 3
+    let left: u64 = (80 * 160 + 45) * 4 + 3
+    let right: u64 = (80 * 160 + 115) * 4 + 3
     assert full.pixels[left] == 255u8 && full.pixels[right] == 255u8
     assert cut.pixels[left] == 255u8 && cut.pixels[right] == 0u8
 }
