@@ -2,7 +2,7 @@
 Uso: python trabajo_prueba.py lyrk.exe
 
 Usa carpetas de usuario temporales: no toca los lienzos de la cuenta."""
-import json, shutil, sys, tempfile, time
+import json, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 from ctypes import wintypes as w
 from ventana_prueba import COMMAND, KEYDOWN, abrir, comprueba, escribir, espera, k, u, ventana
@@ -62,6 +62,41 @@ def a_media_frase(casa, lienzo):
         u.PostMessageW(h, CLOSE, 0, 0)
         comprueba(p.wait(20) == 0, "cierra bien")
     finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+
+
+# Le manda mensajes a una ventana sin parar.
+INUNDA = "import ctypes; u = ctypes.windll.user32\nwhile True: u.PostMessageW(ctypes.c_void_p(%d), 0, 0, 0)"
+
+
+def aviso_con_prisa(casa, lienzo):
+    """Aunque a la ventana no le dejen de llegar mensajes, el aviso se ve. Antes a veces quedaba oculto y la app, bloqueada."""
+    p, h = abrir(casa)
+    ruido = []
+    try:
+        escribir(p.pid, h, "Primera")
+        terminar(p)
+        espera("el primer guardado", lambda: "Primera" in leer(lienzo))
+        time.sleep(1)
+        for vuelta in range(3):
+            shutil.rmtree(lienzo.parent)
+            escribir(p.pid, h, "Otra")
+            ruido = [subprocess.Popen([sys.executable, "-c", INUNDA % h]) for _ in range(4)]
+            time.sleep(0.5)
+            terminar(p)
+            espera("el aviso con la cola llena", lambda: ventana(p.pid, "#32770"), 10)
+            for r in ruido:
+                r.kill()
+            comprueba(aceptar(p, 5), "el aviso se ve aunque no paren de llegar mensajes")
+            espera("que se guarde", lambda: leer(lienzo).count("Otra") == vuelta + 1)
+            time.sleep(1)
+        u.PostMessageW(h, CLOSE, 0, 0)
+        comprueba(p.wait(20) == 0, "cierra bien")
+    finally:
+        for r in ruido:
+            r.kill()
         if p.poll() is None:
             p.kill()
             p.wait()
@@ -144,7 +179,7 @@ def sin_poder_guardar(casa, lienzo):
 
 if __name__ == "__main__":
     malas = 0
-    for prueba in (a_media_frase, otro_programa, sin_carpeta, sin_poder_guardar):
+    for prueba in (a_media_frase, otro_programa, aviso_con_prisa, sin_carpeta, sin_poder_guardar):
         print("--", prueba.__name__, flush=True)
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
             lienzo = Path(casa, "Documents", "LYRK", "lienzo.json")
