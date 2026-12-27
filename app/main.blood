@@ -184,17 +184,18 @@ priv fn file_name(path: str) -> str { try { let p = std.text.rsplit_once(path, "
 /// Sin la extensión.
 priv fn stem(path: str) -> str { let f = file_name(path); try { let p = std.text.rsplit_once(f, ".")?; p.before.clone() } catch { _ => f.clone() } }
 
-/// Pide un archivo existente con esa extensión, o con la otra si la hay. Devuelve la ruta con «/», o vacío si se cancela.
-priv fn pick(title: str, dir: str, ext: str, other: str) -> str needs { ui.desktop.Host, Desktop } {
+/// Devuelve la ruta con «/», o vacío si se cancela.
+priv fn pick(title: str, dir: str, extensions: Vec<str>) -> str needs { ui.desktop.Host, Desktop } {
     try {
         let got = ui.desktop.open_files(ui.desktop.OpenFileOptions {
-            title: .Some(title.clone()), directory: .Some(std.text.replace(dir, "/", "\\")), allowed_extensions: if other.len > 0 { [ext.clone(), other.clone()] } else { [ext.clone()] }
+            title: .Some(title.clone()), directory: .Some(std.text.replace(dir, "/", "\\")), allowed_extensions: extensions.clone()
         })?
         if got is .Some(list) { if list.len() > 0 {
             // El filtro no impide escribir a mano el nombre de otro tipo de archivo.
             let low = std.text.ascii_lower_str(list[0])
-            if std.text.ends_with(low, ".$ext") || (other.len > 0 && std.text.ends_with(low, ".$other")) { return std.text.replace(list[0], "\\", "/") }
-            alert("Elige un archivo .$ext${if other.len > 0 { " o .$other" } else { "" }}.")
+            for ext in extensions { if std.text.ends_with(low, ".$ext") { return std.text.replace(list[0], "\\", "/") } }
+            if extensions == ["png"] && taller.hojas.is_drawing(low) { alert(taller.personajes.PNG) }
+            else { alert("Elige un archivo .${std.text.join(extensions, " o .")}.") }
         } }
     } catch { _ => alert("No se pudo mostrar la ventana de archivos.") }
     ""
@@ -207,7 +208,7 @@ priv fn painter(dir: str, mut room: Vec<u8>) -> str needs { std.sys.Fs, ui.deskt
     let n = Desktop.aseprite(mut room)
     if n > 0 { return std.text.from_utf8_lossy(room.view_of()[0..n]).clone() }
     alert("No se encontró Aseprite en esta PC.\n\nSi lo tienes en otra carpeta, elige su Aseprite.exe en la ventana que sigue. Solo se pregunta una vez.")
-    let path = pick("Elegir Aseprite.exe", dir, "exe", "")
+    let path = pick("Elegir Aseprite.exe", dir, ["exe"])
     if path.len == 0 { return "" }
     if !taller.pintor.is_it(path) { alert("Ese programa no es Aseprite.exe."); return "" }
     keep("$dir/aseprite.txt", path)
@@ -558,7 +559,7 @@ pub fn main() -> u8 {
                 .Save => { let _ = save(mut past, mut app) }
                 .List | .Compare | .Restore | .Unname | .Join | .Drop | .Back => past_ask(ask, mut past, mut app)
                 .New | .Open | .Switch => {
-                    let to = if ask is .Switch { taller.variantes.file(path, app.target) } else if ask is .New { pick_new(if home_of(path) == "$home/Documents/Taller" { dir.clone() } else { home_of(path) }) } else { pick("Abrir lienzo", home_of(path), "json", "") }
+                    let to = if ask is .Switch { taller.variantes.file(path, app.target) } else if ask is .New { pick_new(if home_of(path) == "$home/Documents/Taller" { dir.clone() } else { home_of(path) }) } else { pick("Abrir lienzo", home_of(path), ["json"]) }
                     if to.len > 0 && app.work.len > 0 {
                         alert("Se está creando un personaje. Espera a que termine o cancélalo antes de cambiar de lienzo.")
                     } else if to.len > 0 {
@@ -624,7 +625,7 @@ pub fn main() -> u8 {
                 .Sheet | .Paper => {
                     let hero = false
                     if app.picked.len() == 1 { if app.doc.find(app.picked[0]) is .Some(i) { hero = app.doc.cards[i].kind == "personaje" } }
-                    let from = if ask is .Paper { pick("Elegir documento", home_of(path), "md", "txt") } else { pick("Elegir imagen", home_of(path), "png", if hero { "" } else { "glb" }) }
+                    let from = if ask is .Paper { pick("Elegir documento", home_of(path), ["md", "txt"]) } else { pick("Elegir imagen", home_of(path), if hero { ["png"] } else { ["png", "aseprite", "ase", "glb"] }) }
                     if from.len > 0 && app.picked.len() == 1 {
                         if app.doc.find(app.picked[0]) is .Some(i) {
                             // Las de un personaje van con sus demás acciones, donde Unity las busca. La del que se está creando no se toca.
