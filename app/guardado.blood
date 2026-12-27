@@ -164,7 +164,7 @@ pub fn cargar(path: str, sirve: [u8] -> bool) -> Option<Cargado> needs { std.sys
 pub fn motivo(e: std.sys.IoError) -> str {
     match e.kind {
         .NotFound => "la carpeta ya no está"
-        .Denied => "no hay permiso o lo está usando otro programa"
+        .Denied | .NotPermitted => "no hay permiso o lo está usando otro programa"
         .TimedOut => "el disco no respondió a tiempo"
         .Other { code } => if code == std.os.ENOSPC { "el disco está lleno" } else { "el disco dio el error $code" }
         _ => "el disco no lo permitió"
