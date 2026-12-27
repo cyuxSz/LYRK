@@ -93,13 +93,22 @@ test "los tres modos de color, crudos o comprimidos" {
         assert at(gray, 0, 0) == [90u8, 90u8, 90u8, 255u8] && at(gray, 0, 1)[3] == 0u8
         let colors: Vec<u8> = []
         for v in [2u64, 0u64, 1u64, 0u64, 0u64] { word(mut colors, v) }
-        for c in [RED, BLUE] { half(mut colors, 1); colors.push_bytes(c.view_of()); text(mut colors, "tono") }
+        for c in [RED, BLUE] { half(mut colors, 1); colors.push_bytes(c); text(mut colors, "tono") }
         // El color 0 es el transparente, menos en la capa de fondo.
         let .Some(few) = taller.dibujo.read(file(8, [Shot { chunks: [layer(Look {}), chunk(0x2019, colors), cel(Put { kind, w: 2 }, [1u8, 0u8])] }]).view_of()) else { assert false; return }
         assert at(few, 0, 0) == BLUE && at(few, 0, 1)[3] == 0u8
         let .Some(back) = taller.dibujo.read(file(8, [Shot { chunks: [layer(Look { flags: 9 }), chunk(0x2019, colors), cel(Put { kind, w: 2 }, [1u8, 0u8])] }]).view_of()) else { assert false; return }
         assert at(back, 0, 1) == RED
     }
+}
+
+/// El color 1 de un dibujo con esos bloques de paleta.
+priv fn tint(palettes: Vec<Vec<u8>>) -> [u8; 4] {
+    let chunks: Vec<Vec<u8>> = [layer(Look {})]
+    for c in palettes { chunks.push(c.clone()) }
+    chunks.push(cel(Put {}, [1u8]))
+    let .Some(s) = taller.dibujo.read(file(8, [Shot { chunks: move chunks }]).view_of()) else { return [9u8, 9u8, 9u8, 9u8] }
+    at(s, 0, 0)
 }
 
 test "la paleta vieja también sirve, y no cuenta si hay una nueva" {
@@ -110,13 +119,7 @@ test "la paleta vieja también sirve, y no cuenta si hay una nueva" {
     half(mut fresh, 0)
     fresh.push_bytes([0u8, 255u8, 0u8, 255u8])
     let new = chunk(0x2019, fresh)
-    for (list, want) in [([old.clone()], BLUE), ([older.clone()], RED), ([new.clone(), old.clone()], [0u8, 255u8, 0u8, 255u8])] {
-        let chunks: Vec<Vec<u8>> = [layer(Look {})]
-        for c in list { chunks.push(c.clone()) }
-        chunks.push(cel(Put {}, [1u8]))
-        let .Some(s) = taller.dibujo.read(file(8, [Shot { chunks: move chunks }]).view_of()) else { assert false; return }
-        assert at(s, 0, 0) == want
-    }
+    assert tint([old.clone()]) == BLUE && tint([older.clone()]) == RED && tint([new.clone(), old.clone()]) == [0u8, 255u8, 0u8, 255u8]
 }
 
 test "no se ven las capas ocultas, las de referencia ni lo que está en un grupo oculto" {
@@ -220,7 +223,7 @@ test "un mapa de tiles, un tamaño falso o algo que no es un dibujo no se lee" {
 test "cortar o cambiar cualquier byte de un dibujo no rompe nada" {
     let colors: Vec<u8> = []
     for v in [2u64, 0u64, 1u64, 0u64, 0u64] { word(mut colors, v) }
-    for c in [RED, BLUE] { half(mut colors, 1); colors.push_bytes(c.view_of()); text(mut colors, "t") }
+    for c in [RED, BLUE] { half(mut colors, 1); colors.push_bytes(c); text(mut colors, "t") }
     let good = file(8, [Shot { chunks: [layer(Look {}), chunk(0x2019, colors), tag(0, 1, 2u8), cel(Put { kind: 2, w: 2 }, [1u8, 0u8])] }, Shot { chunks: [cel(Put { kind: 1 }, [])] }])
     assert taller.dibujo.read(good.view_of()) is .Some(_)
     for i in 0..good.len() {
@@ -239,13 +242,14 @@ test "un dibujo se carga y se copia como una imagen, sin buscarle un JSON" {
     provide { std.sys.MemFs } {
         for d in ["d", "x"] { std.sys.Fs.make_dir_all(d)? }
         let data = reds([], 3)
-        std.sys.Fs.write("x/Héroe.ASE", data.view_of())?
+        std.sys.Fs.write("x/Héroe.ASE", data.clone())?
         std.sys.Fs.write("x/Héroe.ASE.json", [1u8])?
         assert taller.hojas.bring("d", "x/Héroe.ASE")? == "recursos/Héroe.ASE" && taller.hojas.bring("d", "x/Héroe.ASE")? == "recursos/Héroe.ASE"
         assert std.sys.Fs.list("d/recursos")?.len() == 1
         let .Some(s) = taller.hojas.load("d/recursos/Héroe.ASE")? else { assert false; return }
         assert s.frames.len() == 3 && taller.hojas.stamp("x/Héroe.ASE").json_len == 0
-        std.sys.Fs.write("d/recursos/Héroe.ASE", data.view_of()[0..200])?
+        data.truncate(200)
+        std.sys.Fs.write("d/recursos/Héroe.ASE", data.clone())?
         assert taller.hojas.load("d/recursos/Héroe.ASE")? is .None && taller.hojas.load("d/recursos/no.ase")? is .None
     }
 }
@@ -253,7 +257,7 @@ test "un dibujo se carga y se copia como una imagen, sin buscarle un JSON" {
 test "un personaje no lleva el dibujo: Unity necesita su hoja PNG" {
     provide { std.sys.MemFs } {
         for d in ["d", "x"] { std.sys.Fs.make_dir_all(d)? }
-        std.sys.Fs.write("x/ana.aseprite", reds([], 1).view_of())?
+        std.sys.Fs.write("x/ana.aseprite", reds([], 1))?
         let s = taller.vista.App.new(taller.modelo.Doc.new())
         let id = s.doc.add(0, 0, 190.0, 235.0, "Ana")
         let drop = taller.soltar.Batch { x: 300.0, y: 300.0, total: 1, files: ["x/ana.aseprite"] }
