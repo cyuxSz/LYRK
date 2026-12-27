@@ -13,7 +13,7 @@ y por ahora solo funciona en Windows.
   JetBrains Mono, sin instalar nada.
 - **Cables:** arrastra desde el punto del borde de una tarjeta para crear la siguiente.
 - **Revisar el guion:** cuenta inicios y finales, y lista los caminos rotos: decisiones sin opciones, diálogos sueltos,
-  vueltas sin salida o salidas que Unity no usaría. Al tocar uno, el lienzo va a su tarjeta.
+  vueltas sin salida o salidas que Unity no usaría. También las tarjetas cuyo archivo ya no está. Al tocar uno, el lienzo va a su tarjeta.
 - **Traducir:** «Revisar» → «Textos para traducir» crea una tabla CSV con lo que ve quien juega, para abrirla en Excel. Al volver a
   crearla conserva las traducciones y señala lo que falta o cambió. Unity la lee.
 - **Tareas:** en una nota o un personaje, un renglón que empieza con `[ ]` es un pendiente y con `[x]` ya está hecho. «Revisar» muestra
@@ -21,7 +21,11 @@ y por ahora solo funciona en Windows.
 - **Variables:** en un diálogo o una decisión escribe reglas entre corchetes, una por renglón. `[oro = 10]`, `[oro + 5]` y
   `[oro - 5]` cambian una variable al llegar a la tarjeta. `[si oro >= 5]`, `[si llave]` y `[si no llave]` ponen una
   condición para pasar por ella: en una decisión esconden la opción, y en un diálogo eligen la salida. Son números enteros
-  y empiezan en 0. La revisión avisa si una condición puede dejar la historia sin salida. En una nota o un personaje, los corchetes son texto normal.
+  y empiezan en 0. La revisión avisa si una condición puede dejar la historia sin salida o si,
+  probando todos los caminos, nunca se cumple. En una nota o un personaje, los corchetes son texto normal.
+  «Revisar» → «Variables» dice en cuántas tarjetas cambia y se pide cada una, te lleva por ellas y le cambia el nombre en todas a la vez.
+- **Guion para leer:** «Revisar» → «Guion para leer» crea `<lienzo>.guion.md` con la historia en orden, enlaces entre sus caminos,
+  las palabras de cada personaje y las variables. Sirve para imprimirla o mandarla a quien no tiene la app. Se vuelve a crear completo.
 - **Recorrer el guion:** muestra la historia como la verá quien juegue, con quién habla y qué se puede elegir. Empieza en la
   tarjeta seleccionada o en el inicio, y el lienzo sigue el camino. Tecla R; Enter o los números para avanzar.
 - **Guardado automático** en un JSON legible dentro de `Documentos/LYRK`, con copia por si el archivo se daña. Los lienzos
