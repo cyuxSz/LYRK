@@ -109,3 +109,55 @@ test "las salidas van de arriba abajo y el inicio es el de Unity" {
     assert taller.guion.start(d) is .Some(2)
     assert taller.guion.start(taller.modelo.Doc.new()) is .None
 }
+
+priv fn rule(v: str, op: str, n: i64) -> taller.reglas.Rule { taller.reglas.Rule { v: v.clone(), op: op.clone(), n } }
+
+priv fn ruled(mut d: taller.modelo.Doc, id: u64, needs: Vec<taller.reglas.Rule>, sets: Vec<taller.reglas.Rule>) {
+    let c = d.cards[id - 1].clone()
+    d.edit(taller.modelo.Card { needs: needs.clone(), sets: sets.clone(), ..c }, false)
+}
+
+test "una opción que nunca se puede abrir se señala, y deja de hacerlo cuando se puede" {
+    let d = scene()
+    ruled(mut d, 2, [], [rule("oro", "=", 3)])
+    ruled(mut d, 4, [rule("oro", ">=", 5)], [])
+    assert only(d, [bad(4, .Unreached)])
+    ruled(mut d, 2, [], [rule("oro", "=", 3), rule("oro", "+", 2)])
+    assert only(d, [])
+    // Una vuelta que suma alcanza cualquier número, aunque sea muy alto.
+    ruled(mut d, 2, [], [rule("oro", "=", 0)])
+    ruled(mut d, 4, [rule("oro", ">=", 1000)], [])
+    ruled(mut d, 5, [], [rule("oro", "+", 1)])
+    d.toggle_wire(5, 3)
+    assert only(d, [])
+    // Si además se gasta sin fin, hay demasiadas situaciones: no se afirma nada.
+    ruled(mut d, 4, [rule("oro", ">=", 900000000)], [])
+    ruled(mut d, 3, [], [rule("oro", "-", 3)])
+    assert only(d, [])
+}
+
+test "dos condiciones que no se cumplen juntas cierran el camino una sola vez" {
+    let d = scene()
+    let after = card(mut d, "dialogo", "Dentro")
+    d.toggle_wire(4, after)
+    ruled(mut d, 2, [], [rule("llave", "=", 1)])
+    ruled(mut d, 4, [rule("llave", "=", 1), rule("llave", "=", 0)], [])
+    ruled(mut d, after, [rule("llave", "=", 1)], [])
+    let got = taller.guion.review(d).issues
+    let closed: u64 = 0
+    for one in got { if one.what is .Unreached { closed += 1; assert one.id == 4 } }
+    assert closed == 1
+}
+
+test "un diálogo sigue por la primera salida que se cumple" {
+    let d = taller.modelo.Doc.new()
+    for (y, title) in [(0.0f32, "Inicio"), (100.0f32, "Rico"), (200.0f32, "Pobre"), (300.0f32, "Nadie")] {
+        let _ = d.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y, title: title.clone(), body: "", kind: "dialogo" }, 0)
+    }
+    for to in [2u64, 3, 4] { d.toggle_wire(1, to) }
+    ruled(mut d, 1, [], [rule("oro", "=", 10)])
+    ruled(mut d, 2, [rule("oro", ">=", 5)], [])
+    ruled(mut d, 3, [rule("oro", ">=", 1)], [])
+    // Con 10 siempre gana la primera, así que a la segunda nunca se llega. La última no pide nada: ya es otro aviso o ninguno.
+    assert only(d, [bad(3, .Unreached)])
+}

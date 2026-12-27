@@ -21,7 +21,8 @@ y por ahora solo funciona en Windows.
 - **Variables:** en un diálogo o una decisión escribe reglas entre corchetes, una por renglón. `[oro = 10]`, `[oro + 5]` y
   `[oro - 5]` cambian una variable al llegar a la tarjeta. `[si oro >= 5]`, `[si llave]` y `[si no llave]` ponen una
   condición para pasar por ella: en una decisión esconden la opción, y en un diálogo eligen la salida. Son números enteros
-  y empiezan en 0. La revisión avisa si una condición puede dejar la historia sin salida. En una nota o un personaje, los corchetes son texto normal.
+  y empiezan en 0. La revisión avisa si una condición puede dejar la historia sin salida o si,
+  probando todos los caminos, nunca se cumple. En una nota o un personaje, los corchetes son texto normal.
   «Revisar» → «Variables» dice en cuántas tarjetas cambia y se pide cada una, te lleva por ellas y le cambia el nombre en todas a la vez.
 - **Guion para leer:** «Revisar» → «Guion para leer» crea `<lienzo>.guion.md` con la historia en orden, enlaces entre sus caminos,
   las palabras de cada personaje y las variables. Sirve para imprimirla o mandarla a quien no tiene la app. Se vuelve a crear completo.

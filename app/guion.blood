@@ -27,6 +27,8 @@ pub enum Fault {
     MayStop
     /// Pide una variable que ninguna tarjeta cambia.
     NeverSet
+    /// Probando todos los caminos con sus variables, nunca se cumple lo que pide.
+    Unreached
     /// Un renglón entre corchetes que no se tomó como regla.
     BadRule
     /// El archivo de la tarjeta no está en su carpeta. Lo señala la ventana, que es quien lo busca.
@@ -47,6 +49,7 @@ pub fn Fault.text(f: Fault) -> str {
         .NoEnd => "Desde aquí nunca se llega a un final"
         .MayStop => "Si nada se cumple, se queda sin salida"
         .NeverSet => "Pide una variable que nada cambia"
+        .Unreached => "Con estas condiciones nunca se llega"
         .BadRule => "Tiene una regla que el juego no lee"
         .Lost => "No se encuentra su archivo"
     }
@@ -162,6 +165,83 @@ priv fn unread(body: str) -> bool {
     false
 }
 
+/// Situaciones distintas (una tarjeta con ciertos valores) que se prueban como mucho. Si no alcanza, no se afirma nada.
+const TRIES: u64 = 20000
+
+struct Try { i: u64, vals: Vec<taller.reglas.Value> }
+
+/// Lo que hace falta saber de las variables que alguna tarjeta pide.
+struct Trial {
+    /// Los cambios de cada tarjeta que importan.
+    sets: Vec<Vec<taller.reglas.Rule>> = []
+    /// Una que solo sube da lo mismo pasado el número más alto que se pide, y al revés: así una vuelta que suma oro termina.
+    top: Vec<i64> = []
+    low: Vec<i64> = []
+    seen: Vec<bool> = []
+    been: std.Set<str>
+    todo: Vec<Try> = []
+}
+
+priv fn Trial.enter(mut t: Trial, i: u64, vals: Vec<taller.reglas.Value>) {
+    let now = vals.clone()
+    taller.reglas.apply(t.sets[i], mut now)
+    let key = "$i"
+    for k in 0..now.len() {
+        if now[k].n > t.top[k] { now[k].n = t.top[k] } else if now[k].n < t.low[k] { now[k].n = t.low[k] }
+        key = "$key ${now[k].n}"
+    }
+    if t.been.insert(move key) { t.seen[i] = true; t.todo.push(Try { i, vals: move now }) }
+}
+
+/// Las tarjetas a las que se puede llegar jugando desde `starts`, con las variables en 0 al empezar. `next` va de arriba abajo.
+/// `None` si ninguna pide nada o si hay demasiadas situaciones para probarlas todas.
+priv fn playable(d: taller.modelo.Doc, next: Vec<Vec<u64>>, starts: Vec<u64>) -> Option<Vec<bool>> {
+    let t = Trial { been: std.Set.new<str>(), seen: std.Vec.filled<bool>(d.cards.len(), false) }
+    let zero: Vec<taller.reglas.Value> = []
+    let at = std.Map.new<str, u64>()
+    for c in d.cards { if is_script(c.kind) { for r in c.needs {
+        let k = at.get_cloned(r.v) ?? zero.len()
+        if k == zero.len() {
+            at.insert(r.v.clone(), k)
+            zero.push(taller.reglas.Value { v: r.v.clone(), n: 0 })
+            t.top.push(r.n + 1)
+            t.low.push(r.n - 1)
+        }
+        if r.n + 1 > t.top[k] { t.top[k] = r.n + 1 }
+        if r.n - 1 < t.low[k] { t.low[k] = r.n - 1 }
+    } } }
+    if zero.len() == 0 { return .None }
+    let (up, down) = (std.Vec.filled<bool>(zero.len(), false), std.Vec.filled<bool>(zero.len(), false))
+    for c in d.cards {
+        let mine: Vec<taller.reglas.Rule> = []
+        if is_script(c.kind) { for r in c.sets { if at.get_cloned(r.v) is .Some(k) {
+            if (r.op == "+" && r.n > 0) || (r.op == "-" && r.n < 0) { up[k] = true }
+            if (r.op == "-" && r.n > 0) || (r.op == "+" && r.n < 0) { down[k] = true }
+            mine.push(r.clone())
+        } } }
+        t.sets.push(move mine)
+    }
+    for k in 0..zero.len() {
+        if down[k] { t.top[k] = taller.reglas.TOP }
+        if up[k] { t.low[k] = 0 - taller.reglas.TOP }
+    }
+    for i in starts { t.enter(i, zero) }
+    let tries: u64 = 0
+    while t.todo.len() > 0 {
+        tries += 1
+        if tries > TRIES { return .None }
+        let now = try { t.todo.pop()? } catch { _ => break }
+        for k in 0..next[now.i].len() {
+            let j = next[now.i][k]
+            if !taller.reglas.holds(d.cards[j].needs, now.vals) { continue }
+            t.enter(j, now.vals)
+            // Un diálogo sigue por la primera salida que se cumple; en una decisión elige quien juega.
+            if d.cards[now.i].kind == "dialogo" { break }
+        }
+    }
+    .Some(t.seen.clone())
+}
+
 pub fn review(d: taller.modelo.Doc) -> Review {
     let n = d.cards.len()
     let out = Review {}
@@ -205,6 +285,8 @@ pub fn review(d: taller.modelo.Doc) -> Review {
         }
     }
     out.scenes = starts.len()
+    for i in 0..n { if next[i].len() > 1 { next[i].sort_by { a, b => if a == b { .Equal } else if above(d.cards[a], d.cards[b]) { .Less } else { .Greater } } } }
+    let played = playable(d, next, starts)
     let reached: Vec<bool> = std.Vec.filled<bool>(n, false)
     flood(next, starts, mut reached)
     let ends: Vec<bool> = std.Vec.filled<bool>(n, false)
@@ -234,7 +316,16 @@ pub fn review(d: taller.modelo.Doc) -> Review {
             if d.cards[i].title.len == 0 && d.cards[i].body.len == 0 && !option[i] { out.issues.push(Issue { id, what: .Blank }) }
         }
         if stuck { out.issues.push(Issue { id, what: .MayStop }) }
-        for r in d.cards[i].needs { if !known.contains(r.v) { out.issues.push(Issue { id, what: .NeverSet }); break } }
+        let unset = false
+        for r in d.cards[i].needs { if !known.contains(r.v) { unset = true; break } }
+        if unset { out.issues.push(Issue { id, what: .NeverSet }) }
+        else if d.cards[i].needs.len() > 0 { if played is .Some(seen) { if !seen[i] {
+            // Solo la primera del camino cerrado, y si no es porque una de arriba ya le quita el paso.
+            for p in back[i] { if seen[p] {
+                let (hidden, _) = gates(d, next[p])
+                if d.cards[p].kind == "decision" || !hidden { out.issues.push(Issue { id, what: .Unreached }); break }
+            } }
+        } } }
         if unread(d.cards[i].title) || unread(d.cards[i].body) { out.issues.push(Issue { id, what: .BadRule }) }
         if option[i] && d.cards[i].title.len == 0 { out.issues.push(Issue { id, what: .BlankChoice }) }
         if astray[i] { out.issues.push(Issue { id, what: .Out }) }
