@@ -14,6 +14,8 @@ y por ahora solo funciona en Windows.
 - **Cables:** arrastra desde el punto del borde de una tarjeta para crear la siguiente.
 - **Revisar el guion:** cuenta inicios y finales, y lista los caminos rotos: decisiones sin opciones, diálogos sueltos,
   vueltas sin salida o salidas que Unity no usaría. Al tocar uno, el lienzo va a su tarjeta.
+- **Tareas:** en una nota o un personaje, un renglón que empieza con `[ ]` es un pendiente y con `[x]` ya está hecho. «Revisar» muestra
+  cuántas van y las que faltan: al tocar la casilla se marca, y al tocar el texto el lienzo va a su tarjeta.
 - **Variables:** en un diálogo o una decisión escribe reglas entre corchetes, una por renglón. `[oro = 10]`, `[oro + 5]` y
   `[oro - 5]` cambian una variable al llegar a la tarjeta. `[si oro >= 5]`, `[si llave]` y `[si no llave]` ponen una
   condición para pasar por ella: en una decisión esconden la opción, y en un diálogo eligen la salida. Son números enteros

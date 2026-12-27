@@ -1,0 +1,81 @@
+/// Pendientes escritos en las tarjetas: un renglón que empieza con `[ ]` es una tarea y con `[x]` ya está hecha.
+///
+/// Son texto normal, así que el archivo del lienzo no cambia. En el guion no hay tareas: ahí los corchetes son reglas.
+namespace taller.tareas
+
+/// Un renglón con su casilla. `row` es 0 para el título y, desde 1, el renglón del texto.
+@derive(Eq, Show)
+pub struct Task { pub id: u64, pub row: u64, pub line: str }
+
+pub struct Todo {
+    pub total: u64 = 0
+    pub done: u64 = 0
+    /// Las primeras pendientes, en el orden de las tarjetas.
+    pub open: Vec<Task> = []
+}
+
+/// Dónde está lo que va entre los corchetes, o `None` si el renglón no es una tarea.
+priv fn mark_at(line: str) -> Option<u64> {
+    let i: u64 = 0
+    while i < line.len && (line.byte(i) == ' ' || line.byte(i) == '\t') { i += 1 }
+    if i + 1 < line.len && (line.byte(i) == '-' || line.byte(i) == '*') && line.byte(i + 1) == ' ' {
+        i += 1
+        while i < line.len && line.byte(i) == ' ' { i += 1 }
+    }
+    if i + 4 >= line.len || line.byte(i) != '[' || line.byte(i + 2) != ']' || line.byte(i + 3) != ' ' { return .None }
+    let b = line.byte(i + 1)
+    if b != ' ' && b != 'x' && b != 'X' { return .None }
+    // Una casilla sin nada escrito todavía no es una tarea.
+    if std.text.trim(line[i + 4..line.len]).len == 0 { .None } else { .Some(i + 1) }
+}
+
+pub fn is_done(line: str) -> Option<bool> { if mark_at(line) is .Some(at) { .Some(line.byte(at) != ' ') } else { .None } }
+
+/// Lo que hay que hacer, sin su casilla.
+pub fn label(line: str) -> str { if mark_at(line) is .Some(at) { std.text.trim(line[at + 2..line.len]).clone() } else { line.clone() } }
+
+/// Cambia solo la casilla; lo demás queda byte por byte.
+pub fn flip(line: str) -> str {
+    let .Some(at) = mark_at(line) else { return line.clone() }
+    "${line[0..at]}${if line.byte(at) == ' ' { "x" } else { " " }}${line[at + 1..line.len]}"
+}
+
+priv fn Todo.take(mut t: Todo, id: u64, row: u64, line: str, most: u64) {
+    let .Some(yes) = is_done(line) else { return }
+    t.total += 1
+    if yes { t.done += 1 } else if t.open.len() < most { t.open.push(Task { id, row, line: line.clone() }) }
+}
+
+/// Cuenta todas y guarda hasta `most` pendientes.
+pub fn find(d: taller.modelo.Doc, most: u64) -> Todo {
+    let out = Todo {}
+    for c in d.cards {
+        if taller.guion.is_script(c.kind) { continue }
+        out.take(c.id, 0, c.title, most)
+        if !std.text.contains(c.body, "[") { continue }
+        let row: u64 = 1
+        for line in std.text.split(c.body, "\n") { out.take(c.id, row, line, most); row += 1 }
+    }
+    out
+}
+
+/// Un renglón puede perder su retorno de carro al pasar por el campo de Windows.
+priv fn alike(a: str, b: str) -> bool { std.text.trim_end(a) == std.text.trim_end(b) }
+
+/// La tarjeta con esa tarea marcada o sin marcar. Si el renglón se movió se busca el que dice lo mismo; si hay dudas, `None`.
+pub fn mark(c: taller.modelo.Card, t: Task) -> Option<taller.modelo.Card> {
+    if taller.guion.is_script(c.kind) || mark_at(t.line) is .None { return .None }
+    let rows: Vec<str> = [c.title.clone()]
+    for line in std.text.split(c.body, "\n") { rows.push(line.clone()) }
+    let at = t.row
+    if at >= rows.len() || !alike(rows[at], t.line) {
+        let twins: u64 = 0
+        for i in 0..rows.len() { if alike(rows[i], t.line) { at = i; twins += 1 } }
+        if twins != 1 { return .None }
+    }
+    rows[at] = flip(rows[at])
+    let title = rows[0].clone()
+    let body = ""
+    for i in 1..rows.len() { body = if i == 1 { rows[i].clone() } else { "$body\n${rows[i]}" } }
+    .Some(taller.modelo.Card { title: move title, body: move body, ..c.clone() })
+}

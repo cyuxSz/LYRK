@@ -115,6 +115,8 @@ pub enum Msg {
     Join { n: u64 }
     /// Quita esa variante de la lista; se puede traer de vuelta.
     Drop { n: u64 }
+    /// Marca la pendiente que está en ese lugar de la lista.
+    Mark { n: u64 }
     /// Lo que se hace con la versión marcada; deja la lista abierta.
     Past { what: Ask }
     Tick
@@ -187,7 +189,10 @@ pub struct App {
     pub list: List = .None
     /// Revisión del guion mientras su lista está abierta, y el cambio con que se hizo.
     pub review: taller.guion.Review = taller.guion.Review {}
+    pub todo: taller.tareas.Todo = taller.tareas.Todo {}
     review_rev: u64 = 0
+    /// La tarea que se tocó mientras su tarjeta se escribía. Espera a que entre ese texto, para no perder ninguno de los dos.
+    marked: Option<taller.tareas.Task> = .None
     /// Tarjetas por las que ya pasó el recorrido; la última es la actual y 0 es el final. Vacío si no se está recorriendo.
     pub path: Vec<u64> = []
     /// Versiones guardadas mientras su lista está abierta, desde cuál se ven y lo que hay que avisar.
@@ -410,9 +415,15 @@ pub fn App.finish_edit(mut s: App, id: u64, text: str) {
         let next = written(s.doc.cards[i], text)
         s.doc.edit(move next, false)
     }
+    if s.marked.clone() is .Some(t) { s.marked = .None; if t.id == id { s.mark(t) } }
     s.recheck()
     if s.editing == id { s.editing = 0 }
     s.stale = true
+}
+
+priv fn App.mark(mut s: App, t: taller.tareas.Task) {
+    let .Some(i) = s.doc.find(t.id) else { return }
+    if taller.tareas.mark(s.doc.cards[i], t) is .Some(next) { s.doc.edit(next.clone(), false) }
 }
 
 /// Dónde se escribe el nombre de una versión: sobre el primer renglón de su lista.
@@ -578,8 +589,12 @@ priv fn App.recheck(mut s: App) {
     for i in 0..s.path.len() { if s.path[i] != 0 && s.doc.find(s.path[i]) is .None { s.path.truncate(i); break } }
     if s.list is .Past { if s.then is .Some(d) { if s.diff_rev != s.doc.rev { s.diff = taller.cambios.between(d, s.doc); s.diff_rev = s.doc.rev } } }
     if s.list is .Find && s.hits_rev != s.doc.rev { s.seek() }
-    if !(s.list is .Review) || s.review_rev == s.doc.rev { return }
+    if s.list is .Review && s.review_rev != s.doc.rev { s.inspect() }
+}
+
+priv fn App.inspect(mut s: App) {
     s.review = taller.guion.review(s.doc)
+    s.todo = taller.tareas.find(s.doc, ROWS)
     s.review_rev = s.doc.rev
 }
 
@@ -676,7 +691,9 @@ priv fn react(mut s: App, msg: Msg) {
 
 priv fn App.command(mut s: App, msg: Msg) {
     let naming = s.editing == NAMING
+    let typing = s.editing
     s.editing = 0
+    s.marked = .None
     match msg {
         .Add { w, h } => s.add_at(w / 2.0, h / 2.0)
         .Create { n, w, h } => {
@@ -711,7 +728,7 @@ priv fn App.command(mut s: App, msg: Msg) {
         .Shape { n } => { s.shape = n; s.doc.restyle(s.picked, .Some(n), .None) }
         .Show { list } => {
             s.list = if s.list == list { .None } else { list }
-            if s.list is .Review { s.review = taller.guion.review(s.doc); s.review_rev = s.doc.rev }
+            if s.list is .Review { s.inspect() }
             if s.list is .Past { s.first = 0; s.chosen = 0; s.then = .None; s.ask = .List }
         }
         .Version { id } => {
@@ -748,6 +765,10 @@ priv fn App.command(mut s: App, msg: Msg) {
             s.target = move name
             s.ask = if msg is .Drop { .. } { .Drop } else { .Join }
         }
+        .Mark { n } => if n < s.todo.open.len() {
+            let t = s.todo.open[n].clone()
+            if typing == t.id { s.marked = .Some(move t) } else { s.mark(t) }
+        }
         .Past { what } => { s.editing = 0; s.ask = what }
         .Go { id, w, h } => s.go(id, w, h)
         .Play { w, h } => {
@@ -757,7 +778,7 @@ priv fn App.command(mut s: App, msg: Msg) {
             if from is .Some(id) {
                 if !(s.list is .Review) { s.list = .None }
                 s.visit(id, w, h)
-            } else { s.list = .Review; s.review = taller.guion.review(s.doc); s.review_rev = s.doc.rev }
+            } else { s.list = .Review; s.inspect() }
         }
         .Step { n, w, h } => {
             if s.path.len() == 0 { return }
@@ -1457,7 +1478,7 @@ priv fn draw_list(mut v: ui.View<Msg>, s: App) {
 
 priv fn count(n: u64, one: str, many: str) -> str { taller.cambios.count(n, one, many) }
 
-/// Lo que encontró la revisión del guion. Tocar un problema lleva a su tarjeta.
+/// Lo que encontró la revisión del guion y las tareas pendientes. Tocar un problema o una tarea lleva a su tarjeta.
 priv fn draw_review(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
     let t = taller.tema.look(s.theme)
     let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 12.0 })
@@ -1489,9 +1510,51 @@ priv fn draw_review(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
                 }
             }
             if total > shown { v.text_box("mas", "Y ${total - shown} más, que aparecen al arreglar estas", .Fixed(REVIEW_W), .Hug, small) }
+            // Las que caben debajo de los problemas; siempre al menos una.
+            let free = h - BAR - 130.0 - shown.to_f32() * 48.0
+            let fit: u64 = if free < 108.0 { 1 } else { (free / 54.0).to_u64() }
+            draw_tasks(mut v, s, w, h, if fit > ROWS { ROWS } else { fit })
         }
         v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
     }
+}
+
+/// Hasta `most` tareas pendientes, debajo del nombre de su tarjeta. Tocar la casilla la marca.
+priv fn draw_tasks(mut v: ui.View<Msg>, s: App, w: f32, h: f32, most: u64) {
+    if s.todo.total == 0 { return }
+    let t = taller.tema.look(s.theme)
+    let head = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.STRONG), color: rgb(t.text) })
+    let name = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.TEXT), color: rgb(t.text) })
+    let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.muted) })
+    let back = v.style(ui.Style { bg: fade(t.hot, 0.0), hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0, clip_children: true })
+    let empty = v.style(ui.Style { border: rgb(t.muted), border_w: 1.5, radius: 4.0 })
+    v.col("tareas", ui.Box { w: .Fixed(REVIEW_W), h: .Hug, gap: 3.0, pad: .xy(9.0, 6.0) }) { mut v =>
+        v.text_box("t", "Tareas", .Fill, .Hug, head)
+        v.text_box("n", "${s.todo.done} de ${count(s.todo.total, "hecha", "hechas")}", .Fill, .Hug, small)
+    }
+    let shown = if s.todo.open.len() > most { most } else { s.todo.open.len() }
+    for k in 0..shown {
+        let one = s.todo.open[k]
+        let .Some(i) = s.doc.find(one.id) else { continue }
+        // Si la tarea es el título, no hace falta otro nombre.
+        if one.row > 0 && (k == 0 || s.todo.open[k - 1].id != one.id) {
+            let title = s.doc.cards[i].title
+            v.row("de${k}", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(17.0), pad: .xy(9.0, 0.0) }) { mut v => v.text_box("t", if title.len == 0 { "Sin título" } else { title.clone() }, .Fill, .Fixed(17.0), small) }
+        }
+        // Si al hacer clic termina una edición y la lista se recorre, soltar el botón no marca la tarea que quedó en ese lugar.
+        v.row("tarea${one.id}-${one.row}-${one.line}", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(30.0) }) { mut v =>
+            v.stack("casilla", ui.Box { w: .Fixed(32.0), h: .Fixed(30.0) }) { mut v =>
+                v.button_box("b", "", .Fixed(32.0), .Fixed(30.0), back, .Mark { n: k })
+                v.row("i", ui.Box { w: .Fixed(32.0), h: .Fixed(30.0), align: .Center, justify: .Center }) { mut v => v.rect("c", ui.Box { w: .Fixed(15.0), h: .Fixed(15.0), style: empty }) }
+            }
+            v.stack("texto", ui.Box { w: .Fixed(REVIEW_W - 32.0), h: .Fixed(30.0) }) { mut v =>
+                v.button_box("b", "", .Fixed(REVIEW_W - 32.0), .Fixed(30.0), back, .Go { id: one.id, w, h })
+                v.row("i", ui.Box { w: .Fixed(REVIEW_W - 32.0), h: .Fixed(30.0), align: .Center, pad: .xy(6.0, 0.0) }) { mut v => v.text_box("t", taller.tareas.label(one.line), .Fill, .Fixed(18.0), name) }
+            }
+        }
+    }
+    let more = s.todo.total - s.todo.done - shown
+    if more > 0 { v.text_box("faltan", "Y $more más, que aparecen al terminar estas", .Fixed(REVIEW_W), .Hug, small) }
 }
 
 /// Donde empieza la lista del historial: debajo de su botón.
