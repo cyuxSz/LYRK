@@ -67,8 +67,21 @@ def a_media_frase(casa, lienzo):
             p.wait()
 
 
-# Le manda mensajes a una ventana sin parar.
-INUNDA = "import ctypes; u = ctypes.windll.user32\nwhile True: u.PostMessageW(ctypes.c_void_p(%d), 0, 0, 0)"
+# En cuanto nace el aviso, aunque todavía no se vea, le manda mensajes a su app sin parar. Antes no, para no estorbarle a lo demás.
+INUNDA = """
+import ctypes, sys
+from ctypes import wintypes as w
+u, pid, app, d, h = ctypes.WinDLL("user32"), int(sys.argv[1]), w.HWND(int(sys.argv[2])), w.DWORD(), None
+u.FindWindowExW.argtypes, u.FindWindowExW.restype = [w.HWND, w.HWND, w.LPCWSTR, w.LPCWSTR], w.HWND
+u.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
+u.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+print("listo", flush=True)
+while d.value != pid:
+    h = u.FindWindowExW(None, h, "#32770", None)
+    d.value = 0
+    if h: u.GetWindowThreadProcessId(h, ctypes.byref(d))
+while True: u.PostMessageW(app, 0, 0, 0)
+"""
 
 
 def aviso_con_prisa(casa, lienzo):
@@ -83,13 +96,17 @@ def aviso_con_prisa(casa, lienzo):
         for vuelta in range(3):
             shutil.rmtree(lienzo.parent)
             escribir(p.pid, h, "Otra")
-            ruido = [subprocess.Popen([sys.executable, "-c", INUNDA % h]) for _ in range(4)]
-            time.sleep(0.5)
+            ruido = [subprocess.Popen([sys.executable, "-c", INUNDA, str(p.pid), str(h)], stdout=subprocess.PIPE) for _ in range(3)]
+            for r in ruido:
+                r.stdout.readline()
             terminar(p)
-            espera("el aviso con la cola llena", lambda: ventana(p.pid, "#32770"), 10)
+            fin = time.time() + 5
+            while not (visto := ventana(p.pid, "#32770")) and time.time() < fin:
+                time.sleep(0.02)
             for r in ruido:
                 r.kill()
-            comprueba(aceptar(p, 5), "el aviso se ve aunque no paren de llegar mensajes")
+            comprueba(visto, "el aviso se ve aunque no paren de llegar mensajes")
+            comprueba(aceptar(p, 5), "y se puede cerrar")
             espera("que se guarde", lambda: leer(lienzo).count("Otra") == vuelta + 1)
             time.sleep(1)
         u.PostMessageW(h, CLOSE, 0, 0)
