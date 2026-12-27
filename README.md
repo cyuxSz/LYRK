@@ -16,6 +16,8 @@ y por ahora solo funciona en Windows.
   vueltas sin salida o salidas que Unity no usaría. Al tocar uno, el lienzo va a su tarjeta.
 - **Traducir:** «Revisar» → «Textos para traducir» crea una tabla CSV con lo que ve quien juega, para abrirla en Excel. Al volver a
   crearla conserva las traducciones y señala lo que falta o cambió. Unity la lee.
+- **Tareas:** en una nota o un personaje, un renglón que empieza con `[ ]` es un pendiente y con `[x]` ya está hecho. «Revisar» muestra
+  cuántas van y las que faltan: al tocar la casilla se marca, y al tocar el texto el lienzo va a su tarjeta.
 - **Variables:** en un diálogo o una decisión escribe reglas entre corchetes, una por renglón. `[oro = 10]`, `[oro + 5]` y
   `[oro - 5]` cambian una variable al llegar a la tarjeta. `[si oro >= 5]`, `[si llave]` y `[si no llave]` ponen una
   condición para pasar por ella: en una decisión esconden la opción, y en un diálogo eligen la salida. Son números enteros
@@ -40,7 +42,8 @@ y por ahora solo funciona en Windows.
 - **Imágenes y sprites:** una tarjeta puede llevar una PNG o una hoja de sprites, que se mueve en el lienzo. Si la editas en otro
   programa, la tarjeta se actualiza sola en un segundo. Al elegir una de otra carpeta se copia a `recursos/`; «Ver archivo» muestra
   la que hay que editar.
-- **Aseprite:** el botón «Aseprite» de una tarjeta con imagen la abre ahí, y al guardarla la tarjeta se actualiza. Encuentra el de su
+- **Aseprite:** puedes elegir o soltar un `.aseprite` o `.ase` para animar su primera etiqueta o, si no tiene, todos sus cuadros.
+  Para personajes, Unity solo recibe hojas PNG. El botón «Aseprite» abre la imagen de la tarjeta y al guardarla se actualiza. Encuentra el de su
   instalador y el de Steam; si lo tienes en otra carpeta, pregunta una vez dónde está. Aseprite no viene con Lyrk.
 - **Modelos 3D:** un `.glb` gira dentro de su tarjeta con el color base y las texturas PNG o JPEG incluidas en el archivo.
   Si falta una textura o supera los límites, se ve el color liso. No muestra animaciones ni abre mallas comprimidas.
@@ -48,7 +51,7 @@ y por ahora solo funciona en Windows.
   haya lugar.
 - **Documentos:** una tarjeta puede llevar un archivo `.md` o `.txt`; muestra el principio y se actualiza igual que las imágenes.
   Entiende UTF-8, UTF-16 con marca y Windows-1252, y nunca cambia el archivo.
-- **Soltar archivos:** arrastra PNG, GLB, MD o TXT desde el explorador. En un lugar vacío, cada uno crea su tarjeta; uno solo sobre una
+- **Soltar archivos:** arrastra PNG, ASE, ASEPRITE, GLB, MD o TXT desde el explorador. En un lugar vacío, cada uno crea su tarjeta; uno solo sobre una
   tarjeta queda en ella. Se copian igual que al elegirlos, hasta 40 a la vez, y Ctrl+Z quita las tarjetas.
 - **Buscar:** Ctrl+F o la lupa. Busca en nombres, textos y documentos, sin importar mayúsculas ni acentos, y te lleva a la tarjeta.
 - **Personajes en pixel art:** crea sus hojas de sprites con Antigravity, usando tu propia sesión y tu propia cuota.
