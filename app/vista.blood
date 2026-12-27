@@ -748,7 +748,7 @@ priv fn react(mut s: App, msg: Msg) {
         .Cancel => {
             // Escape o perder la ventana: el arrastre se regresa como si no hubiera pasado.
             if s.drag is .Cards { dx, dy, .. } { s.doc.nudge(s.picked, 0.0 - dx, 0.0 - dy) }
-            if s.drag is .None { if s.path.len() > 0 { s.path.clear() } else { s.list = .None } }
+            if s.drag is .None { if s.path.len() > 0 && !(s.list is .Board) { s.path.clear() } else { s.list = .None } }
             s.drag = .None
         }
         .Wheel { x, y, dy } => {
@@ -1412,7 +1412,10 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Cancel)
     // Mientras se escribe, las teclas son del texto.
     if s.editing == 0 {
-        if s.path.len() > 0 {
+        if s.list is .Board {
+            // Tapa el lienzo y el recorrido: borrar, crear o avanzar a ciegas sería un accidente.
+            v.key(.Char { ch: 116u32 }, ui.Mods {}, .Show { list: .Board })
+        } else if s.path.len() > 0 {
             // Al recorrer, estas teclas eligen; así un número no cambia el tipo de la tarjeta.
             v.key(.Backspace, ui.Mods {}, .Back { w, h })
             let now = s.path[s.path.len() - 1]
@@ -1421,9 +1424,6 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
             // En una decisión Enter no hace nada, pero se toma: si no, pulsaría «Recorrer», que se queda con el foco.
             v.key(.Enter, ui.Mods {}, if now == 0 { .Restart { w, h } } else { .Step { n: if fork { CHOICES } else { 0u64 }, w, h } })
             for n in 0..CHOICES { v.key(.Char { ch: 49u32 + n.to_u32() }, ui.Mods {}, .Step { n, w, h }) }
-        } else if s.list is .Board {
-            // Tapa el lienzo: borrar o crear tarjetas a ciegas sería un accidente.
-            v.key(.Char { ch: 116u32 }, ui.Mods {}, .Show { list: .Board })
         } else {
             v.key(.Char { ch: 116u32 }, ui.Mods {}, .Show { list: .Board })
             v.key(.Delete, ui.Mods {}, .Remove)
@@ -1441,7 +1441,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 122u32 }, ui.Mods { cmd: true }, .Undo)
         v.key(.Char { ch: 122u32 }, ui.Mods { cmd: true, shift: true }, .Redo)
         v.key(.Char { ch: 121u32 }, ui.Mods { cmd: true }, .Redo)
-        v.key(.Char { ch: 100u32 }, ui.Mods { cmd: true }, .Duplicate)
+        if !(s.list is .Board) { v.key(.Char { ch: 100u32 }, ui.Mods { cmd: true }, .Duplicate) }
         v.key(.Char { ch: 48u32 }, ui.Mods { cmd: true }, .Fit { w, h })
     }
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>

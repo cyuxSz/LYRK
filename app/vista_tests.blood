@@ -621,9 +621,14 @@ test "el tablero pasa las tareas de una columna a otra y cerrado no guarda nada"
     taller.vista.update(mut s, .Show { list: .Board })
     taller.vista.update(mut s, .Edit)
     assert s.editing == door && s.list is .None && s.board.len() == 0
+    // Escape cierra primero lo que está encima: el tablero y después el recorrido.
+    s.editing = 0
+    s.path = [door]
     taller.vista.update(mut s, .Show { list: .Board })
     taller.vista.update(mut s, .Cancel)
-    assert s.board.len() == 0
+    assert s.board.len() == 0 && s.path == [door]
+    taller.vista.update(mut s, .Cancel)
+    assert s.path.len() == 0
 }
 
 test "un tablero largo va por hojas y regresa al principio si la última se vacía" {
