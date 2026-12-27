@@ -61,8 +61,49 @@ namespace Taller
     {
         public const int Formato = 3;
 
+        [Serializable]
+        class Traduccion
+        {
+            public int id;
+            public bool titulo;
+            /// <summary>Uno por idioma, en el orden de <see cref="Idiomas"/>; vacío si falta.</summary>
+            public string[] textos;
+        }
+
         public List<Tarjeta> tarjetas = new();
+        [SerializeField] List<string> idiomas = new();
+        [SerializeField] List<Traduccion> traducciones = new();
         Dictionary<int, Tarjeta> porId;
+        Dictionary<(int, bool), string[]> porTexto;
+
+        /// <summary>Los de la tabla de textos, como están escritos en su primera fila. Vacía si el lienzo no tiene tabla.</summary>
+        public IReadOnlyList<string> Idiomas => idiomas;
+
+        /// <summary>En qué idioma salen los textos de todos los lienzos. Vacío es el original.</summary>
+        public static string Idioma { get; set; } = "";
+
+        // Sin recargar el dominio, el idioma de la partida anterior seguiría puesto.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void Empezar() => Idioma = "";
+
+        /// <summary>El título de la tarjeta en el idioma elegido, o el original si no está traducido.</summary>
+        public string Titulo(Tarjeta t) => Traducir(t.id, true, t.titulo);
+
+        /// <summary>El texto de la tarjeta en el idioma elegido, o el original si no está traducido.</summary>
+        public string Texto(Tarjeta t) => Traducir(t.id, false, t.texto);
+
+        string Traducir(int id, bool titulo, string original)
+        {
+            if (string.IsNullOrEmpty(Idioma)) return original;
+            int n = idiomas.FindIndex(i => string.Equals(i, Idioma, StringComparison.OrdinalIgnoreCase));
+            if (n < 0) return original;
+            if (porTexto == null)
+            {
+                porTexto = new Dictionary<(int, bool), string[]>();
+                foreach (var t in traducciones) porTexto[(t.id, t.titulo)] = t.textos;
+            }
+            return porTexto.TryGetValue((id, titulo), out var textos) && n < textos.Length && textos[n].Length > 0 ? textos[n] : original;
+        }
 
         /// <summary>La tarjeta con ese id, o null. El id no cambia aunque se edite o mueva.</summary>
         public Tarjeta Buscar(int id)
@@ -77,9 +118,19 @@ namespace Taller
 
         /// <summary>
         /// Las salidas que se pueden tomar ahora, de arriba abajo. En una decisión son las opciones que se muestran;
-        /// en un diálogo la historia sigue por la primera, y si no hay ninguna, termina.
+        /// en un diálogo la historia sigue por la primera, y si no hay ninguna, termina. Su texto sale en el idioma elegido.
         /// </summary>
-        public List<Salida> Abiertas(Tarjeta t, Variables v) => t.salidas.FindAll(s => Buscar(s.id) is { } a && v.Cumple(a));
+        public List<Salida> Abiertas(Tarjeta t, Variables v)
+        {
+            var abiertas = t.salidas.FindAll(s => Buscar(s.id) is { } a && v.Cumple(a));
+            for (int i = 0; i < abiertas.Count; i++)
+            {
+                var s = abiertas[i];
+                s.texto = Traducir(s.id, true, s.texto);
+                abiertas[i] = s;
+            }
+            return abiertas;
+        }
 
         /// <summary>El primer diálogo o decisión al que no llega ninguno anterior.</summary>
         public Tarjeta Inicio()
@@ -99,7 +150,7 @@ namespace Taller
 
         public static bool EsGuion(Tarjeta t) => t.tipo is Tipo.Dialogo or Tipo.Decision;
 
-        void OnEnable() => porId = null;
+        void OnEnable() { porId = null; porTexto = null; }
 
 #pragma warning disable 649 // Los llena JsonUtility.
         [Serializable] class Archivo { public int formato; public Cruda[] tarjetas; public Cable[] cables; }
@@ -143,6 +194,29 @@ namespace Taller
                 });
             tarjetas = lista;
             porId = null;
+        }
+
+        /// <summary>Toma las traducciones de la tabla CSV que crea LYRK. Lanza FormatException, sin cambiar nada, si no se puede leer.</summary>
+        public void LeerTextos(string csv)
+        {
+            var filas = Tabla.Leer(csv);
+            if (filas.Count == 0 || filas[0].Count < 4 || filas[0][0] != "clave" || filas[0][3] != "estado") throw new FormatException("La tabla de textos no tiene las columnas de LYRK.");
+            var nuevos = filas[0].GetRange(4, filas[0].Count - 4).ConvertAll(i => i.Trim());
+            var lista = new List<Traduccion>();
+            for (int f = 1; f < filas.Count; f++)
+            {
+                var fila = filas[f];
+                if (fila.TrueForAll(string.IsNullOrWhiteSpace)) continue;
+                var clave = fila[0].Split('.');
+                if (clave.Length != 2 || !int.TryParse(clave[0], out int id) || clave[1] is not ("titulo" or "texto"))
+                    throw new FormatException($"La fila {f + 1} de la tabla de textos no tiene una clave de LYRK.");
+                var textos = new string[nuevos.Count];
+                for (int i = 0; i < textos.Length; i++) textos[i] = i + 4 < fila.Count ? fila[i + 4] : "";
+                if (Array.Exists(textos, t => t.Length > 0)) lista.Add(new Traduccion { id = id, titulo = clave[1] == "titulo", textos = textos });
+            }
+            idiomas = nuevos;
+            traducciones = lista;
+            porTexto = null;
         }
 
         static Tipo LeerTipo(string s) => s switch

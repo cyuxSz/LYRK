@@ -122,7 +122,7 @@ pub enum Msg {
 
 /// Lo que solo puede hacer Windows o el disco; `main` lo recoge después de cada vuelta.
 @derive(Copy, Eq, Show)
-pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, Reveal, List, Compare, Restore, Unname, Switch, Paper, Join, Drop, Back, Paint }
+pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, Reveal, List, Compare, Restore, Unname, Switch, Paper, Join, Drop, Back, Paint, Texts }
 
 /// Lista abierta debajo de su botón.
 @derive(Copy, Eq, Show)
@@ -1482,6 +1482,7 @@ priv fn draw_review(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
                 }
             }
             if total > shown { v.text_box("mas", "Y ${total - shown} más, que aparecen al arreglar estas", .Fixed(REVIEW_W), .Hug, small) }
+            if s.variant.len == 0 { choice(mut v, t, "textos", "Textos para traducir", REVIEW_W, false, .Window { what: .Texts }) }
         }
         v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
     }

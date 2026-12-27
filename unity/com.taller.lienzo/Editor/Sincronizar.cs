@@ -116,8 +116,11 @@ namespace Taller.Editor
             {
                 string a = $"{destino}/{Path.GetFileNameWithoutExtension(f)}.taller";
                 bool espera = ahora is { } t && Espera(f, t);
-                // Una acción nueva no toca el JSON del lienzo, pero sí a sus personajes.
-                if ((!espera && Copiar(f, a, true)) || (cambiaronHojas && File.Exists(a))) nuevos.Add(a);
+                string tabla = Path.ChangeExtension(f, ".textos.csv"), suya = Path.ChangeExtension(a, ".textos.csv");
+                bool textos = File.Exists(tabla) && Copiar(tabla, suya);
+                if (textos) nuevos.Add(suya);
+                // Una acción nueva o una traducción no tocan el JSON del lienzo, pero sí lo que sale de él.
+                if ((!espera && Copiar(f, a, true)) || ((cambiaronHojas || textos) && File.Exists(a))) nuevos.Add(a);
             }
             foreach (var a in nuevos) AssetDatabase.ImportAsset(a, ImportAssetOptions.ForceUpdate);
             return nuevos.Count;

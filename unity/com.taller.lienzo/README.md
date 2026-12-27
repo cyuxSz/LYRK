@@ -37,6 +37,19 @@ int oro = variables["oro"];                           // también puedes leerlas
 En una decisión, `salidas` son las opciones que se muestran. En un diálogo la historia sigue por la primera, y si no hay
 ninguna, termina. `MostrarDialogo.cs` es un ejemplo completo.
 
+## Traducir los textos
+En LYRK, **Revisar → Textos para traducir** crea `<lienzo>.textos.csv` junto al lienzo. Escribe cada traducción en la columna `en`, o
+agrega una columna por idioma. Al guardarla llega sola a Unity.
+
+```csharp
+Lienzo.Idioma = "en";                     // una de lienzo.Idiomas; vacío es el original
+string dice = lienzo.Texto(tarjeta);      // o lienzo.Titulo(tarjeta)
+```
+
+Lo que falta por traducir sale en el original. El texto de las opciones de `Abiertas` ya viene en ese idioma; `tarjeta.titulo` y
+`tarjeta.texto` siempre son el original. Si un texto cambió después de traducirlo, su `estado` dice `cambió` y se usa la traducción que
+hay; borra ese estado cuando la revises. El apóstrofo antes de `-`, `=`, `+` o `@` evita que Excel lo tome como fórmula; no sale en el juego.
+
 ## Archivos
 - `lienzo.json`: `formato`, `tarjetas` (`id`, `kind`, `title`, `body`, `x`, `y`, `sheet`, `needs`, `sets`…), `cables` (`a`, `b`) y `siguiente`.
   Con reglas el formato es 3; sin ellas sigue siendo 2, que también leen las versiones anteriores de este paquete.

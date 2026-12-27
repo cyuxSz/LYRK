@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
 using UnityEditor;
 using UnityEditor.AssetImporters;
 using UnityEngine;
@@ -8,7 +9,7 @@ using UnityEngine;
 namespace Taller.Editor
 {
     /// <summary>Convierte un archivo .taller en un <see cref="Lienzo"/> que el juego puede usar.</summary>
-    [ScriptedImporter(2, "taller")]
+    [ScriptedImporter(3, "taller")]
     public class ImportadorLienzo : ScriptedImporter
     {
         public override void OnImportAsset(AssetImportContext ctx)
@@ -16,6 +17,14 @@ namespace Taller.Editor
             var lienzo = ScriptableObject.CreateInstance<Lienzo>();
             try { lienzo.Leer(File.ReadAllText(ctx.assetPath)); }
             catch (FormatException e) { ctx.LogImportError($"{Path.GetFileName(ctx.assetPath)}: {e.Message}"); }
+
+            string tabla = Path.ChangeExtension(ctx.assetPath, ".textos.csv");
+            ctx.DependsOnSourceAsset(tabla);
+            if (File.Exists(tabla))
+            {
+                try { lienzo.LeerTextos(Decodificar(File.ReadAllBytes(tabla))); }
+                catch (FormatException e) { ctx.LogImportWarning($"{Path.GetFileName(tabla)}: {e.Message} Se usan los textos originales."); }
+            }
 
             string carpeta = Path.GetDirectoryName(ctx.assetPath).Replace('\\', '/');
             foreach (var t in lienzo.tarjetas)
@@ -30,6 +39,15 @@ namespace Taller.Editor
             }
             ctx.AddObjectToAsset("lienzo", lienzo);
             ctx.SetMainObject(lienzo);
+        }
+
+        /// <summary>Del 128 al 159 en Windows-1252, que es como guarda Excel si no se elige UTF-8. El resto es igual a Unicode.</summary>
+        const string Altos = "€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008DŽ\u008F\u0090‘’“”•–—˜™š›œ\u009DžŸ";
+
+        public static string Decodificar(byte[] datos)
+        {
+            try { return new UTF8Encoding(false, true).GetString(datos); }
+            catch (DecoderFallbackException) { return string.Concat(datos.Select(b => b is >= 128 and < 160 ? Altos[b - 128] : (char)b)); }
         }
 
         static void Agregar(AssetImportContext ctx, Tarjeta t, string png)
