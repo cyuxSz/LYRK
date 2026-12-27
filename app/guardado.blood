@@ -74,7 +74,7 @@ pub fn reemplazar(path: str, datos: [u8], era: Fecha) -> bool needs { std.sys.Fs
     publicar(path, datos, .Some(era))?
 }
 
-/// Con la carpeta reservada, comprueba que sigan libres la variante y su copia.
+/// Comprueba que sigan libres la variante y su copia, y nunca pisa la que otra ventana cree en ese momento.
 pub fn nueva(path: str, datos: [u8]) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.sys.Fs.exists(path)? || std.sys.Fs.exists("$path.bak")? { return false }
     publicar(path, datos, .None)?
@@ -91,11 +91,24 @@ priv fn publicar(path: str, datos: [u8], era: Option<Fecha>) -> bool needs { std
     if era is .Some(antes) {
         if fecha(path) != antes { quitar(tmp); return false }
     } else {
-        try { if std.sys.Fs.exists(path)? || std.sys.Fs.exists("$path.bak")? { quitar(tmp); return false } } catch {
+        // Crear su archivo vacío aparta el nombre también donde no hay turnos: si otra ventana lo tomó antes, crearlo falla.
+        try {
+            if std.sys.Fs.exists("$path.bak")? { quitar(tmp); return false }
+            let fd = std.sys.Fs.open(path, .CreateNew)?
+            std.sys.Fs.close(move fd)?
+        } catch {
+            std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => { quitar(tmp); return false }
             std.sys.IoError { kind, path: donde } => { quitar(tmp); fail std.sys.io(kind, donde) }
         }
     }
-    try { std.sys.Fs.rename_os(tmp, std.path.OsPath.from_str(path))? } catch { e => { quitar(tmp); fail std.sys.io(e.kind, path) } }
+    try { std.sys.Fs.rename_os(tmp, std.path.OsPath.from_str(path))? } catch {
+        e => {
+            quitar(tmp)
+            // El vacío que apartaba el nombre ya no sirve.
+            if era is .None { try { std.sys.Fs.remove(path)? } catch { _ => {} } }
+            fail std.sys.io(e.kind, path)
+        }
+    }
     // Ya se reemplazó; esto solo confirma la carpeta.
     let dir = try { std.text.rsplit_once(path, "/")?.before.clone() } catch { _ => "." }
     try { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? } catch { _ => {} }

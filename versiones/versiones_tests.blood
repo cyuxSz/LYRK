@@ -177,6 +177,20 @@ test "en un disco sin turnos también hay historial" {
     }
 }
 
+/// El turno existe, pero no hay permiso para pedirlo.
+priv layer TurnoAjeno: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn lock(_fd: std.os.Fd, _how: std.os.FlockMode) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EACCES, "") }
+    ..
+}
+
+test "sin permiso para pedir el turno no se guarda" {
+    provide { std.sys.MemFs } {
+        provide { TurnoAjeno } { assert try { let _ = versiones.guardar("d/h", b"uno", "", "", 1, T)?; false } catch { std.sys.IoError { kind, .. } => kind is .Denied, _ => false } }
+        assert versiones.listar("d/h")?.versiones.len() == 0
+    }
+}
+
 /// Otra ventana guarda justo después de mirar qué versiones había.
 priv layer ListaVieja: std.sys.Fs needs { std.sys.Fs } {
     fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
@@ -243,5 +257,31 @@ test "un archivo con un número enorme no estorba a las versiones nuevas" {
         let b = versiones.guardar("d/h", b"dos", "", "", 2, T)?
         assert a.id != b.id && versiones.listar("d/h")?.versiones.len() == 2
         assert texto(versiones.leer("d/h", a.id)?) == "uno" && texto(versiones.leer("d/h", b.id)?) == "dos"
+    }
+}
+
+/// Otra ventana cambia `ruta` después de que se miró la lista y antes de limpiar.
+priv layer Entremetida(ruta: str, datos: std.bytes.Bytes): std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        std.sys.Fs.rename_os(from, to)?
+        std.sys.Fs.write(ruta, datos.clone())?
+    }
+    ..
+}
+
+test "sin turnos, al limpiar no se borra una versión recién nombrada ni una que no se puede leer" {
+    provide { std.sys.MemFs } {
+        let topes = versiones.Topes { sueltas: 1 }
+        let _ = versiones.guardar("g", b"uno", "Buena", "", 1, T)?
+        let nombrada = std.sys.Fs.read("g/1.version")?
+        for (carpeta, datos) in [("a", nombrada), ("b", std.bytes.of_str("a medio escribir"))] {
+            provide { SinTurnos } {
+                assert versiones.guardar(carpeta, b"uno", "", "", 1, topes)?.id == 1
+                provide { Entremetida("$carpeta/1.version", datos.clone()) } { let _ = versiones.guardar(carpeta, b"dos", "", "", 2, topes)? }
+                assert std.sys.Fs.read("$carpeta/1.version")? == datos
+                assert versiones.listar(carpeta)?.versiones[0].id == 2
+            }
+        }
     }
 }
