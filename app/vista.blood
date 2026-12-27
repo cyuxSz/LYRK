@@ -1534,7 +1534,8 @@ priv fn draw_tasks(mut v: ui.View<Msg>, s: App, w: f32, h: f32, most: u64) {
             let title = s.doc.cards[i].title
             v.row("de${k}", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(17.0), pad: .xy(9.0, 0.0) }) { mut v => v.text_box("t", if title.len == 0 { "Sin título" } else { title.clone() }, .Fill, .Fixed(17.0), small) }
         }
-        v.row("tarea${k}", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(30.0) }) { mut v =>
+        // Si al hacer clic termina una edición y la lista se recorre, soltar el botón no marca la tarea que quedó en ese lugar.
+        v.row("tarea${one.id}-${one.row}-${one.line}", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(30.0) }) { mut v =>
             v.stack("casilla", ui.Box { w: .Fixed(32.0), h: .Fixed(30.0) }) { mut v =>
                 v.button_box("b", "", .Fixed(32.0), .Fixed(30.0), back, .Mark { n: k })
                 v.row("i", ui.Box { w: .Fixed(32.0), h: .Fixed(30.0), align: .Center, justify: .Center }) { mut v => v.rect("c", ui.Box { w: .Fixed(15.0), h: .Fixed(15.0), style: empty }) }

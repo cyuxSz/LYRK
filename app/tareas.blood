@@ -59,19 +59,23 @@ pub fn find(d: taller.modelo.Doc, most: u64) -> Todo {
     out
 }
 
+/// Un renglón puede perder su retorno de carro al pasar por el campo de Windows.
+priv fn alike(a: str, b: str) -> bool { std.text.trim_end(a) == std.text.trim_end(b) }
+
 /// La tarjeta con esa tarea marcada o sin marcar. Si el renglón se movió se busca el que dice lo mismo; si hay dudas, `None`.
 pub fn mark(c: taller.modelo.Card, t: Task) -> Option<taller.modelo.Card> {
     if taller.guion.is_script(c.kind) || mark_at(t.line) is .None { return .None }
-    if t.row == 0 && c.title == t.line { return .Some(taller.modelo.Card { title: flip(t.line), ..c.clone() }) }
-    let rows: Vec<str> = []
+    let rows: Vec<str> = [c.title.clone()]
     for line in std.text.split(c.body, "\n") { rows.push(line.clone()) }
-    let at = rows.len()
-    if t.row > 0 && t.row <= rows.len() && rows[t.row - 1] == t.line { at = t.row - 1 }
-    else {
+    let at = t.row
+    if at >= rows.len() || !alike(rows[at], t.line) {
         let twins: u64 = 0
-        for i in 0..rows.len() { if rows[i] == t.line { at = i; twins += 1 } }
+        for i in 0..rows.len() { if alike(rows[i], t.line) { at = i; twins += 1 } }
         if twins != 1 { return .None }
     }
-    rows[at] = flip(t.line)
-    .Some(taller.modelo.Card { body: std.text.join(rows, "\n"), ..c.clone() })
+    rows[at] = flip(rows[at])
+    let title = rows[0].clone()
+    let body = ""
+    for i in 1..rows.len() { body = if i == 1 { rows[i].clone() } else { "$body\n${rows[i]}" } }
+    .Some(taller.modelo.Card { title: move title, body: move body, ..c.clone() })
 }

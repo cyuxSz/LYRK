@@ -50,6 +50,9 @@ test "se marca el renglón correcto y no se adivina" {
     let moved = note("Puerta", "nuevo\n[ ] única", "nota")
     let .Some(found) = taller.tareas.mark(moved, taller.tareas.Task { id: 7, row: 1, line: "[ ] única" }) else { assert false; return }
     assert found.body == "nuevo\n[x] única"
+    // Quedó de título, o perdió su retorno de carro.
+    let .Some(up) = taller.tareas.mark(note("[ ] única", "", "nota"), taller.tareas.Task { id: 7, row: 1, line: "[ ] única\r" }) else { assert false; return }
+    assert up.title == "[x] única" && up.body == ""
     let .Some(head) = taller.tareas.mark(note("[ ] Puerta", "", "personaje"), taller.tareas.Task { id: 7, row: 0, line: "[ ] Puerta" }) else { assert false; return }
     assert head.title == "[x] Puerta" && head.body == "" && head.kind == "personaje"
     assert taller.tareas.mark(note("[ ] Puerta", "", "dialogo"), taller.tareas.Task { id: 7, row: 0, line: "[ ] Puerta" }) is .None
