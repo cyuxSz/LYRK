@@ -228,7 +228,7 @@ priv fn shrink(full: image.Image, w: u64, h: u64) -> image.Image {
                 for k in 0..3u64 { plain[k] += full.pixels[at + k].to_u64() }
             } }
             let count = (bottom - top) * (right - left)
-            if alpha == 0 { (red, green, blue) = (plain[0], plain[1], plain[2]) }
+            if alpha == 0 { red = plain[0]; green = plain[1]; blue = plain[2] }
             let weight = if alpha == 0 { count } else { alpha }
             pixels.push((red / weight).to_u8())
             pixels.push((green / weight).to_u8())
