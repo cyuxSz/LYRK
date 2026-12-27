@@ -80,47 +80,25 @@ pub fn nueva(path: str, datos: [u8]) -> bool needs { std.sys.Fs } fails { std.sy
     publicar(path, datos, .None)?
 }
 
-/// Ocupa el nombre con el archivo completo. Sin `origen` es un temporal y no importa si no se puede quitar.
-pub fn poner(desde: std.path.OsPath, hasta: str, origen: Option<std.sys.Stat>, libre: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Pasa un archivo ya completo a un nombre libre. Falla con `Exists` si está ocupado: nunca pisa lo que otra ventana ponga ahí.
+pub fn poner(desde: std.path.OsPath, hasta: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let destino = std.path.OsPath.from_str(hasta)
-    let antes = match origen {
-        .Some(s) => s.file_id()
-        .None => std.sys.Fs.stat_os(desde)?.file_id()
-    }
-    let enlace = try { std.sys.Fs.link_os(desde, destino)?; true } catch {
+    // Con un enlace el nombre aparece ya con todo su contenido, aunque se vaya la luz.
+    let enlazado = try { std.sys.Fs.link_os(desde, destino)?; true } catch {
         std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => fail std.sys.io(std.sys.IoKind.Exists, hasta),
         _ => false,
     }
-    let propio: Option<std.sys.FileId> = .None
-    let puesto = enlace
+    // Si el de antes no se deja quitar solo sobra: el nuevo ya está completo.
+    if enlazado { quitar(desde); return }
+    // Hay discos sin enlaces: ahí se aparta el nombre con un archivo vacío, y un corte justo antes de renombrar lo deja así.
+    let fd = std.sys.Fs.open(hasta, .CreateNew)?
     try {
-        if enlace {
-            propio = antes
-        } else {
-            // Sin enlaces hay que apartar el nombre. Un corte antes de renombrar puede dejar el archivo vacío.
-            let fd = std.sys.Fs.open(hasta, .CreateNew)?
-            puesto = true
-            propio = try { std.sys.Fs.stat_fd(fd)?.file_id() } catch { _ => .None }
-            std.sys.Fs.close(move fd)?
-        }
-        // El lienzo y la copia comparten nombre. Comprueba el otro después de ocupar el nuestro.
-        if libre.len > 0 && std.sys.Fs.exists_os(std.path.OsPath.from_str(libre))? { fail std.sys.io(std.sys.IoKind.Exists, libre) }
-        let actual = std.sys.Fs.stat(hasta)?
-        // Hay discos que no identifican sus archivos: ahí basta con que siga vacío.
-        if (propio is .Some(_) && actual.file_id() != propio) || (!enlace && actual.len != 0) { fail std.sys.io(std.sys.IoKind.Exists, hasta) }
-        if origen is .Some(_) && std.sys.Fs.stat_os(desde)?.file_id() != antes { fail std.sys.io(std.sys.IoKind.WouldBlock, desde.display_safe()) }
-        if !enlace { std.sys.Fs.rename_os(desde, destino)? }
-        else if origen is .None { quitar(desde) }
-        else { std.sys.Fs.remove_os(desde)? }
+        std.sys.Fs.close(move fd)?
+        std.sys.Fs.rename_os(desde, destino)?
     } catch {
-        std.sys.IoError { kind, path } => {
-            // Otra ventana pudo reemplazar lo nuestro mientras fallaba el disco.
-            if puesto {
-                let ahora = std.sys.Fs.stat(hasta)?
-                let mio = if enlace { propio is .Some(_) && ahora.file_id() == propio } else { ahora.len == 0 && (propio is .None || ahora.file_id() == propio) }
-                if mio { std.sys.Fs.remove(hasta)? }
-            }
-            fail std.sys.io(kind, path)
+        e => {
+            try { std.sys.Fs.remove(hasta)? } catch { _ => {} }
+            fail std.sys.io(e.kind, hasta)
         }
     }
 }
@@ -141,7 +119,7 @@ priv fn publicar(path: str, datos: [u8], era: Option<Fecha>) -> bool needs { std
     } else {
         try {
             if std.sys.Fs.exists("$path.bak")? { quitar(tmp); return false }
-            poner(tmp, path, .None, "$path.bak")?
+            poner(tmp, path)?
         } catch {
             std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => { quitar(tmp); return false }
             std.sys.IoError { kind, path: donde } => { quitar(tmp); fail std.sys.io(kind, donde) }

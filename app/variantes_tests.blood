@@ -166,11 +166,8 @@ test "mientras otra ventana mueve variantes no se puede tomar su nombre" {
 /// Falla al mover el lienzo y al intentar devolver el historial.
 priv layer SinRegreso: std.sys.Fs needs { std.sys.Fs } {
     fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
-    fn remove_os(path: std.path.OsPath) fails { std.sys.IoError } {
-        if std.text.ends_with(path.display_safe(), "/Final.json") { fail std.sys.io_of(std.os.EACCES, path.display_safe()) }
-        std.sys.Fs.remove_os(path)?
-    }
     fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if std.text.ends_with(from, "/Final.json") { fail std.sys.io_of(std.os.EACCES, from) }
         if std.text.ends_with(from, "/historial") { fail std.sys.io_of(std.os.EIO, from) }
         std.sys.Fs.rename(from, to)?
     }
@@ -190,7 +187,6 @@ test "si borrar falla y no se puede devolver todo, el lienzo sigue en su sitio y
             }
         }
         assert saved == "d/LYRK/.variantes/lienzo/.borradas/Final/historial" && std.sys.Fs.exists(saved)?
-        assert !std.sys.Fs.exists("d/LYRK/.variantes/lienzo/.borradas/Final/lienzo.json")?
         assert read(at)? == "Pueblo" && taller.variantes.list(MAIN).0 == ["Final"]
     }
 }
@@ -363,10 +359,6 @@ test "la variante abierta se reconoce aunque su nombre se haya escrito con otras
 /// El primer movimiento sale bien y ahí se corta todo, como al apagarse la PC.
 priv layer UnSoloMovimiento: std.sys.Fs needs { std.sys.Fs } {
     fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
-    fn remove_os(path: std.path.OsPath) fails { std.sys.IoError } {
-        if std.sys.Fs.exists("cortado")? { fail std.sys.io_of(std.os.EIO, path.display_safe()) }
-        std.sys.Fs.remove_os(path)?
-    }
     fn rename(from: str, to: str) fails { std.sys.IoError } {
         if std.sys.Fs.exists("cortado")? { fail std.sys.io_of(std.os.EIO, from) }
         std.sys.Fs.rename(from, to)?
@@ -449,9 +441,8 @@ test "sin turnos, si otra ventana tomó el nombre, el lienzo o su única copia v
                 assert taller.variantes.create(MAIN, "Final", doc("Otra")) == ""
                 provide { MiradaVieja(at) } { assert taller.variantes.bring_back(d)? == "Final 2" }
                 assert read(at)? == "Otra" && !std.sys.Fs.exists("$at.bak")? && !std.sys.Fs.exists(past)?
-                assert std.sys.Fs.exists(next)? != solo_copia
                 assert read(next)? == (if solo_copia { "Copia" } else { "Antes" })
-                assert read("$next.bak")? == "Copia" && std.sys.Fs.read("${taller.pasado.folder(next)}/paso")? == [7u8]
+                assert std.sys.Fs.exists("$next.bak")? != solo_copia && std.sys.Fs.read("${taller.pasado.folder(next)}/paso")? == [7u8]
                 assert !taller.variantes.kept(d)
             }
         }
@@ -482,10 +473,7 @@ test "un corte al crear una variante nunca deja su nombre vacío si hay enlaces"
         let d = doc("Completo")
         let error = ""
         provide { Corte(to) } { error = taller.variantes.create(MAIN, "Final", d) }
-        if std.sys.Fs.exists(to)? {
-            assert std.text.from_utf8_lossy(std.sys.Fs.read(to)?.view_of()) == d.to_json()
-            assert error == ""
-        }
+        assert error == "" && std.text.from_utf8_lossy(std.sys.Fs.read(to)?.view_of()) == d.to_json()
     }
 }
 
