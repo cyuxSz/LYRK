@@ -261,7 +261,7 @@ test "un archivo con un número enorme no estorba a las versiones nuevas" {
 }
 
 /// Otra ventana cambia `ruta` después de que se miró la lista y antes de limpiar.
-priv layer Entremetida(ruta: str, datos: std.bytes.Bytes): std.sys.Fs needs { std.sys.Fs } {
+priv layer Entremetida(ruta: str, datos: Vec<u8>): std.sys.Fs needs { std.sys.Fs } {
     fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
     fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
         std.sys.Fs.rename_os(from, to)?
@@ -275,7 +275,7 @@ test "sin turnos, al limpiar no se borra una versión recién nombrada ni una qu
         let topes = versiones.Topes { sueltas: 1 }
         let _ = versiones.guardar("g", b"uno", "Buena", "", 1, T)?
         let nombrada = std.sys.Fs.read("g/1.version")?
-        for (carpeta, datos) in [("a", nombrada), ("b", std.bytes.of_str("a medio escribir"))] {
+        for (carpeta, datos) in [("a", nombrada), ("b", std.bytes.of_str("a medio escribir").view_of().to_vec())] {
             provide { SinTurnos } {
                 assert versiones.guardar(carpeta, b"uno", "", "", 1, topes)?.id == 1
                 provide { Entremetida("$carpeta/1.version", datos.clone()) } { let _ = versiones.guardar(carpeta, b"dos", "", "", 2, topes)? }
