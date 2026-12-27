@@ -52,6 +52,20 @@ test "las traducciones se conservan, y se señala lo que cambió o ya no está" 
     assert std.text.contains(table(d, next), "4.titulo,,Irse,,Leave\r\n")
 }
 
+test "un texto que cambió, se borró y regresó sigue pendiente de revisar" {
+    let d = story()
+    let mine = std.text.replace(table(d, ""), "Irse,falta,", "Irse,,Leave")
+    let c = d.cards[3].clone()
+    d.edit(taller.modelo.Card { title: "Huir", ..c }, false)
+    let next = table(d, mine)
+    assert std.text.contains(next, "4.titulo,,Huir,cambió,Leave\r\n")
+    d.remove([4])
+    let gone = table(d, table(d, next))
+    assert std.text.ends_with(gone, "4.titulo,,Huir,cambió y ya no está,Leave\r\n")
+    let _ = d.undo_step()
+    assert std.text.contains(table(d, gone), "4.titulo,,Huir,cambió,Leave\r\n")
+}
+
 test "cambiar un texto que nadie ha traducido solo dice que falta" {
     let d = story()
     let first = table(d, "")
