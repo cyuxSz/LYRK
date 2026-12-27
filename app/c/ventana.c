@@ -183,6 +183,8 @@ static LRESULT CALLBACK al_crear(int code, WPARAM wp, LPARAM lp) {
 
 /// 1 si esta es la única copia abierta; si no, trae la otra al frente y devuelve 0.
 int32_t taller_prepare(void) {
+    // Las letras a color de Windows (ClearType) piden otras tres copias de todas las letras: unos 49 MB. Sin ellas se suavizan en gris.
+    if (!GetEnvironmentVariableA("BLOOD_UI_CLEARTYPE", NULL, 0)) SetEnvironmentVariableA("BLOOD_UI_CLEARTYPE", "0");
     // El mismo nombre que usaba Taller: las dos versiones abren los mismos lienzos y no deben pisarse.
     CreateMutexW(NULL, FALSE, L"Local\\TallerLienzo");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
