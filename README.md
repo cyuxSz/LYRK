@@ -8,7 +8,7 @@ y por ahora solo funciona en Windows.
 
 - **Tarjetas** de nota, personaje, diálogo y decisión, con colores, copiar, deshacer y rehacer.
 - **Tres temas:** constelación, jardín solar y esquema. Cambian el fondo, los colores y el dibujo de los
-  cables, y no modifican el archivo del lienzo.
+  cables, y no modifican el archivo del lienzo. Los avisos usan también sus colores y su letra.
 - **Letra propia:** Unbounded en los títulos y Nunito Sans en el resto. También trae Inter, Poppins, Montserrat, Literata y
   JetBrains Mono, sin instalar nada.
 - **Cables:** arrastra desde el punto del borde de una tarjeta para crear la siguiente.
@@ -38,6 +38,8 @@ y por ahora solo funciona en Windows.
 - **Imágenes y sprites:** una tarjeta puede llevar una PNG o una hoja de sprites, que se mueve en el lienzo. Si la editas en otro
   programa, la tarjeta se actualiza sola en un segundo. Al elegir una de otra carpeta se copia a `recursos/`; «Ver archivo» muestra
   la que hay que editar.
+- **Aseprite:** el botón «Aseprite» de una tarjeta con imagen la abre ahí, y al guardarla la tarjeta se actualiza. Encuentra el de su
+  instalador y el de Steam; si lo tienes en otra carpeta, pregunta una vez dónde está. Aseprite no viene con Lyrk.
 - **Modelos 3D:** un `.glb` gira dentro de su tarjeta, con la forma y el color de sus materiales. No muestra texturas ni animaciones,
   ni abre mallas comprimidas. Entre imágenes y modelos caben 240 cuadros a la vez, unos seis modelos; los demás se ven quietos hasta que
   haya lugar.

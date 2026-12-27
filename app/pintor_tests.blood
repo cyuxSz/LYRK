@@ -1,0 +1,14 @@
+namespace taller.pintor_tests
+
+test "se recuerda dónde está Aseprite, y no se abre otro programa ni uno que ya no está" {
+    provide { std.sys.MemFs } {
+        for d in ["d", "x/Mi Aseprite"] { std.sys.Fs.make_dir_all(d)? }
+        assert taller.pintor.chosen("d") == ""
+        for f in ["x/Mi Aseprite/Aseprite.exe", "x/otro.exe"] { std.sys.Fs.write(f, std.bytes.of_str("MZ"))? }
+        for (path, good) in [("x/Mi Aseprite/Aseprite.exe\n", true), ("x/otro.exe", false), ("x/no/aseprite.exe", false), ("", false)] {
+            std.sys.Fs.write("d/aseprite.txt", std.bytes.of_str(path))?
+            assert (taller.pintor.chosen("d") == "x/Mi Aseprite/Aseprite.exe") == good
+            assert good || taller.pintor.chosen("d") == ""
+        }
+    }
+}

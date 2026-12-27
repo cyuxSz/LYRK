@@ -74,10 +74,47 @@ pub fn reemplazar(path: str, datos: [u8], era: Fecha) -> bool needs { std.sys.Fs
     publicar(path, datos, .Some(era))?
 }
 
-/// Con la carpeta reservada, comprueba que sigan libres la variante y su copia.
+/// Comprueba que sigan libres la variante y su copia, y nunca pisa la que otra ventana cree en ese momento.
 pub fn nueva(path: str, datos: [u8]) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.sys.Fs.exists(path)? || std.sys.Fs.exists("$path.bak")? { return false }
     publicar(path, datos, .None)?
+}
+
+/// Pasa un archivo ya completo a un nombre libre. Falla con `Exists` si está ocupado: nunca pisa lo que otra ventana ponga ahí.
+/// Si `desde` es un temporal, da igual que no se deje quitar; si no, se deshace todo para no dejar el mismo archivo en dos sitios.
+pub fn poner(desde: std.path.OsPath, hasta: str, temporal: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let destino = std.path.OsPath.from_str(hasta)
+    let era = std.sys.Fs.stat_os(desde)?.file_id()
+    // Con un enlace el nombre aparece ya con todo su contenido, aunque se vaya la luz.
+    let enlazado = try { std.sys.Fs.link_os(desde, destino)?; true } catch {
+        std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => fail std.sys.io(std.sys.IoKind.Exists, hasta),
+        // Ya no está lo que se iba a mover: no es que falten enlaces.
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, path } => fail std.sys.io(std.sys.IoKind.NotFound, path),
+        _ => false,
+    }
+    if enlazado {
+        if temporal { quitar(desde); return }
+        try { std.sys.Fs.remove_os(desde)? } catch {
+            e => {
+                try { if era is .Some(_) && std.sys.Fs.stat(hasta)?.file_id() == era { std.sys.Fs.remove(hasta)? } } catch { _ => {} }
+                fail std.sys.io(e.kind, desde.display_safe())
+            }
+        }
+        return
+    }
+    // Hay discos sin enlaces: ahí se aparta el nombre con un archivo vacío, y un corte justo antes de renombrar lo deja así.
+    let fd = std.sys.Fs.open(hasta, .CreateNew)?
+    try {
+        std.sys.Fs.close(move fd)?
+        // Si ya no está vacío, otro programa guardó ahí.
+        if std.sys.Fs.stat(hasta)?.len != 0 { fail std.sys.io(std.sys.IoKind.Exists, hasta) }
+        std.sys.Fs.rename_os(desde, destino)?
+    } catch {
+        e => {
+            try { if std.sys.Fs.stat(hasta)?.len == 0 { std.sys.Fs.remove(hasta)? } } catch { _ => {} }
+            fail std.sys.io(e.kind, hasta)
+        }
+    }
 }
 
 /// Espera a que los datos estén en el disco. Si el disco no sabe esperar, vuelve a escribir sin esperar.
@@ -90,12 +127,18 @@ priv fn publicar(path: str, datos: [u8], era: Option<Fecha>) -> bool needs { std
     }
     if era is .Some(antes) {
         if fecha(path) != antes { quitar(tmp); return false }
+        try { std.sys.Fs.rename_os(tmp, std.path.OsPath.from_str(path))? } catch {
+            e => { quitar(tmp); fail std.sys.io(e.kind, path) }
+        }
     } else {
-        try { if std.sys.Fs.exists(path)? || std.sys.Fs.exists("$path.bak")? { quitar(tmp); return false } } catch {
+        try {
+            if std.sys.Fs.exists("$path.bak")? { quitar(tmp); return false }
+            poner(tmp, path, true)?
+        } catch {
+            std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => { quitar(tmp); return false }
             std.sys.IoError { kind, path: donde } => { quitar(tmp); fail std.sys.io(kind, donde) }
         }
     }
-    try { std.sys.Fs.rename_os(tmp, std.path.OsPath.from_str(path))? } catch { e => { quitar(tmp); fail std.sys.io(e.kind, path) } }
     // Ya se reemplazó; esto solo confirma la carpeta.
     let dir = try { std.text.rsplit_once(path, "/")?.before.clone() } catch { _ => "." }
     try { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? } catch { _ => {} }

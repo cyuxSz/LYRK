@@ -29,6 +29,26 @@ test "se guardan, se listan de la más nueva a la más vieja y se leen iguales" 
     }
 }
 
+priv layer ArchivoEnorme: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } {
+        let s = std.sys.Fs.stat_fd(fd)?
+        s.len = 536870912
+        s
+    }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { fail std.sys.io_of(std.os.EIO, path) }
+    ..
+}
+
+test "una versión demasiado grande se rechaza antes de leerla" {
+    provide { std.sys.MemFs } {
+        let v = versiones.guardar("h", b"placa", "", "", 1, T)?
+        provide { ArchivoEnorme } {
+            assert falla("h", v.id) == .Some(.Danada)
+        }
+    }
+}
+
 test "guardar lo mismo no repite la versión, pero sí le pone nombre" {
     provide { std.sys.MemFs } {
         let a = versiones.guardar("h", b"igual", "", "", 1, T)?
@@ -139,6 +159,60 @@ test "dos ventanas no guardan a la vez" {
     }
 }
 
+/// Un disco que no sabe dar turnos, como algunos de red.
+priv layer SinTurnos: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn lock(_fd: std.os.Fd, _how: std.os.FlockMode) fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOTSUP, "") }
+    ..
+}
+
+test "en un disco sin turnos también hay historial" {
+    provide { std.sys.MemFs } {
+        provide { SinTurnos } {
+            let a = versiones.guardar("d/h", b"uno", "", "", 1, T)?
+            let b = versiones.guardar("d/h", b"dos", "", "", 2, T)?
+            assert versiones.nombrar("d/h", a.id, "Buena")?.nombre == "Buena"
+            assert versiones.listar("d/h")?.versiones.len() == 2 && texto(versiones.leer("d/h", b.id)?) == "dos"
+        }
+    }
+}
+
+/// El turno existe, pero no hay permiso para pedirlo.
+priv layer TurnoAjeno: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn lock(_fd: std.os.Fd, _how: std.os.FlockMode) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EACCES, "") }
+    ..
+}
+
+test "sin permiso para pedir el turno no se guarda" {
+    provide { std.sys.MemFs } {
+        provide { TurnoAjeno } { assert try { let _ = versiones.guardar("d/h", b"uno", "", "", 1, T)?; false } catch { std.sys.IoError { kind, .. } => kind is .Denied, _ => false } }
+        assert versiones.listar("d/h")?.versiones.len() == 0
+    }
+}
+
+/// Otra ventana guarda justo después de mirar qué versiones había.
+priv layer ListaVieja: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn list(_dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } { [] }
+    ..
+}
+
+test "sin turnos, dos ventanas a la vez no se pisan la versión" {
+    provide { std.sys.MemFs } {
+        provide { SinTurnos } {
+            let a = versiones.guardar("d/h", b"uno", "", "", 1, T)?
+            provide { ListaVieja } { assert versiones.guardar("d/h", b"dos", "", "", 2, T)?.id == a.id + 1 }
+            let l = versiones.listar("d/h")?
+            assert l.versiones.len() == 2 && l.danadas == 0
+            assert texto(versiones.leer("d/h", a.id)?) == "uno" && texto(versiones.leer("d/h", a.id + 1)?) == "dos"
+            // Si no se puede escribir, no queda un archivo vacío.
+            provide { SinRenombrar } { assert try { let _ = versiones.guardar("d/h", b"tres", "", "", 3, T)?; false } catch { _ => true } }
+            assert versiones.listar("d/h")?.versiones.len() == 2
+        }
+    }
+}
+
 test "los textos largos se cortan sin partir una letra" {
     provide { std.sys.MemFs } {
         let largo = ""
@@ -183,5 +257,31 @@ test "un archivo con un número enorme no estorba a las versiones nuevas" {
         let b = versiones.guardar("d/h", b"dos", "", "", 2, T)?
         assert a.id != b.id && versiones.listar("d/h")?.versiones.len() == 2
         assert texto(versiones.leer("d/h", a.id)?) == "uno" && texto(versiones.leer("d/h", b.id)?) == "dos"
+    }
+}
+
+/// Otra ventana cambia `ruta` después de que se miró la lista y antes de limpiar.
+priv layer Entremetida(ruta: str, datos: Vec<u8>): std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        std.sys.Fs.rename_os(from, to)?
+        std.sys.Fs.write(ruta, datos.clone())?
+    }
+    ..
+}
+
+test "sin turnos, al limpiar no se borra una versión recién nombrada ni una que no se puede leer" {
+    provide { std.sys.MemFs } {
+        let topes = versiones.Topes { sueltas: 1 }
+        let _ = versiones.guardar("g", b"uno", "Buena", "", 1, T)?
+        let nombrada = std.sys.Fs.read("g/1.version")?
+        for (carpeta, datos) in [("a", nombrada), ("b", std.bytes.of_str("a medio escribir").view_of().to_vec())] {
+            provide { SinTurnos } {
+                assert versiones.guardar(carpeta, b"uno", "", "", 1, topes)?.id == 1
+                provide { Entremetida("$carpeta/1.version", datos.clone()) } { let _ = versiones.guardar(carpeta, b"dos", "", "", 2, topes)? }
+                assert std.sys.Fs.read("$carpeta/1.version")? == datos
+                assert versiones.listar(carpeta)?.versiones[0].id == 2
+            }
+        }
     }
 }
