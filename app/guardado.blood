@@ -92,19 +92,22 @@ pub fn poner(desde: std.path.OsPath, hasta: str, origen: Option<std.sys.Stat>, l
         _ => false,
     }
     let propio: Option<std.sys.FileId> = .None
+    let puesto = enlace
     try {
         if enlace {
             propio = antes
         } else {
             // Sin enlaces hay que apartar el nombre. Un corte antes de renombrar puede dejar el archivo vacío.
             let fd = std.sys.Fs.open(hasta, .CreateNew)?
+            puesto = true
             propio = try { std.sys.Fs.stat_fd(fd)?.file_id() } catch { _ => .None }
             std.sys.Fs.close(move fd)?
         }
         // El lienzo y la copia comparten nombre. Comprueba el otro después de ocupar el nuestro.
         if libre.len > 0 && std.sys.Fs.exists_os(std.path.OsPath.from_str(libre))? { fail std.sys.io(std.sys.IoKind.Exists, libre) }
         let actual = std.sys.Fs.stat(hasta)?
-        if actual.file_id() != propio || (!enlace && actual.len != 0) { fail std.sys.io(std.sys.IoKind.Exists, hasta) }
+        // Hay discos que no identifican sus archivos: ahí basta con que siga vacío.
+        if (propio is .Some(_) && actual.file_id() != propio) || (!enlace && actual.len != 0) { fail std.sys.io(std.sys.IoKind.Exists, hasta) }
         if origen is .Some(_) && std.sys.Fs.stat_os(desde)?.file_id() != antes { fail std.sys.io(std.sys.IoKind.WouldBlock, desde.display_safe()) }
         if !enlace { std.sys.Fs.rename_os(desde, destino)? }
         else if origen is .None { quitar(desde) }
@@ -112,9 +115,10 @@ pub fn poner(desde: std.path.OsPath, hasta: str, origen: Option<std.sys.Stat>, l
     } catch {
         std.sys.IoError { kind, path } => {
             // Otra ventana pudo reemplazar lo nuestro mientras fallaba el disco.
-            if propio is .Some(_) {
+            if puesto {
                 let ahora = std.sys.Fs.stat(hasta)?
-                if ahora.file_id() == propio && (enlace || ahora.len == 0) { std.sys.Fs.remove(hasta)? }
+                let mio = if enlace { propio is .Some(_) && ahora.file_id() == propio } else { ahora.len == 0 && (propio is .None || ahora.file_id() == propio) }
+                if mio { std.sys.Fs.remove(hasta)? }
             }
             fail std.sys.io(kind, path)
         }
