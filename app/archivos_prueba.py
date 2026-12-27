@@ -33,6 +33,12 @@ def verdes(h):
     return {c: n for n, c in foto(h).getcolors(1 << 24) if c[0] == 0 and c[2] == 0 and c[1] > 60}
 
 
+def cambios(vistas):
+    """Cuántas veces una foto salió distinta de la anterior. El cubo se ve igual cada 90°, o sea cada 0.9 segundos: contar vistas distintas
+    fallaría aunque gire, porque con una foto cada 0.3 segundos solo hay tres."""
+    return sum(a != b for a, b in zip(vistas, vistas[1:]))
+
+
 def muchos():
     """Ocho modelos piden más cuadros de los que guarda la ventana: seis giran y dos se quedan quietos, pero ninguno desaparece."""
     lugares = [(x, y) for y in (120, 300) for x in (200, 440, 680, 920)]
@@ -53,7 +59,7 @@ def muchos():
             vistas = [time.sleep(0.2) or tarjetas() for _ in range(20)]
             foto(h, "13-muchos")
             comprueba(all(sum(n for _, n in t) > 100 for v in vistas for t in v), "con ocho modelos ninguno desaparece")
-            comprueba(sum(len({v[n] for v in vistas}) > 3 for n in range(8)) == 6, "seis giran y dos se quedan quietos")
+            comprueba(sum(cambios([v[n] for v in vistas]) > 3 for n in range(8)) == 6, "seis giran y dos se quedan quietos")
             # Al borrar uno que gira queda lugar para uno de los quietos.
             tocar(h, lugares[0][0] + 160, lugares[0][1] + 100)
             u.PostMessageW(h, KEYDOWN, 0x2E, 1)
@@ -80,11 +86,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
     p, h = abrir(casa)
     try:
         espera("el modelo", lambda: sum(verdes(h).values()) > 400)
-        vistos = set()
+        vistos = []
         for _ in range(8):
-            vistos.add(tuple(sorted(verdes(h).items())))
+            vistos.append(tuple(sorted(verdes(h).items())))
             time.sleep(0.25)
-        comprueba(len(vistos) > 3, "el modelo gira en su tarjeta")
+        comprueba(cambios(vistos) > 3, "el modelo gira en su tarjeta")
         foto(h, "10-archivos")
         tocar(h, 801, 672)  # La lupa.
         caja = espera("el campo del buscador", lambda: ventana(p.pid, "TallerTexto"))
