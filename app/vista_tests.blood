@@ -589,3 +589,61 @@ test "si al final no cambió nada, el disco vuelve a quedar como la tarjeta" {
     s.finish_edit(id, "Puente")
     assert s.status() is .Saved
 }
+
+test "el tablero pasa las tareas de una columna a otra y cerrado no guarda nada" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let door = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: "Puerta", body: "[ ] dibujar\n[ ] animar\n[x] idea" }, 0)
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    assert s.board.len() == 0
+    taller.vista.update(mut s, .Show { list: .Board })
+    assert s.board.len() == 3 && s.board[0].total == 2 && s.board[2].total == 1
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // «Empezar» de la primera y luego «Terminar», «Reabrir» y «Pausar» donde va quedando.
+    for (x, body) in [(275.0f32, "[/] dibujar\n[ ] animar\n[x] idea"), (583.0f32, "[x] dibujar\n[ ] animar\n[x] idea"), (891.0f32, "[ ] dibujar\n[ ] animar\n[x] idea"),
+        (275.0f32, "[/] dibujar\n[ ] animar\n[x] idea"), (513.0f32, "[ ] dibujar\n[ ] animar\n[x] idea")] {
+        w.input_with(mut s, .Down { x, y: 159.0 }, taller.vista.draw, hear)
+        w.input_with(mut s, .Up { x, y: 159.0 }, taller.vista.draw, hear)
+        assert s.doc.cards[0].body == body && s.list is .Board
+        let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    }
+    // Deshacer también se ve aquí.
+    taller.vista.update(mut s, .Undo)
+    assert s.board[1].total == 1
+    taller.vista.update(mut s, .Put { col: 0, n: 9, to: 2 })
+    taller.vista.update(mut s, .Put { col: 9, n: 0, to: 2 })
+    assert s.doc.cards[0].body == "[/] dibujar\n[ ] animar\n[x] idea"
+    // Ir a la tarjeta lo cierra, y también escribir en una.
+    taller.vista.update(mut s, .Go { id: door, w: 1280.0, h: 800.0 })
+    assert s.list is .None && s.board.len() == 0 && s.picked == [door]
+    taller.vista.update(mut s, .Show { list: .Board })
+    taller.vista.update(mut s, .Edit)
+    assert s.editing == door && s.list is .None && s.board.len() == 0
+    taller.vista.update(mut s, .Show { list: .Board })
+    taller.vista.update(mut s, .Cancel)
+    assert s.board.len() == 0
+}
+
+test "un tablero largo va por hojas y regresa al principio si la última se vacía" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let body = ""
+    for n in 0..9u64 { body = "$body\n[ ] tarea $n ${std.text.repeat("ñ", 200)}" }
+    let _ = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: "Lista", body: move body }, 0)
+    taller.vista.update(mut s, .Show { list: .Board })
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    for (wide, tall) in [(1280.0f32, 800.0f32), (500.0f32, 300.0f32)] {
+        let w = ui.Scene.open<taller.vista.Msg>(1024u64, wide, tall)
+        w.prefer(.Instant)
+        let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    }
+    assert s.board[0].total == 9 && s.board[0].page.len() == 8
+    taller.vista.update(mut s, .Turn { older: true, by: 8 })
+    assert s.first == 8 && s.board[0].page.len() == 1
+    taller.vista.update(mut s, .Turn { older: true, by: 8 })
+    assert s.first == 8
+    taller.vista.update(mut s, .Put { col: 0, n: 0, to: 2 })
+    assert s.first == 0 && s.board[0].total == 8 && s.board[0].page.len() == 8 && s.board[2].total == 1
+}

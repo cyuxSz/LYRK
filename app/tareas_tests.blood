@@ -14,6 +14,32 @@ test "qué renglón es una tarea" {
     }
 }
 
+test "una tarea en curso no está hecha, y tocar su casilla la termina" {
+    for line in ["[/] dibujar", "- [/] dibujar\r"] {
+        assert taller.tareas.state(line) is .Some(1) && taller.tareas.is_done(line) is .Some(false) && taller.tareas.label(line) == "dibujar"
+        assert std.text.contains(taller.tareas.flip(line), "[x] dibujar")
+    }
+    assert taller.tareas.put("  - [X]  año ", taller.tareas.DOING) == "  - [/]  año " && taller.tareas.put("[/] año", taller.tareas.WAITING) == "[ ] año"
+    assert taller.tareas.put("[ ] año", 3) == "[ ] año" && taller.tareas.put("año", taller.tareas.DONE) == "año" && taller.tareas.state("[/]") is .None
+}
+
+test "el tablero reparte las tareas y solo guarda la hoja que se ve" {
+    let d = taller.modelo.Doc.new()
+    for n in 0..5u64 {
+        let id = d.add(0, 0, 0.0, 0.0, "[/] título $n")
+        let c = d.cards[n].clone()
+        d.edit(taller.modelo.Card { body: "texto\n[ ] uno $n\n[x] dos $n\n[ ] tres $n", ..c }, false)
+        // El último es del guion: ahí los corchetes son reglas.
+        if n == 4 { d.set_kind([id], "dialogo") }
+    }
+    let b = taller.tareas.board(d, 0, 3)
+    assert b.len() == 3 && b[0].total == 8 && b[1].total == 4 && b[2].total == 4
+    assert b[0].page.len() == 3 && b[1].page.len() == 3 && b[2].page.len() == 3
+    assert b[0].page[2] == taller.tareas.Task { id: d.cards[1].id, row: 2, line: "[ ] uno 1" } && b[1].page[0].row == 0
+    let b = taller.tareas.board(d, 6, 3)
+    assert b[0].total == 8 && b[0].page.len() == 2 && b[0].page[1].line == "[ ] tres 3" && b[1].total == 4 && b[1].page.len() == 0
+}
+
 test "marcar cambia solo la casilla" {
     for line in ["  - [ ]  Pintar el año «ñandú»  \r", "[ ] a [ ] b", "\t* [ ] 🎮"] {
         let yes = taller.tareas.flip(line)

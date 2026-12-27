@@ -18,6 +18,8 @@ y por ahora solo funciona en Windows.
   crearla conserva las traducciones y señala lo que falta o cambió. Unity la lee.
 - **Tareas:** en una nota o un personaje, un renglón que empieza con `[ ]` es un pendiente y con `[x]` ya está hecho. «Revisar» muestra
   cuántas van y las que faltan: al tocar la casilla se marca, y al tocar el texto el lienzo va a su tarjeta.
+- **Tablero:** las tareas de todo el lienzo en tres columnas: pendiente, en curso y hecho. Tecla T, o «Revisar» → «Tablero». Lo que
+  está en curso se escribe `[/]`. Tocar una lleva a su tarjeta.
 - **Variables:** en un diálogo o una decisión escribe reglas entre corchetes, una por renglón. `[oro = 10]`, `[oro + 5]` y
   `[oro - 5]` cambian una variable al llegar a la tarjeta. `[si oro >= 5]`, `[si llave]` y `[si no llave]` ponen una
   condición para pasar por ella: en una decisión esconden la opción, y en un diálogo eligen la salida. Son números enteros
