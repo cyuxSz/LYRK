@@ -6,6 +6,8 @@ namespace taller.dibujo
 pub const MAX_BYTES: u64 = 67108864
 const MAX_WIDE: u64 = 4096
 const MAX_CELS: u64 = 200000
+/// Paletas distintas que se guardan; un archivo con más usa la última.
+const MAX_PALETTES: u64 = 1024
 /// Píxeles que se abren o se mezclan por archivo. Si no alcanzan, se ven menos cuadros.
 const MAX_WORK: u64 = 67108864
 
@@ -30,6 +32,10 @@ struct Book {
     starts: Vec<u64> = []
     times: Vec<u64> = []
     palette: Vec<u8>
+    /// La paleta puede cambiar en cada cuadro: `looks[n]` es cuál de `palettes` usa el cuadro `n`.
+    palettes: Vec<Vec<u8>> = []
+    looks: Vec<u64> = []
+    painted: bool = true
     /// Los bloques de paleta viejos no cuentan si hay uno nuevo.
     modern: bool = false
     tag: Option<Tag> = .None
@@ -41,6 +47,7 @@ priv fn signed(b: [u8], at: u64) -> i64 { let v = half(b, at).to_i64(); if v >= 
 
 priv fn Book.paint(mut k: Book, i: u64, r: u8, g: u8, b: u8, a: u8) {
     if i >= 256 { return }
+    k.painted = true
     k.palette[i * 4] = r
     k.palette[i * 4 + 1] = g
     k.palette[i * 4 + 2] = b
@@ -58,6 +65,7 @@ priv fn Book.chunk(mut k: Book, b: [u8], kind: u64, at: u64, end: u64) -> bool {
         while k.groups.len() > level { let n = k.groups.len() - 1; k.groups.truncate(n) }
         let above: u64 = if k.groups.len() == 0 { 255 } else { k.groups[k.groups.len() - 1] }
         // Las de referencia son guías: Aseprite tampoco las exporta.
+        // La opacidad de un grupo se reparte entre sus capas. Aseprite junta antes el grupo, así que donde se enciman puede variar un poco.
         let opacity: u64 = if (flags & 1) == 0 || (flags & 64) != 0 { 0 } else { above * own / 255 }
         if sort == 1 { k.groups.push(opacity) }
         k.layers.push(Layer { opacity: if sort == 1 { 0 } else { opacity }, mode: half(b, at + 10), solid: (flags & 8) != 0, tiles: sort == 2 })
@@ -174,6 +182,7 @@ priv fn Book.frame(k: Book, b: [u8], page: Page, n: u64, mut work: u64) -> Optio
     if all > work { work = 0; return .None }
     work -= all
     let out = std.Vec.filled<u8>(all * 4, 0u8)
+    let look = k.looks[n]
     let order: Vec<u64> = []
     for i in k.starts[n]..k.starts[n + 1] {
         let c = k.cels[i]
@@ -216,7 +225,7 @@ priv fn Book.frame(k: Book, b: [u8], page: Page, n: u64, mut work: u64) -> Optio
                 } else {
                     let v = px[p].to_u64()
                     if v == page.hole && !layer.solid { continue }
-                    for m in 0..4u64 { ink[m] = k.palette[v * 4 + m].to_u64() }
+                    for m in 0..4u64 { ink[m] = k.palettes[look][v * 4 + m].to_u64() }
                 }
                 ink[3] = ink[3] * opacity / 255
                 lay(mut out, (y * page.w + x) * 4, ink, layer.mode)
@@ -274,6 +283,9 @@ pub fn read(b: [u8]) -> Option<taller.hojas.Strip> {
             if len < 6 || len > end - p || !k.chunk(b, half(b, p + 4), p + 6, p + len) { return .None }
             p += len
         }
+        if k.painted && k.palettes.len() < MAX_PALETTES { let now = k.palette.clone(); k.palettes.push(move now) }
+        k.painted = false
+        k.looks.push(k.palettes.len() - 1)
         at = end
     }
     k.starts.push(k.cels.len())

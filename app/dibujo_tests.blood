@@ -122,6 +122,22 @@ test "la paleta vieja también sirve, y no cuenta si hay una nueva" {
     assert tint([old.clone()]) == BLUE && tint([older.clone()]) == RED && tint([new.clone(), old.clone()]) == [0u8, 255u8, 0u8, 255u8]
 }
 
+test "cada cuadro usa su paleta" {
+    let red = chunk(0x0004, [1u8, 0u8, 1u8, 1u8, 255u8, 0u8, 0u8])
+    let blue = chunk(0x0004, [1u8, 0u8, 1u8, 1u8, 0u8, 0u8, 255u8])
+    let px = cel(Put {}, [1u8])
+    let data = file(8, [Shot { chunks: [layer(Look {}), red.clone(), px.clone()] }, Shot { chunks: [px.clone()] }, Shot { chunks: [blue.clone(), px.clone()] }])
+    let .Some(s) = taller.dibujo.read(data.view_of()) else { assert false; return }
+    assert at(s, 0, 0) == RED && at(s, 1, 0) == RED && at(s, 2, 0) == BLUE
+}
+
+test "un dibujo comprimido grande se lee completo" {
+    let px: Vec<u8> = []
+    for n in 0..512u64 * 512 { px.push((n * 7919 % 251).to_u8()); px.push((n / 512 % 256).to_u8()); px.push(0u8); px.push(255u8) }
+    let .Some(s) = taller.dibujo.read(file(32, [Shot { chunks: [layer(Look {}), cel(Put { kind: 2, w: 512, h: 512 }, px.clone())] }]).view_of()) else { assert false; return }
+    assert at(s, 0, 3) == [(3u64 * 7919 % 251).to_u8(), 0u8, 0u8, 255u8]
+}
+
 test "no se ven las capas ocultas, las de referencia ni lo que está en un grupo oculto" {
     let red = cel(Put {}, dot(RED))
     let top = cel(Put { on: 1 }, dot(BLUE))

@@ -223,6 +223,8 @@ pub fn bring(dir: str, from: str) -> str needs { std.sys.Fs } fails { std.sys.Io
                 Option<Vec<u8>>.Some(std.bytes.Bytes.into_vec(move b))
             } catch {
                 std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => .None,
+                // Hay uno demasiado grande con ese nombre: es otro.
+                std.sys.IoError { kind: std.sys.IoKind.Invalid, .. } => Option<Vec<u8>>.Some([]),
                 std.sys.IoError { kind, path } => fail std.sys.io(kind, path),
             }
         } else { taller.guardado.leer("$dir/$to")? }
