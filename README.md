@@ -40,8 +40,9 @@ y por ahora solo funciona en Windows.
   la que hay que editar.
 - **Aseprite:** el botón «Aseprite» de una tarjeta con imagen la abre ahí, y al guardarla la tarjeta se actualiza. Encuentra el de su
   instalador y el de Steam; si lo tienes en otra carpeta, pregunta una vez dónde está. Aseprite no viene con Lyrk.
-- **Modelos 3D:** un `.glb` gira dentro de su tarjeta, con la forma y el color de sus materiales. No muestra texturas ni animaciones,
-  ni abre mallas comprimidas. Entre imágenes y modelos caben 240 cuadros a la vez, unos seis modelos; los demás se ven quietos hasta que
+- **Modelos 3D:** un `.glb` gira dentro de su tarjeta con el color base y las texturas PNG o JPEG incluidas en el archivo.
+  Si falta una textura o supera los límites, se ve el color liso. No muestra animaciones ni abre mallas comprimidas.
+  Entre imágenes y modelos caben 240 cuadros a la vez, unos seis modelos; los demás se ven quietos hasta que
   haya lugar.
 - **Documentos:** una tarjeta puede llevar un archivo `.md` o `.txt`; muestra el principio y se actualiza igual que las imágenes.
   Entiende UTF-8, UTF-16 con marca y Windows-1252, y nunca cambia el archivo.

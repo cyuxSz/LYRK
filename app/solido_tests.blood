@@ -19,12 +19,84 @@ pub fn pack(json: str, data: Vec<u8>) -> Vec<u8> {
     out
 }
 
-/// Un cuadrado rojo de lado 2 frente a la cámara, con índices de 16 bits.
-pub fn square(node: str) -> Vec<u8> {
+priv fn square_data() -> Vec<u8> {
     let data: Vec<u8> = []
     for n in [-1.0f32, -1.0, 0.0, 1.0, -1.0, 0.0, 1.0, 1.0, 0.0, -1.0, 1.0, 0.0] { push(mut data, n.to_bits()) }
     for i in [0u8, 1u8, 2u8, 0u8, 2u8, 3u8] { data.push(i); data.push(0u8) }
+    data
+}
+
+/// Un cuadrado rojo de lado 2 frente a la cámara, con índices de 16 bits.
+pub fn square(node: str) -> Vec<u8> {
+    let data = square_data()
     pack("{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[$node],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1,\"material\":0}]}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,0,0,1]}}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\",\"min\":[-1,-1,0],\"max\":[1,1,0]},{\"bufferView\":1,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}],\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48},{\"buffer\":0,\"byteOffset\":48,\"byteLength\":12}],\"buffers\":[{\"byteLength\":60}]}", data)
+}
+
+struct Finish {
+    kind: u64 = 5126
+    moved: bool = false
+    bad: u32 = 0
+    factor: str = "[1,1,1,1]"
+    alpha: str = ""
+    wrap: u64 = 10497
+    link: str = ""
+    external: bool = false
+    layers: u64 = 1
+    shared: bool = false
+    behind: bool = false
+    mode: u64 = 4
+}
+
+/// El mismo cuadrado, con una o más capas de material.
+priv fn painted(pic: Vec<u8>, opt: Finish) -> Vec<u8> {
+    let data = square_data()
+    for n in [0u8, 1u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8] {
+        if opt.kind == 5126 {
+            let x = n.to_f32()
+            if opt.moved { x = if data.len() % 8 == 4 { x + 1.0 } else { x - 1.0 } }
+            push(mut data, if opt.bad != 0u32 { opt.bad } else { x.to_bits() })
+        } else {
+            let v: u8 = if n == 0u8 { 0u8 } else { 255u8 }
+            data.push(v)
+            if opt.kind == 5123 { data.push(v) }
+        }
+    }
+    let len = data.len() - 60
+    let norm = if opt.kind == 5126 { "false" } else { "true" }
+    let mime = if pic.len() > 0 && pic[0] == 255u8 { "image/jpeg" } else { "image/png" }
+    let views = "{\"byteLength\":48},{\"byteOffset\":48,\"byteLength\":12},{\"byteOffset\":60,\"byteLength\":$len}"
+    let (images, textures, materials, faces) = ("", "", "", "")
+    for i in 0..opt.layers {
+        let sep = if i == 0 { "" } else { "," }
+        if !opt.shared || i == 0 {
+            let at = data.len()
+            views = "$views,{\"byteOffset\":$at,\"byteLength\":${pic.len()}}"
+            data.push_bytes(pic.view_of())
+            while data.len() % 4 != 0 { data.push(0u8) }
+            let src = if opt.external { "\"uri\":\"otra.png\"" } else { "\"bufferView\":${3 + i}" }
+            images = "$images$sep{$src,\"mimeType\":\"$mime\"}"
+        }
+        let source: u64 = if opt.shared { 0 } else { i }
+        textures = "$textures$sep{\"source\":$source,\"sampler\":0}"
+        let link = if opt.link.len == 0 { "{\"index\":$i}" } else { opt.link.clone() }
+        materials = "$materials$sep{${opt.alpha}\"pbrMetallicRoughness\":{\"baseColorFactor\":${opt.factor},\"baseColorTexture\":$link}}"
+        faces = "$faces$sep{\"attributes\":{\"POSITION\":0,\"TEXCOORD_0\":2},\"indices\":1,\"material\":$i,\"mode\":${opt.mode}}"
+    }
+    if opt.behind {
+        materials = "$materials,{\"pbrMetallicRoughness\":{\"baseColorFactor\":[0,0,1,1]}}"
+        faces = "$faces,{\"attributes\":{\"POSITION\":0},\"indices\":1,\"material\":${opt.layers}}"
+    }
+    let uv = "{\"bufferView\":2,\"componentType\":${opt.kind},\"normalized\":$norm,\"count\":4,\"type\":\"VEC2\"}"
+    let access = "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"},$uv"
+    pack("{\"asset\":{\"version\":\"2.0\"},\"meshes\":[{\"primitives\":[$faces]}],\"materials\":[$materials],\"textures\":[$textures],\"samplers\":[{\"wrapS\":${opt.wrap},\"wrapT\":${opt.wrap}}],\"images\":[$images],\"accessors\":[$access],\"bufferViews\":[$views],\"buffers\":[{\"byteLength\":${data.len()}}]}", data)
+}
+
+priv fn png(w: u32, h: u32, move pixels: Vec<u8>) -> Vec<u8> {
+    try { image.png_encode(image.Image { w, h, pixels: move pixels })? } catch { _ => [] }
+}
+
+priv fn corners() -> Vec<u8> {
+    png(2u32, 2u32, [255u8, 0u8, 0u8, 255u8, 0u8, 255u8, 0u8, 255u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8, 0u8, 255u8])
 }
 
 priv fn covered(f: image.Image) -> u64 {
@@ -42,6 +114,124 @@ test "un cuadrado se lee, se ve de su color y de canto casi desaparece" {
     assert front.w == 160u32 && front.pixels.len() == 160 * 160 * 4
     assert front.pixels[mid] > 120u8 && front.pixels[mid + 1] == 0u8 && front.pixels[mid + 3] == 255u8 && front.pixels[3] == 0u8
     assert covered(front) > 8000 && covered(side) < covered(front) / 4
+    assert m.texture_bytes() == 0
+}
+
+priv fn colors(opt: Finish) -> Vec<str> {
+    let .Some(m) = taller.solido.read(painted(corners(), opt).view_of()) else { return [] }
+    let f = taller.solido.draw(m, 0)
+    let out: Vec<str> = []
+    for y in [50u64, 110u64] { for x in [50u64, 110u64] {
+        let i = (y * 160 + x) * 4
+        let (r, g, b) = (f.pixels[i], f.pixels[i + 1], f.pixels[i + 2])
+        if r > 120u8 && g == 0u8 && b == 0u8 { out.push("rojo") }
+        if g > 120u8 && r == 0u8 && b == 0u8 { out.push("verde") }
+        if b > 120u8 && r == 0u8 && g == 0u8 { out.push("azul") }
+        if r > 120u8 && g > 120u8 && b == 0u8 { out.push("amarillo") }
+    } }
+    out
+}
+
+test "la primera fila va arriba con coordenadas reales o enteras normalizadas" {
+    for kind in [5126u64, 5121u64, 5123u64] {
+        assert colors(Finish { kind }) == ["rojo", "verde", "azul", "amarillo"]
+    }
+}
+
+test "fuera de la imagen se repite, se toma el borde o se refleja" {
+    assert colors(Finish { moved: true }) == ["rojo", "verde", "azul", "amarillo"]
+    assert colors(Finish { moved: true, wrap: 33071 }) == ["verde", "verde", "verde", "verde"]
+    assert colors(Finish { moved: true, wrap: 33648 }) == ["amarillo", "azul", "verde", "rojo"]
+}
+
+test "el color multiplica la textura con la raíz del factor" {
+    let data = painted(corners(), Finish { factor: "[0.25,1,0,1]" })
+    let .Some(m) = taller.solido.read(data.view_of()) else { assert false; return }
+    let f = taller.solido.draw(m, 0)
+    let i = (110 * 160 + 110) * 4
+    let twice = 2 * f.pixels[i].to_u64()
+    assert twice > 120 && twice <= f.pixels[i + 1].to_u64() && twice + 1 >= f.pixels[i + 1].to_u64()
+    assert f.pixels[(50 * 160 + 50) * 4 + 1] == 0u8
+}
+
+test "la máscara deja ver el fondo y la mezcla se dibuja opaca" {
+    let pic = png(2u32, 1u32, [255u8, 0u8, 0u8, 127u8, 255u8, 0u8, 0u8, 128u8])
+    let mask = "\"alphaMode\":\"MASK\","
+    let left = (80 * 160 + 50) * 4
+    let right = (80 * 160 + 110) * 4
+    let .Some(m) = taller.solido.read(painted(pic, Finish { alpha: mask.clone() }).view_of()) else { assert false; return }
+    let f = taller.solido.draw(m, 0)
+    assert f.pixels[left + 3] == 0u8 && f.pixels[right + 3] == 255u8
+    let .Some(back) = taller.solido.read(painted(pic, Finish { alpha: mask.clone(), behind: true }).view_of()) else { assert false; return }
+    assert taller.solido.draw(back, 0).pixels[left + 2] > 120u8
+    let .Some(cut) = taller.solido.read(painted(pic, Finish { alpha: "$mask\"alphaCutoff\":0.6," }).view_of()) else { assert false; return }
+    assert covered(taller.solido.draw(cut, 0)) == 0
+    let clear = png(1u32, 1u32, [255u8, 0u8, 0u8, 0u8])
+    let .Some(blend) = taller.solido.read(painted(clear, Finish { alpha: "\"alphaMode\":\"BLEND\"," }).view_of()) else { assert false; return }
+    let opaque = taller.solido.draw(blend, 0)
+    assert opaque.pixels[left + 3] == 255u8 && opaque.pixels[left] > 120u8
+}
+
+priv fn flat(pic: Vec<u8>, opt: Finish) -> bool {
+    let data = painted(pic, Finish { factor: "[1,0,0,1]", ..opt.clone() })
+    let .Some(m) = taller.solido.read(data.view_of()) else { return false }
+    let .Some(plain) = taller.solido.read(square("{\"mesh\":0}").view_of()) else { return false }
+    m.texture_bytes() == 0 && taller.solido.draw(m, 0).pixels == taller.solido.draw(plain, 0).pixels
+}
+
+test "una textura o coordenadas que no sirven dejan el color liso" {
+    let pic = corners()
+    assert flat(pic, Finish { link: "{\"index\":8}" })
+    assert flat(pic, Finish { link: "{\"index\":-1}" })
+    assert flat(pic, Finish { link: "{\"index\":0,\"texCoord\":1}" })
+    assert flat(pic, Finish { external: true })
+    assert flat(pic, Finish { bad: 0x7fc00000u32 })
+    assert flat(pic, Finish { bad: 0x7f800000u32 })
+    let big = png(4097u32, 1u32, std.Vec.filled<u8>(4097 * 4, 255u8))
+    assert big.len() > 0 && flat(big, Finish {})
+    assert pic.len() > 12
+    let cut = pic.len() - 12
+    pic.truncate(cut)
+    assert flat(pic, Finish {})
+}
+
+test "al reducir a 256 el color transparente no mancha" {
+    let px: Vec<u8> = []
+    for _ in 0..256u64 { px.push_bytes([255u8, 0u8, 0u8, 255u8, 0u8, 255u8, 0u8, 0u8]) }
+    let data = painted(png(512u32, 1u32, move px), Finish {})
+    let .Some(m) = taller.solido.read(data.view_of()) else { assert false; return }
+    assert m.texture_bytes() == 256 * 4
+    let f = taller.solido.draw(m, 0)
+    let i = (80 * 160 + 80) * 4
+    assert f.pixels[i] > 120u8 && f.pixels[i + 1] == 0u8
+}
+
+test "un JPEG grande se abre reducido y las líneas no abren su textura" {
+    let pic = image.jpeg_encode(image.Image { w: 2048u32, h: 16u32, pixels: std.Vec.filled<u8>(2048 * 16 * 4, 255u8) }, 90u32)?
+    let .Some(m) = taller.solido.read(painted(pic, Finish {}).view_of()) else { assert false; return }
+    assert m.texture_bytes() == 256 * 2 * 4
+    let .Some(lines) = taller.solido.read(painted(pic, Finish { mode: 1, behind: true }).view_of()) else { assert false; return }
+    assert lines.triangles() == 2 && lines.texture_bytes() == 0
+}
+
+test "una imagen compartida cuenta una vez y diecisiete no pasan de cuatro megas" {
+    let pic = png(256u32, 256u32, std.Vec.filled<u8>(256 * 256 * 4, 255u8))
+    let .Some(one) = taller.solido.read(painted(pic, Finish { layers: 2, shared: true }).view_of()) else { assert false; return }
+    assert one.triangles() == 4 && one.texture_bytes() == 256 * 256 * 4
+    let .Some(many) = taller.solido.read(painted(pic, Finish { layers: 17 }).view_of()) else { assert false; return }
+    assert many.triangles() == 34 && many.texture_bytes() == 4 * 1024 * 1024
+}
+
+test "cortar o cambiar cualquier byte de un modelo con textura no rompe nada" {
+    let good = painted(png(1u32, 1u32, [255u8, 0u8, 0u8, 255u8]), Finish {})
+    let .Some(m) = taller.solido.read(good.view_of()) else { assert false; return }
+    assert m.texture_bytes() == 4
+    for i in 0..good.len() {
+        assert taller.solido.read(good.view_of()[0..i]) is .None
+        let bad = good.clone()
+        bad[i] = bad[i] ^ 85u8
+        if taller.solido.read(bad.view_of()) is .Some(changed) { assert changed.triangles() <= 2 }
+    }
 }
 
 /// Dos cuadrados juntos. Se dibujan primero todas las copias del izquierdo.

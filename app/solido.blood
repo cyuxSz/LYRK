@@ -1,10 +1,11 @@
 /// Modelos 3D en tarjetas: lee un GLB y dibuja una vuelta completa en cuadros, sin tarjeta gráfica ni ventana.
 /// Los cuadros giran después como cualquier hoja de sprites, así que tenerlo a la vista cuesta lo mismo que un sprite.
 ///
-/// Muestra la forma y el color de cada material. No lee texturas, huesos, animaciones ni mallas comprimidas.
+/// Muestra el color base y su textura PNG o JPEG incluida en el GLB. No lee huesos, animaciones ni mallas comprimidas.
 namespace taller.solido
 
 const NONE: u64 = 0xffffffff
+const UNREAD: u64 = 0xfffffffe
 pub const FRAMES: u64 = 36
 /// Lado de cada cuadro. Se dibuja al doble y se reduce para suavizar los bordes.
 pub const SIDE: u64 = 160
@@ -12,8 +13,29 @@ pub const MS: u64 = 100
 const MAX_BYTES: u64 = 67108864
 const MAX_TRIANGLES: u64 = 200000
 const MAX_VISITS: u64 = 20000
+const MAX_IMAGE: u64 = 4096
+const MAX_OPEN_PIXELS: u64 = 32000000
+const MAX_TEXTURE: u64 = 256
+const MAX_TEXTURE_BYTES: u64 = 4 * 1024 * 1024
 /// Hasta 128 barridos del cuadro al doble de tamaño, contando también los píxeles fuera de cada cara.
 const MAX_PIXELS: u64 = 128 * (SIDE * 2) * (SIDE * 2)
+
+/// Un dato mal escrito de una textura no invalida las demás ni la geometría.
+struct Loose<T> { value: T }
+impl<T: std.Json> std.Json for Loose<T> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.value, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Loose<T> fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Loose<T> fails { std.json.Bad } {
+        let start = at
+        let value: T = try { std.Json.from_json_at(bytes, mut at, depth)? } catch { _ => {
+            at = start
+            std.json.skip_value_at(bytes, mut at, depth)?
+            std.Json.absent()?
+        } }
+        Loose<T> { value: move value }
+    }
+    fn absent() -> Loose<T> fails { std.json.Bad } { Loose<T> { value: std.Json.absent()? } }
+}
 
 @derive(std.Json)
 struct Accessor {
@@ -23,6 +45,7 @@ struct Accessor {
     offset: u64 = 0
     @std.Json(rename: "componentType")
     kind: u64 = 0
+    normalized: bool = false
     count: u64 = 0
     @std.Json(rename: "type")
     shape: str = ""
@@ -41,20 +64,49 @@ struct Span {
 struct Attributes {
     @std.Json(rename: "POSITION")
     position: u64 = NONE
+    @std.Json(rename: "TEXCOORD_0")
+    uv: Loose<Option<u64>> = Loose<Option<u64>> { value: .None }
 }
 @derive(std.Json)
 struct Primitive { attributes: Attributes, indices: u64 = NONE, material: u64 = NONE, mode: u64 = 4 }
 @derive(std.Json)
 struct Shape { primitives: Vec<Primitive> = [] }
 @derive(std.Json)
+struct Binding {
+    index: u64 = NONE
+    @std.Json(rename: "texCoord")
+    set: u64 = 0
+}
+@derive(std.Json)
+struct Texture { source: u64 = NONE, sampler: Option<u64> = .None }
+@derive(std.Json, Copy)
+struct Sampler {
+    @std.Json(rename: "wrapS")
+    s: u64 = 10497
+    @std.Json(rename: "wrapT")
+    t: u64 = 10497
+}
+@derive(std.Json)
+struct Picture {
+    @std.Json(rename: "bufferView")
+    view_at: u64 = NONE
+    uri: Option<str> = .None
+}
+@derive(std.Json)
 struct Paint {
     @std.Json(rename: "baseColorFactor")
     color: Vec<f64> = []
+    @std.Json(rename: "baseColorTexture")
+    texture: Loose<Binding> = Loose<Binding> { value: Binding {} }
 }
 @derive(std.Json)
 struct Material {
     @std.Json(rename: "pbrMetallicRoughness")
     paint: Paint = Paint {}
+    @std.Json(rename: "alphaMode")
+    alpha: Loose<str> = Loose<str> { value: "" }
+    @std.Json(rename: "alphaCutoff")
+    cutoff: Loose<Option<f64>> = Loose<Option<f64>> { value: .None }
 }
 @derive(std.Json)
 struct Node { mesh: u64 = NONE, children: Vec<u64> = [], matrix: Vec<f64> = [], translation: Vec<f64> = [], rotation: Vec<f64> = [], scale: Vec<f64> = [] }
@@ -62,9 +114,12 @@ struct Node { mesh: u64 = NONE, children: Vec<u64> = [], matrix: Vec<f64> = [], 
 struct Scene { nodes: Vec<u64> = [] }
 @derive(std.Json)
 struct Root {
-    accessors: Vec<Accessor> = []
+    accessors: Vec<Loose<Accessor>> = []
     @std.Json(rename: "bufferViews")
-    spans: Vec<Span> = []
+    spans: Vec<Loose<Span>> = []
+    textures: Vec<Loose<Texture>> = []
+    samplers: Vec<Loose<Sampler>> = []
+    images: Vec<Loose<Picture>> = []
     meshes: Vec<Shape> = []
     materials: Vec<Material> = []
     nodes: Vec<Node> = []
@@ -75,10 +130,26 @@ struct Root {
 @derive(Copy)
 struct P3 { x: f32, y: f32, z: f32 }
 
-/// Tres puntos por triángulo y un color por triángulo, de 0 a 255.
-pub struct Model { points: Vec<P3> = [], inks: Vec<[f32; 3]> = [] }
+@derive(Copy)
+struct UV { u: f32 = 0.0, v: f32 = 0.0 }
+@derive(Copy)
+struct Face { triangle: u64, uv: [UV; 3], picture: u64, wrap: Sampler, cutoff: f32 }
+
+/// Solo las caras con textura llevan coordenadas, en el orden en que se dibujan.
+pub struct Model {
+    points: Vec<P3> = []
+    inks: Vec<[f32; 3]> = []
+    faces: Vec<Face> = []
+    pictures: Vec<image.Image> = []
+}
 
 pub fn Model.triangles(m: Model) -> u64 { m.inks.len() }
+
+pub fn Model.texture_bytes(m: Model) -> u64 {
+    let size: u64 = 0
+    for p in m.pictures { size += p.pixels.len() }
+    size
+}
 
 /// Renglones de una transformación: tres de cuatro números.
 @derive(Copy)
@@ -126,25 +197,134 @@ priv fn word(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 
 /// Dónde empieza un bloque de `count` datos de `size` bytes y cada cuánto se repite; `None` si se sale del archivo.
 priv fn Root.block(r: Root, b: [u8], a: Accessor, size: u64) -> Option<(u64, u64)> {
     if a.view_at >= r.spans.len() || a.count == 0 || a.count > MAX_BYTES { return .None }
-    let s = r.spans[a.view_at]
+    let s = r.spans[a.view_at].value
     let step = if s.stride == 0 { size } else { s.stride }
     if s.buffer != 0 || s.offset > b.len || s.len > b.len - s.offset || a.offset > s.len || step > 4096 || step < size { return .None }
     if (a.count - 1) * step + size > s.len - a.offset { return .None }
     .Some((s.offset + a.offset, step))
 }
 
+/// El color de cada muestra pesa según su opacidad.
+priv fn shrink(full: image.Image, w: u64, h: u64) -> image.Image {
+    let (width, height) = (full.w.to_u64(), full.h.to_u64())
+    let pixels = std.Vec.with_capacity<u8>(w * h * 4)
+    if w == width && h == height {
+        pixels.push_bytes(full.pixels.view_of())
+        return image.Image { w: full.w, h: full.h, pixels: move pixels }
+    }
+    for y in 0..h {
+        let (top, bottom) = (y * height / h, (y + 1) * height / h)
+        for x in 0..w {
+            let (left, right) = (x * width / w, (x + 1) * width / w)
+            let (red, green, blue, alpha) = (0u64, 0u64, 0u64, 0u64)
+            for j in top..bottom { for i in left..right {
+                let at = (j * width + i) * 4
+                let a = full.pixels[at + 3].to_u64()
+                red += full.pixels[at].to_u64() * a
+                green += full.pixels[at + 1].to_u64() * a
+                blue += full.pixels[at + 2].to_u64() * a
+                alpha += a
+            } }
+            let weight: u64 = if alpha == 0 { 1 } else { alpha }
+            let count = (bottom - top) * (right - left)
+            pixels.push((red / weight).to_u8())
+            pixels.push((green / weight).to_u8())
+            pixels.push((blue / weight).to_u8())
+            pixels.push(((alpha + count / 2) / count).to_u8())
+        }
+    }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }
+}
+
+struct Cache { slots: Vec<u64>, opened: u64 = 0, saved: u64 = 0 }
+
+priv fn Cache.load(mut cache: Cache, bytes: [u8]) -> Option<image.Image> {
+    if bytes.len < 2 || (bytes[0] != 0x89u8 && bytes[0] != 0xffu8) { return .None }
+    let caps = image.Caps { max_pixels: MAX_IMAGE * MAX_IMAGE }
+    let .Some(head) = image.probe(bytes, caps) else { return .None }
+    if head.format != .Png && head.format != .Jpeg { return .None }
+    let (width, height) = (head.w.to_u64(), head.h.to_u64())
+    let side = if width > height { width } else { height }
+    if width == 0 || height == 0 || side > MAX_IMAGE || width * height > MAX_OPEN_PIXELS - cache.opened { return .None }
+    let w = if side > MAX_TEXTURE { (width * MAX_TEXTURE + side - 1) / side } else { width }
+    let h = if side > MAX_TEXTURE { (height * MAX_TEXTURE + side - 1) / side } else { height }
+    if w * h * 4 > MAX_TEXTURE_BYTES - cache.saved { return .None }
+    // También cuenta el trabajo de abrir una imagen que luego resulta dañada.
+    cache.opened += width * height
+    let full = try {
+        if head.format == .Jpeg {
+            let scale: u32 = if side >= MAX_TEXTURE * 8 { 1 } else if side >= MAX_TEXTURE * 4 { 2 } else if side >= MAX_TEXTURE * 2 { 4 } else { 8 }
+            image.jpeg_decode_with(bytes, caps, image.JpegOptions { scale })?
+        } else { image.decode(bytes, caps)? }
+    } catch { _ => return .None }
+    if full.w.to_u64() < w || full.h.to_u64() < h { return .None }
+    cache.saved += w * h * 4
+    .Some(shrink(full, w, h))
+}
+
+/// Guarda también los fallos para no volver a abrir la misma imagen.
+priv fn Root.picture(r: Root, b: [u8], source: u64, mut cache: Cache, mut out: Model) -> u64 {
+    if source >= r.images.len() { return NONE }
+    if cache.slots[source] != UNREAD { return cache.slots[source] }
+    cache.slots[source] = NONE
+    let pic = r.images[source].value
+    if pic.uri is .Some(_) || pic.view_at >= r.spans.len() { return NONE }
+    let s = r.spans[pic.view_at].value
+    if s.buffer != 0 || s.offset > b.len || s.len > b.len - s.offset { return NONE }
+    let loaded = cache.load(b[s.offset..s.offset + s.len])
+    let .Some(small) = move loaded else { return NONE }
+    cache.slots[source] = out.pictures.len()
+    out.pictures.push(move small)
+    cache.slots[source]
+}
+
+@derive(Copy)
+struct Mapping { at: u64, step: u64, size: u64, source: u64, wrap: Sampler, cutoff: f32 }
+
+priv fn Root.mapping(r: Root, b: [u8], p: Primitive, count: u64) -> Option<Mapping> {
+    let .Some(index) = p.attributes.uv.value else { return .None }
+    if index >= r.accessors.len() || p.material >= r.materials.len() { return .None }
+    let mat = r.materials[p.material]
+    let link = mat.paint.texture.value
+    if link.set != 0 || link.index >= r.textures.len() { return .None }
+    let texture = r.textures[link.index].value
+    if texture.source >= r.images.len() { return .None }
+    let wrap = Sampler {}
+    if texture.sampler is .Some(i) {
+        if i >= r.samplers.len() { return .None }
+        wrap = r.samplers[i].value
+    }
+    let a = r.accessors[index].value
+    if a.shape != "VEC2" || a.count != count { return .None }
+    let size: u64 = if a.kind == 5126 && !a.normalized { 4 } else if a.kind == 5123 && a.normalized { 2 } else if a.kind == 5121 && a.normalized { 1 } else { return .None }
+    let .Some((at, step)) = r.block(b, a, size * 2) else { return .None }
+    let cutoff: f32 = 0.0
+    if mat.alpha.value == "MASK" {
+        let limit = mat.cutoff.value ?? 0.5f64
+        let alpha: f64 = if mat.paint.color.len() >= 4 { mat.paint.color[3] } else { 1.0 }
+        if limit > 0.0 { cutoff = if limit > alpha { 256.0 } else { (limit / alpha * 255.0).to_f32() } }
+    }
+    .Some(Mapping { at, step, size, source: texture.source, wrap, cutoff })
+}
+
+priv fn coord(b: [u8], at: u64, size: u64) -> f32 {
+    if size == 4 { std.f32.from_bits(word(b, at)) }
+    else if size == 2 { (b[at].to_u64() | (b[at + 1].to_u64() << 8)).to_f32() / 65535.0 }
+    else { b[at].to_f32() / 255.0 }
+}
+
 /// Suma los triángulos de una malla ya puesta en su lugar. `false` si algo no cuadra o son demasiados.
-priv fn Root.add(r: Root, b: [u8], shape: Shape, place: Move, mut out: Model) -> bool {
+priv fn Root.add(r: Root, b: [u8], shape: Shape, place: Move, mut out: Model, mut cache: Cache) -> bool {
     for p in shape.primitives {
         // Puntos y líneas no se dibujan.
         if p.mode != 4 { continue }
         if p.attributes.position >= r.accessors.len() { return false }
-        let a = r.accessors[p.attributes.position].clone()
+        let a = r.accessors[p.attributes.position].value.clone()
         if a.kind != 5126 || a.shape != "VEC3" { return false }
         let .Some((from, step)) = r.block(b, a, 12) else { return false }
         let ink: [f32; 3] = [200.0, 200.0, 205.0]
         if p.material < r.materials.len() {
-            let c = r.materials[p.material].paint.color.clone()
+            let c = r.materials[p.material].paint.color
             // El archivo guarda luz; la pantalla quiere su raíz, aproximada con 2.
             if c.len() >= 3 { for k in 0..3u64 { ink[k] = std.f32.sqrt(unit(c[k].to_f32())) * 255.0 } }
         }
@@ -152,7 +332,7 @@ priv fn Root.add(r: Root, b: [u8], shape: Shape, place: Move, mut out: Model) ->
         let total = a.count
         if p.indices != NONE {
             if p.indices >= r.accessors.len() { return false }
-            let i = r.accessors[p.indices].clone()
+            let i = r.accessors[p.indices].value.clone()
             let size: u64 = if i.kind == 5125 { 4 } else if i.kind == 5123 { 2 } else if i.kind == 5121 { 1 } else { 0 }
             if size == 0 { return false }
             let .Some((at, gap)) = r.block(b, i, size) else { return false }
@@ -160,7 +340,11 @@ priv fn Root.add(r: Root, b: [u8], shape: Shape, place: Move, mut out: Model) ->
             total = i.count
         }
         if out.inks.len() + total / 3 > MAX_TRIANGLES { return false }
+        let mapping = r.mapping(b, p, a.count)
+        let picture = UNREAD
         for t in 0..total / 3 {
+            let uv: [UV; 3] = [UV {}; 3]
+            let valid = true
             for k in 0..3u64 {
                 let n = t * 3 + k
                 if list is .Some((at, gap, size)) {
@@ -171,14 +355,42 @@ priv fn Root.add(r: Root, b: [u8], shape: Shape, place: Move, mut out: Model) ->
                 let q = from + n * step
                 let raw = P3 { x: std.f32.from_bits(word(b, q)), y: std.f32.from_bits(word(b, q + 4)), z: std.f32.from_bits(word(b, q + 8)) }
                 out.points.push(place.point(raw))
+                if mapping is .Some(map) {
+                    let pos = map.at + n * map.step
+                    let (u, v) = (coord(b, pos, map.size), coord(b, pos + map.size, map.size))
+                    if !(std.f32.abs(u) < 1000000000.0 && std.f32.abs(v) < 1000000000.0) { valid = false }
+                    uv[k] = UV { u, v }
+                }
             }
-            out.inks.push(ink)
+            let tint = ink
+            if valid && mapping is .Some(map) {
+                if picture == UNREAD { picture = r.picture(b, map.source, mut cache, mut out) }
+                if picture < out.pictures.len() {
+                    if r.materials[p.material].paint.color.len() < 3 { tint = [255.0f32, 255.0, 255.0] }
+                    out.faces.push(Face { triangle: out.inks.len(), uv, picture, wrap: map.wrap, cutoff: map.cutoff })
+                }
+            }
+            out.inks.push(tint)
         }
     }
     true
 }
 
 priv fn unit(v: f32) -> f32 { if v > 0.0 { if v < 1.0 { v } else { 1.0 } } else { 0.0 } }
+
+@inline
+priv fn sample(v: f32, size: u64, wrap: u64) -> u64 {
+    let t = v
+    if v < 0.0 || v >= 1.0 {
+        if wrap == 33071 { return if v < 0.0 { 0u64 } else { size - 1 } }
+        if wrap == 33648 {
+            t = v - 2.0 * std.f32.floor(v * 0.5)
+            if t > 1.0 { t = 2.0 - t }
+        } else { t = v - std.f32.floor(v) }
+    }
+    let i = (unit(t) * size.to_f32()).to_u64()
+    if i < size { i } else { size - 1 }
+}
 
 /// El modelo de un GLB, o `None` si está dañado, es demasiado grande o usa algo que aquí no se lee.
 pub fn read(b: [u8]) -> Option<Model> {
@@ -192,10 +404,11 @@ pub fn read(b: [u8]) -> Option<Model> {
     if size > b.len - at - 8 { return .None }
     let data = b[at + 8..at + 8 + size]
     let out = Model {}
+    let cache = Cache { slots: std.Vec.filled<u64>(r.images.len(), UNREAD) }
     let todo: Vec<(u64, Move)> = []
     if r.scene < r.scenes.len() { for n in r.scenes[r.scene].nodes { todo.push((n, STILL)) } }
     // Sin escena se muestran las mallas como vienen.
-    else { for m in r.meshes { if !r.add(data, m, STILL, mut out) { return .None } } }
+    else { for m in r.meshes { if !r.add(data, m, STILL, mut out, mut cache) { return .None } } }
     let visits: u64 = 0
     while todo.len() > 0 {
         let (n, up) = try { todo.pop()? } catch { _ => break }
@@ -205,7 +418,7 @@ pub fn read(b: [u8]) -> Option<Model> {
         if n >= r.nodes.len() || visits + todo.len() + r.nodes[n].children.len() > MAX_VISITS { return .None }
         let node = r.nodes[n].clone()
         let place = up.after(node.place())
-        if node.mesh != NONE { if node.mesh >= r.meshes.len() || !r.add(data, r.meshes[node.mesh], place, mut out) { return .None } }
+        if node.mesh != NONE { if node.mesh >= r.meshes.len() || !r.add(data, r.meshes[node.mesh], place, mut out, mut cache) { return .None } }
         for c in node.children { todo.push((c, place)) }
     }
     if out.inks.len() == 0 { return .None }
@@ -250,7 +463,10 @@ pub fn draw(m: Model, n: u64) -> image.Image {
     let depth = std.Vec.filled<f32>(big * big, -1000000.0f32)
     let color = std.Vec.filled<[u8; 3]>(big * big, [0u8, 0u8, 0u8])
     let remaining = MAX_PIXELS
+    let next: u64 = 0
     for i in 0..m.inks.len() {
+        let textured = next < m.faces.len() && m.faces[next].triangle == i
+        if textured { next += 1 }
         let (p, q, r) = (seen[i * 3], seen[i * 3 + 1], seen[i * 3 + 2])
         let area = (q.x - p.x) * (r.y - p.y) - (r.x - p.x) * (q.y - p.y)
         if std.f32.abs(area) < 0.0001 { continue }
@@ -263,7 +479,6 @@ pub fn draw(m: Model, n: u64) -> image.Image {
         // Luz desde arriba a la izquierda y de frente.
         let light = (0.0 - nx * 0.4 - ny * 0.6 + nz * 0.69) * face / size
         let tone = 0.35 + 0.65 * unit(light)
-        let ink = [(m.inks[i][0] * tone).to_u8(), (m.inks[i][1] * tone).to_u8(), (m.inks[i][2] * tone).to_u8()]
         let (x0, x1) = span(p.x, q.x, r.x, big)
         let (y0, y1) = span(p.y, q.y, r.y, big)
         if x0 >= x1 || y0 >= y1 { continue }
@@ -271,6 +486,38 @@ pub fn draw(m: Model, n: u64) -> image.Image {
         let pixels = (x1 - x0) * (y1 - y0)
         if pixels > remaining { break }
         remaining -= pixels
+        if textured {
+            let f = m.faces[next - 1]
+            let pic = m.pictures[f.picture]
+            let (w, h) = (pic.w.to_u64(), pic.h.to_u64())
+            let (u, v) = (f.uv[2].u, f.uv[2].v)
+            let (ua, ub, va, vb) = (f.uv[0].u - u, f.uv[1].u - u, f.uv[0].v - v, f.uv[1].v - v)
+            let k = tone / 255.0
+            let (red, green, blue) = (k * m.inks[i][0], k * m.inks[i][1], k * m.inks[i][2])
+            let inv = 1.0 / area
+            for y in y0..y1 {
+                let fy = y.to_f32() + 0.5
+                let (py, qy, ry) = (p.y - fy, q.y - fy, r.y - fy)
+                for x in x0..x1 {
+                    let fx = x.to_f32() + 0.5
+                    let a = ((q.x - fx) * ry - (r.x - fx) * qy) * inv
+                    let b = ((r.x - fx) * py - (p.x - fx) * ry) * inv
+                    let g = 1.0 - a - b
+                    if a < 0.0 || b < 0.0 || g < 0.0 { continue }
+                    let z = p.z * a + q.z * b + r.z * g
+                    let at = y * big + x
+                    if z <= depth[at] { continue }
+                    let col = sample(u + a * ua + b * ub, w, f.wrap.s)
+                    let row = sample(v + a * va + b * vb, h, f.wrap.t)
+                    let pos = (row * w + col) * 4
+                    if pic.pixels[pos + 3].to_f32() < f.cutoff { continue }
+                    depth[at] = z
+                    color[at] = [(pic.pixels[pos].to_f32() * red).to_u8(), (pic.pixels[pos + 1].to_f32() * green).to_u8(), (pic.pixels[pos + 2].to_f32() * blue).to_u8()]
+                }
+            }
+            continue
+        }
+        let ink = [(m.inks[i][0] * tone).to_u8(), (m.inks[i][1] * tone).to_u8(), (m.inks[i][2] * tone).to_u8()]
         for y in y0..y1 { for x in x0..x1 {
             let (fx, fy) = (x.to_f32() + 0.5, y.to_f32() + 0.5)
             let a = ((q.x - fx) * (r.y - fy) - (r.x - fx) * (q.y - fy)) / area
@@ -311,9 +558,22 @@ priv fn dot(i: u64, j: u64, n: u64) -> P3 {
 }
 
 /// Una esfera de `n` por `n` caras, para medir.
-pub fn ball(n: u64) -> Model {
+pub fn ball(n: u64, textured: bool = false) -> Model {
     let out = Model {}
+    if textured {
+        let pixels = std.Vec.filled<u8>(MAX_TEXTURE * MAX_TEXTURE * 4, 255u8)
+        for i in 0..MAX_TEXTURE * MAX_TEXTURE { pixels[i * 4] = (i % MAX_TEXTURE).to_u8() }
+        out.pictures.push(image.Image { w: MAX_TEXTURE.to_u32(), h: MAX_TEXTURE.to_u32(), pixels: move pixels })
+    }
     for i in 0..n { for j in 0..n {
+        if textured {
+            let (u, v) = (j.to_f32() / n.to_f32(), i.to_f32() / n.to_f32())
+            let (right, bottom) = ((j + 1).to_f32() / n.to_f32(), (i + 1).to_f32() / n.to_f32())
+            let a = UV { u, v }
+            let c = UV { u: right, v: bottom }
+            out.faces.push(Face { triangle: out.inks.len(), picture: 0, wrap: Sampler {}, cutoff: 0.0, uv: [a, UV { u, v: bottom }, c] })
+            out.faces.push(Face { triangle: out.inks.len() + 1, picture: 0, wrap: Sampler {}, cutoff: 0.0, uv: [a, c, UV { u: right, v }] })
+        }
         for p in [dot(i, j, n), dot(i + 1, j, n), dot(i + 1, j + 1, n), dot(i, j, n), dot(i + 1, j + 1, n), dot(i, j + 1, n)] { out.points.push(p) }
         for _ in 0..2u64 { out.inks.push([200.0f32, 200.0, 205.0]) }
     } }
