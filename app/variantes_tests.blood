@@ -402,9 +402,12 @@ test "en un disco sin turnos también se crean variantes, y ninguna pisa a otra"
 }
 
 /// Otra ventana crea su archivo justo después de mirar si el nombre estaba libre.
-priv layer MiradaVieja: std.sys.Fs needs { std.sys.Fs } {
+priv layer MiradaVieja(to: str): std.sys.Fs needs { std.sys.Fs } {
     fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
-    fn exists(_path: str) -> bool fails { std.sys.IoError } { false }
+    fn exists(path: str) -> bool fails { std.sys.IoError } {
+        if path == to { return false }
+        std.sys.Fs.exists(path)?
+    }
     ..
 }
 
@@ -415,8 +418,84 @@ test "sin turnos, dos ventanas a la vez no crean la misma variante" {
             assert taller.variantes.create("d/a.json", "Final", doc("Mía")) == ""
             let to = taller.variantes.file("d/a.json", "Final")
             let was = std.sys.Fs.read(to)?
-            provide { MiradaVieja } { assert taller.variantes.create("d/a.json", "Final", doc("Otra")) == "ya hay una variante con ese nombre" }
+            provide { MiradaVieja(to) } { assert taller.variantes.create("d/a.json", "Final", doc("Otra")) == "ya hay una variante con ese nombre" }
             assert std.sys.Fs.read(to)? == was
+        }
+    }
+}
+
+test "sin turnos, si otra ventana tomó el nombre, el lienzo o su única copia vuelven con su historial y otro nombre" {
+    for solo_copia in [false, true] {
+        provide { std.sys.MemFs } {
+            provide { SinTurnos } {
+                let at = taller.variantes.file(MAIN, "Final")
+                let next = taller.variantes.file(MAIN, "Final 2")
+                assert taller.variantes.create(MAIN, "Final", doc("Antes")) == ""
+                let copia = std.bytes.of_str(doc("Copia").to_json())
+                std.sys.Fs.write_atomic("$at.bak", copia.view_of())?
+                if solo_copia { std.sys.Fs.remove(at)? }
+                let past = taller.pasado.folder(at)
+                std.sys.Fs.make_dir_all(past)?
+                std.sys.Fs.write("$past/paso", [7u8])?
+                let d = taller.variantes.drop(MAIN, "Final")?
+                assert taller.variantes.create(MAIN, "Final", doc("Otra")) == ""
+                provide { MiradaVieja(at) } { assert taller.variantes.bring_back(d)? == "Final 2" }
+                assert read(at)? == "Otra" && !std.sys.Fs.exists("$at.bak")? && !std.sys.Fs.exists(past)?
+                assert read(next)? == (if solo_copia { "Copia" } else { "Antes" })
+                assert std.sys.Fs.exists("$next.bak")? != solo_copia && std.sys.Fs.read("${taller.pasado.folder(next)}/paso")? == [7u8]
+                assert !taller.variantes.kept(d)
+            }
+        }
+    }
+}
+
+/// Desde que aparece el nombre ya no se puede renombrar ni borrar nada.
+priv layer Corte(to: str): std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn rename_os(from: std.path.OsPath, dest: std.path.OsPath) fails { std.sys.IoError } {
+        if std.sys.Fs.exists(to)? { fail std.sys.io_of(std.os.EIO, to) }
+        std.sys.Fs.rename_os(from, dest)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        if std.sys.Fs.exists(to)? { fail std.sys.io_of(std.os.EIO, to) }
+        std.sys.Fs.remove(path)?
+    }
+    fn remove_os(path: std.path.OsPath) fails { std.sys.IoError } {
+        if std.sys.Fs.exists(to)? { fail std.sys.io_of(std.os.EIO, to) }
+        std.sys.Fs.remove_os(path)?
+    }
+    ..
+}
+
+test "un corte al crear una variante nunca deja su nombre vacío si hay enlaces" {
+    provide { std.sys.MemFs } {
+        let to = taller.variantes.file(MAIN, "Final")
+        let d = doc("Completo")
+        let error = ""
+        provide { Corte(to) } { error = taller.variantes.create(MAIN, "Final", d) }
+        assert error == "" && std.text.from_utf8_lossy(std.sys.Fs.read(to)?.view_of()) == d.to_json()
+    }
+}
+
+priv layer SinEnlaces: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn link_os(_from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        fail std.sys.io_of(std.os.ENOTSUP, to.display_safe())
+    }
+    ..
+}
+
+test "sin enlaces se puede crear, borrar y traer de vuelta sin pisar a otra ventana" {
+    provide { std.sys.MemFs } {
+        provide { SinEnlaces } {
+            let at = taller.variantes.file(MAIN, "Final")
+            assert taller.variantes.create(MAIN, "Final", doc("Antes")) == ""
+            let d = taller.variantes.drop(MAIN, "Final")?
+            assert !std.sys.Fs.exists(at)? && taller.variantes.kept(d)
+            assert taller.variantes.create(MAIN, "Final", doc("Otra")) == ""
+            provide { MiradaVieja(at) } { assert taller.variantes.bring_back(d)? == "Final 2" }
+            assert read(at)? == "Otra" && read(taller.variantes.file(MAIN, "Final 2"))? == "Antes"
+            assert !taller.variantes.kept(d)
         }
     }
 }
