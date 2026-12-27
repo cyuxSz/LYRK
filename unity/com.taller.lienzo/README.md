@@ -48,7 +48,7 @@ string dice = lienzo.Texto(tarjeta);      // o lienzo.Titulo(tarjeta)
 
 Lo que falta por traducir sale en el original. El texto de las opciones de `Abiertas` ya viene en ese idioma; `tarjeta.titulo` y
 `tarjeta.texto` siempre son el original. Si un texto cambió después de traducirlo, su `estado` dice `cambió` y se usa la traducción que
-hay; borra ese estado cuando la revises. El apóstrofo antes de `-`, `=`, `+` o `@` evita que Excel lo tome como fórmula; no sale en el juego.
+hay; borra ese estado cuando la revises. Para quitar las traducciones, borra la tabla también en Unity. El apóstrofo antes de `-`, `=`, `+` o `@` evita que Excel lo tome como fórmula; no sale en el juego.
 
 ## Archivos
 - `lienzo.json`: `formato`, `tarjetas` (`id`, `kind`, `title`, `body`, `x`, `y`, `sheet`, `needs`, `sets`…), `cables` (`a`, `b`) y `siguiente`.

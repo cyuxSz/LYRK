@@ -32,7 +32,7 @@ priv fn plain(move value: str) -> str {
 priv fn header(row: Vec<str>) -> bool {
     if row.len() < 5 || row[0] != "clave" || row[1] != "quien" || row[2] != "original" || row[3] != "estado" { return false }
     let seen = std.Set.new<str>()
-    for name in row { if std.text.trim(name).len == 0 || !seen.insert(name.clone()) { return false } }
+    for name in row { if std.text.trim(name).len == 0 || !seen.insert(std.text.lower(std.text.trim(name))) { return false } }
     true
 }
 
@@ -57,7 +57,7 @@ pub fn read(data: [u8]) -> Option<Table> {
     loop {
         let got = try { cur.next_record(data, opts, mut rec)? } catch { _ => return .None }
         if got is .None { break }
-        if cells + rec.len() > MAX_CELLS || (cells > 0 && rec.len() != table.head.len()) { return .None }
+        if cells + rec.len() > MAX_CELLS || (cells > 0 && rec.len() > table.head.len()) { return .None }
         let row: Vec<str> = []
         for i in 0..rec.len() {
             let s = if old { taller.letras.windows_1252(rec.field(i)) } else { std.text.from_utf8_lossy(rec.field(i)) }
@@ -70,7 +70,8 @@ pub fn read(data: [u8]) -> Option<Table> {
             cells += rec.len()
         } else {
             cells += rec.len()
-            // Excel puede dejar filas vacías al final.
+            // Excel puede quitar las últimas celdas de una fila si están vacías, y dejar filas vacías al final.
+            while row.len() < table.head.len() { row.push("") }
             if std.text.trim(row[0]).len == 0 {
                 let blank_row = true
                 for s in row { if std.text.trim(s).len > 0 { blank_row = false; break } }
@@ -114,7 +115,8 @@ priv fn Export.add(mut out: Export, mut table: Table, key: str, who: str, origin
     let changed = false
     let row: Vec<str> = []
     if move was is .Some(before) {
-        changed = before[2] != original || before[3] == "cambió"
+        // Sin ninguna traducción no hay nada que revisar: solo falta.
+        for i in 4..before.len() { if before[i].len > 0 { changed = before[2] != original || before[3] == "cambió"; break } }
         row = move before
     } else {
         row = std.Vec.filled<str>(table.head.len(), "")

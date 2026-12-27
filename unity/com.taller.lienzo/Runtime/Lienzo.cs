@@ -94,7 +94,7 @@ namespace Taller
 
         string Traducir(int id, bool titulo, string original)
         {
-            if (string.IsNullOrEmpty(Idioma)) return original;
+            if (string.IsNullOrEmpty(Idioma) || string.IsNullOrEmpty(original)) return original;
             int n = idiomas.FindIndex(i => string.Equals(i, Idioma, StringComparison.OrdinalIgnoreCase));
             if (n < 0) return original;
             if (porTexto == null)
@@ -202,6 +202,8 @@ namespace Taller
             var filas = Tabla.Leer(csv);
             if (filas.Count == 0 || filas[0].Count < 4 || filas[0][0] != "clave" || filas[0][3] != "estado") throw new FormatException("La tabla de textos no tiene las columnas de LYRK.");
             var nuevos = filas[0].GetRange(4, filas[0].Count - 4).ConvertAll(i => i.Trim());
+            if (new HashSet<string>(nuevos, StringComparer.OrdinalIgnoreCase).Count < nuevos.Count) throw new FormatException("La tabla de textos tiene un idioma repetido.");
+            var vistas = new HashSet<string>();
             var lista = new List<Traduccion>();
             for (int f = 1; f < filas.Count; f++)
             {
@@ -210,6 +212,8 @@ namespace Taller
                 var clave = fila[0].Split('.');
                 if (clave.Length != 2 || !int.TryParse(clave[0], out int id) || clave[1] is not ("titulo" or "texto"))
                     throw new FormatException($"La fila {f + 1} de la tabla de textos no tiene una clave de LYRK.");
+                if (!vistas.Add(fila[0]) || fila.Count > filas[0].Count) throw new FormatException($"La fila {f + 1} de la tabla de textos está repetida o le sobran columnas.");
+                // Excel puede quitar las últimas celdas de una fila si están vacías.
                 var textos = new string[nuevos.Count];
                 for (int i = 0; i < textos.Length; i++) textos[i] = i + 4 < fila.Count ? fila[i + 4] : "";
                 if (Array.Exists(textos, t => t.Length > 0)) lista.Add(new Traduccion { id = id, titulo = clave[1] == "titulo", textos = textos });

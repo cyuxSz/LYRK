@@ -89,6 +89,10 @@ namespace Taller.Tests
                 Assert.AreEqual("Yes", a[0].texto);
                 Assert.AreEqual("No", a[1].texto);
                 Assert.AreEqual("Sí", l.Buscar(3).salidas[0].texto);
+                // Un texto que ya se vació no saca su traducción vieja.
+                l.Buscar(2).texto = "";
+                Assert.AreEqual("", l.Texto(l.Buscar(2)));
+                l.Buscar(2).texto = "Hola.";
                 Lienzo.Idioma = "fr";
                 Assert.AreEqual("Amarie", l.Titulo(l.Buscar(1)));
                 Lienzo.Idioma = "xx";
@@ -108,7 +112,8 @@ namespace Taller.Tests
             l.LeerTextos(ImportadorLienzo.Decodificar(datos));
             try { Lienzo.Idioma = "fr"; Assert.AreEqual("Café €", l.Titulo(l.Buscar(2))); }
             finally { Lienzo.Idioma = ""; }
-            foreach (string mala in new[] { "", "hola", "clave,quien,original,estado,en\r\n2.titulo,,\"a", "clave,quien,original,estado,en\r\nx.titulo,,a,,b\r\n" })
+            foreach (string mala in new[] { "", "hola", "clave,quien,original,estado,en\r\n2.titulo,,\"a", "clave,quien,original,estado,en\r\nx.titulo,,a,,b\r\n",
+                "clave,quien,original,estado,en\r\n2.titulo,,a,,\"b\" c\r\n", "clave,quien,original,estado,en\r\n2.titulo,,a,,b\r\n2.titulo,,a,,c\r\n", "clave,quien,original,estado,en,EN\r\n" })
                 Assert.Throws<FormatException>(() => l.LeerTextos(mala));
             Assert.AreEqual(1, l.Idiomas.Count);
         }

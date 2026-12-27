@@ -52,6 +52,16 @@ test "las traducciones se conservan, y se señala lo que cambió o ya no está" 
     assert std.text.contains(table(d, next), "4.titulo,,Irse,,Leave\r\n")
 }
 
+test "cambiar un texto que nadie ha traducido solo dice que falta" {
+    let d = story()
+    let first = table(d, "")
+    let c = d.cards[1].clone()
+    d.edit(taller.modelo.Card { title: "Bienvenida", ..c }, false)
+    assert std.text.contains(table(d, first), "2.titulo,Amarie,Bienvenida,falta,\r\n")
+    // Excel quita las celdas vacías del final.
+    assert table(d, std.text.replace(first, "falta,\r\n", "falta\r\n")) == table(d, "")
+}
+
 test "las columnas que agrega la persona se quedan en su orden" {
     let more = "clave,quien,original,estado,fr,en,notas\r\n3.titulo,,La puerta,,La porte,The door,ojo\r\n"
     let out = table(story(), more)
@@ -75,18 +85,18 @@ test "lo que Excel guarda en español también se lee" {
 }
 
 test "los comienzos de fórmula van con apóstrofo y regresan igual" {
-    for s in ["=1+1", "- Hola", "+5", "@ana", "'comillas'", "''", " =x", "'- ya", "normal", "a'b", "a-b"] {
+    for (s, mark) in [("=1+1", "'"), ("- Hola", "'"), ("+5", "'"), ("@ana", "'"), ("'comillas'", "'"), ("''", "'"), (" =x", "'"), ("'- ya", "'"), ("normal", ""), ("a'b", ""), ("a-b", "")] {
         let d = taller.modelo.Doc.new()
         let _ = d.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: s.clone(), body: "", kind: "dialogo" }, 0)
         let first = table(d, "")
         // Si no regresara igual, el original contaría como cambiado.
-        assert first.len > 0 && table(d, first) == first
+        assert std.text.contains(first, "1.titulo,,$mark$s,falta,\r\n") && table(d, first) == first
     }
 }
 
 test "una tabla dañada no se entiende" {
-    for bad in ["", "hola", "clave,quien,original,estado\r\n", "clave,quien,original,estado,\r\n", "clave,quien,original,estado,en,en\r\n",
-        "${HEAD}2.titulo,,a,,\r\n2.titulo,,b,,\r\n", "${HEAD}x.titulo,,a,,\r\n", "${HEAD}2.otro,,a,,\r\n", "${HEAD}02.titulo,,a,,\r\n", "${HEAD}2.titulo,,a,\r\n",
+    for bad in ["", "hola", "clave,quien,original,estado\r\n", "clave,quien,original,estado,\r\n", "clave,quien,original,estado,en, EN\r\n",
+        "${HEAD}2.titulo,,a,,\r\n2.titulo,,b,,\r\n", "${HEAD}x.titulo,,a,,\r\n", "${HEAD}2.otro,,a,,\r\n", "${HEAD}02.titulo,,a,,\r\n", "${HEAD}2.titulo,,a,,,\r\n",
         "${HEAD},,a,,\r\n", "${HEAD}2.titulo,,\"a,,\r\n", "${HEAD}2.titulo,,a\u{0},,\r\n"] {
         assert taller.textos.read(std.bytes.of_str(bad).view_of()) is .None
     }

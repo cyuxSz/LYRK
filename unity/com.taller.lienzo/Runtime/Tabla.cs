@@ -7,7 +7,7 @@ namespace Taller
     /// <summary>Lee la tabla de textos que crea LYRK, también si Excel la guardó con punto y coma.</summary>
     static class Tabla
     {
-        /// <summary>Las filas con sus celdas. Lanza FormatException si unas comillas no se cierran.</summary>
+        /// <summary>Las filas con sus celdas. Lanza FormatException si unas comillas están mal puestas.</summary>
         public static List<List<string>> Leer(string csv)
         {
             csv = csv.TrimStart('\uFEFF');
@@ -23,9 +23,14 @@ namespace Taller
                 {
                     if (c != '"') celda.Append(c);
                     else if (i + 1 < csv.Length && csv[i + 1] == '"') { celda.Append('"'); i++; }
-                    else dentro = false;
+                    else
+                    {
+                        dentro = false;
+                        if (i + 1 < csv.Length && csv[i + 1] != corte && csv[i + 1] != '\r' && csv[i + 1] != '\n') throw Comillas();
+                    }
                 }
                 else if (c == '"' && celda.Length == 0) dentro = true;
+                else if (c == '"') throw Comillas();
                 else if (c == corte) Cerrar();
                 else if (c == '\n' || c == '\r')
                 {
@@ -36,12 +41,14 @@ namespace Taller
                 }
                 else celda.Append(c);
             }
-            if (dentro) throw new FormatException("La tabla de textos tiene unas comillas sin cerrar.");
+            if (dentro) throw Comillas();
             if (celda.Length > 0 || fila.Count > 0) { Cerrar(); filas.Add(fila); }
             return filas;
 
             void Cerrar() { fila.Add(SinMarca(celda.ToString())); celda.Clear(); }
         }
+
+        static FormatException Comillas() => new("La tabla de textos tiene unas comillas mal puestas.");
 
         /// <summary>LYRK pone un apóstrofo delante de lo que Excel tomaría como fórmula, como «- Hola». Aquí se quita.</summary>
         static string SinMarca(string s) => s.Length > 1 && s[0] == '\'' && Marcado(s, 1) ? s.Substring(1) : s;
