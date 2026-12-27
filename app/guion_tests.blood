@@ -124,12 +124,13 @@ test "una opción que nunca se puede abrir se señala, y deja de hacerlo cuando 
     assert only(d, [bad(4, .Unreached)])
     ruled(mut d, 2, [], [rule("oro", "=", 3), rule("oro", "+", 2)])
     assert only(d, [])
-    // Una vuelta que suma alcanza cualquier número, aunque sea muy alto.
+    // Una vuelta que suma alcanza cualquier número, aunque sea muy alto. La 6 pide algo imposible: su aviso dice si se terminó de probar.
     ruled(mut d, 2, [], [rule("oro", "=", 0)])
     ruled(mut d, 4, [rule("oro", ">=", 1000)], [])
     ruled(mut d, 5, [], [rule("oro", "+", 1)])
     d.toggle_wire(5, 3)
-    assert only(d, [])
+    ruled(mut d, 6, [rule("oro", "<", 0)], [])
+    assert only(d, [bad(6, .Unreached)])
     // Si además se gasta sin fin, hay demasiadas situaciones: no se afirma nada.
     ruled(mut d, 4, [rule("oro", ">=", 900000000)], [])
     ruled(mut d, 3, [], [rule("oro", "-", 3)])
@@ -160,4 +161,49 @@ test "un diálogo sigue por la primera salida que se cumple" {
     ruled(mut d, 3, [rule("oro", ">=", 1)], [])
     // Con 10 siempre gana la primera, así que a la segunda nunca se llega. La última no pide nada: ya es otro aviso o ninguno.
     assert only(d, [bad(3, .Unreached)])
+    // La que tapa a las de abajo no calla a las de arriba.
+    ruled(mut d, 3, [], [])
+    ruled(mut d, 4, [rule("oro", ">=", 10)], [])
+    ruled(mut d, 1, [], [rule("oro", "=", 0)])
+    assert only(d, [bad(1, .Split), bad(2, .Unreached)])
+}
+
+test "un camino que pasa por una nota también se juega" {
+    let d = taller.modelo.Doc.new()
+    for (kind, title) in [("dialogo", "Llave"), ("nota", "Luego"), ("dialogo", "Pasillo"), ("dialogo", "Dentro")] { let _ = card(mut d, kind, title) }
+    for w in [[1u64, 2u64], [2u64, 3u64], [3u64, 4u64]] { d.toggle_wire(w[0], w[1]) }
+    ruled(mut d, 1, [], [rule("llave", "=", 1)])
+    ruled(mut d, 4, [rule("llave", "!=", 0)], [])
+    assert closed(d) == 0
+    ruled(mut d, 4, [rule("llave", "=", 2)], [])
+    assert closed(d) == 1
+}
+
+priv fn closed(d: taller.modelo.Doc) -> u64 {
+    let n: u64 = 0
+    for one in taller.guion.review(d).issues { if one.what is .Unreached { n += 1 } }
+    n
+}
+
+test "un guion con demasiadas situaciones se deja de probar pronto y no se afirma nada" {
+    // 300 opciones cerradas y una vuelta que suma sin fin: cada vuelta deja las demás opciones pendientes.
+    let d = taller.modelo.Doc.new()
+    let _ = card(mut d, "decision", "Plaza")
+    for k in 0..300u64 { let _ = card(mut d, "dialogo", "Opción $k"); d.toggle_wire(1, k + 2) }
+    let far = card(mut d, "dialogo", "Lejos")
+    d.toggle_wire(1, far)
+    ruled(mut d, 2, [], [rule("oro", "=", 0)])
+    ruled(mut d, far, [rule("oro", ">=", 900000000)], [])
+    assert closed(d) == 1
+    ruled(mut d, 301, [], [rule("oro", "+", 1)])
+    d.toggle_wire(301, 1)
+    assert closed(d) == 0
+    // Cada una pide una variable distinta: pocas situaciones, pero cada una pesa mucho.
+    let d = taller.modelo.Doc.new()
+    for k in 0..1500u64 {
+        let id = card(mut d, "dialogo", "Paso $k")
+        ruled(mut d, id, [rule("v$k", if k == 1499 { "=" } else { "<" }, 5)], [rule("v$k", "=", 1)])
+        if k > 0 { d.toggle_wire(id - 1, id) }
+    }
+    assert closed(d) == 0
 }

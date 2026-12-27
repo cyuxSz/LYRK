@@ -22,7 +22,7 @@ priv fn read(title: str, d: taller.modelo.Doc) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
-const WANT: str = "<!-- Guion de Lyrk -->\n\n# Pueblo\n\nEste archivo se vuelve a crear completo desde Lyrk: lo que cambies aquí se pierde.\n\n4 tarjetas · 1 inicio · 1 final · 9 palabras\n\n<a id=\"t2\"></a>\n\n## Saludo\n\n*Diálogo 2 · Amarie*\n\n\\- Hola, \\*tú\\*.  \n\n¿Nos abren?  \n\n- Cambia: mi\\_oro = 10\n- Sigue: [La puerta](#t3)\n\n<a id=\"t3\"></a>\n\n## La puerta\n\n*Decisión 3*\n\n- Opción: [Tocar](#t5), si mi\\_oro \\>= 5\n- Opción: [Irse](#t4)\n\n<a id=\"t5\"></a>\n\n## Tocar\n\n*Diálogo 5*\n\nToc toc  \n\n- Fin\n\n<a id=\"t4\"></a>\n\n## Irse\n\n*Diálogo 4*\n\n- Fin\n\n## Voces\n\n| Personaje | Tarjetas | Palabras |\n|---|---|---|\n| Amarie | 1 | 4 |\n| Sin personaje | 3 | 5 |\n\n## Variables\n\n| Variable | La cambian | La piden |\n|---|---|---|\n| mi\\_oro | [Saludo](#t2) | [Tocar](#t5) |\n"
+const WANT: str = "<!-- Guion de Lyrk -->\n\n# Pueblo\n\nEste archivo se vuelve a crear completo desde Lyrk: lo que cambies aquí se pierde.\n\n4 tarjetas · 1 inicio · 1 final · 9 palabras\n\n<a id=\"t2\"></a>\n\n## Saludo\n\n*Diálogo 2 · Amarie*\n\n\\- Hola, \\*tú\\*.  \n\n¿Nos abren?  \n\n- Cambia: mi\\_oro = 10\n- Sigue: [La puerta](#t3)\n\n<a id=\"t3\"></a>\n\n## La puerta\n\n*Decisión 3*\n\n- Opción: [Tocar](#t5), si mi\\_oro \\>= 5\n- Opción: [Irse](#t4)\n\n<a id=\"t5\"></a>\n\n## Tocar\n\n*Diálogo 5*\n\nToc toc  \n\n- Fin\n\n<a id=\"t4\"></a>\n\n## Irse\n\n*Diálogo 4*\n\n- Sale del guion: Pendiente\n\n## Voces\n\n| Personaje | Tarjetas | Palabras |\n|---|---|---|\n| Amarie | 1 | 4 |\n| Sin personaje | 3 | 5 |\n\n## Variables\n\n| Variable | La cambian | La piden |\n|---|---|---|\n| mi\\_oro | [Saludo](#t2) | [Tocar](#t5) |\n"
 
 test "el documento cuenta la historia en orden, con sus caminos, voces y variables" {
     let got = read("Pueblo", story())
@@ -39,7 +39,7 @@ test "lo que se escribe no cambia el formato del documento" {
 }
 
 test "las palabras se cuentan sin los signos" {
-    for (s, n) in [("", 0u64), ("   ", 0u64), ("¿Nos abren?", 2u64), ("— Sí… — dijo «ella».", 3u64), ("uno\ndos\ttres", 3u64), ("Él 25", 2u64), ("... !", 0u64), ("¡Ñandú!", 1u64)] { assert taller.lectura.words(s) == n }
+    for (s, n) in [("", 0u64), ("   ", 0u64), ("¿Nos abren?", 2u64), ("— Sí… — dijo «ella».", 3u64), ("uno\ndos\ttres", 3u64), ("Él 25", 2u64), ("... !", 0u64), ("¡Ñandú!", 1u64), ("Hola 😀 mundo ❤️", 2u64), ("uno\u{a0}dos", 2u64)] { assert taller.lectura.words(s) == n }
 }
 
 test "se actualiza el documento propio y no se pisa uno ajeno" {

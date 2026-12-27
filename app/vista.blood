@@ -48,6 +48,8 @@ pub const VARIANT: u64 = 4000000001
 const SEEK: u64 = 4000000002
 /// En `named`, lo que se escribe es el nombre nuevo de una variable.
 const RENAME: u64 = 4000000003
+/// Letras que caben en el campo de una tarjeta: la mitad de `MAX_TEXTO` en `ventana.c`.
+const EDIT_MAX: u64 = 32768
 /// Cuadros que se tienen en la GPU a la vez, entre todas las tarjetas. Blood guarda 256 imágenes por ventana, contando el fondo,
 /// y las que pasan de ahí no se ven.
 const MAX_IMAGES: u64 = 240
@@ -443,12 +445,34 @@ priv fn App.mark(mut s: App, t: taller.tareas.Task) {
 /// Dónde se escribe el nombre de una versión: sobre el primer renglón de su lista.
 pub fn App.name_box(s: App) -> [f32; 4] { [(if s.list is .Review { review_x() } else { past_x() }) + 18.0, BAR + 24.0 + (if s.list is .Find { 0.0f32 } else { TABS }), REVIEW_W - 20.0, 20.0] }
 
+/// Las letras como las cuenta el campo de Windows.
+priv fn letters(t: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..t.len { let b = std.text.byte(t, i); if b < 128u8 || b >= 192u8 { n += if b >= 240u8 { 2u64 } else { 1u64 } } }
+    n
+}
+
+/// Con el nombre nuevo, todas las tarjetas que usan la variable se pueden seguir abriendo.
+priv fn App.rename_fits(s: App, to: str) -> bool {
+    let (was, now) = (letters(s.renaming), letters(to))
+    if now <= was { return true }
+    for id in taller.variables.uses(s.doc, s.renaming) {
+        let .Some(i) = s.doc.find(id) else { continue }
+        let n: u64 = 0
+        for r in s.doc.cards[i].needs { if r.v == s.renaming { n += 1 } }
+        for r in s.doc.cards[i].sets { if r.v == s.renaming { n += 1 } }
+        if letters(s.edit_text(i)) + n * (now - was) > EDIT_MAX { return false }
+    }
+    true
+}
+
 /// Con un nombre escrito queda en `label`; vacío cancela.
 pub fn App.finish_name(mut s: App, text: str) {
     let word = std.text.trim(std.text.replace(text, "\n", " ")).clone()
     if s.named == SEEK { s.query = move word; s.first = 0; s.seek() }
     else if s.named == RENAME {
-        if word.len > 0 && !taller.variables.rename(mut s.doc, s.renaming, word) { s.notice = "«$word» no sirve como nombre de variable. Usa letras, números y guion bajo, sin espacios y sin empezar con un número." }
+        if !s.rename_fits(word) { s.notice = "Con ese nombre una tarjeta ya no cabría en su campo: caben unas 32,000 letras. No se cambió nada." }
+        else if word.len > 0 && !taller.variables.rename(mut s.doc, s.renaming, word) { s.notice = "«$word» no sirve como nombre de variable. Usa letras, números y guion bajo, sin espacios y sin empezar con un número." }
         s.recheck()
     } else { s.label = move word }
     if s.editing == NAMING { s.editing = 0 }
@@ -614,7 +638,9 @@ priv fn App.recheck(mut s: App) {
 /// También hace falta cuando un archivo aparece o desaparece.
 pub fn App.inspect(mut s: App) {
     s.review = taller.guion.review(s.doc)
-    for c in s.doc.cards { if c.sheet.len > 0 { if s.picture(c.sheet) is .Some(p) { if s.pictures[p].lost { s.review.issues.push(taller.guion.Issue { id: c.id, what: .Lost }) } } } }
+    let lost = std.Set.new<str>()
+    for p in s.pictures { if p.lost { let _ = lost.insert(p.path.clone()) } }
+    if lost.len() > 0 { for c in s.doc.cards { if c.sheet.len > 0 && lost.contains(c.sheet) { s.review.issues.push(taller.guion.Issue { id: c.id, what: .Lost }) } } }
     s.vars = taller.variables.find(s.doc)
     if s.vars.len() == 0 { s.by_var = false }
     if s.by_var && s.first >= s.vars.len() { s.first = 0 }

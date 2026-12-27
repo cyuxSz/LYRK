@@ -350,8 +350,8 @@ priv fn load_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s
         s.pictures.push(move p)
         s.stale = true
         if s.list is .Find && taller.hojas.is_paper(path) { s.seek() }
-        if s.list is .Review { s.inspect() }
     }
+    if want.len() > 0 && s.list is .Review { s.inspect() }
 }
 
 /// Dibuja los cuadros que le faltan a un modelo, unos milisegundos por vuelta.
@@ -376,13 +376,16 @@ priv fn turn_solids(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: 
 /// hasta que se pueda leer.
 priv fn refresh_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App, dir: str) needs { std.sys.Fs, ui.WindowHost } {
     if s.cramped() { release_unused(mut r, mut s) }
+    // La revisión se hace una vez al final, aunque falte una carpeta entera.
+    let moved = false
     for i in 0..s.pictures.len() {
         if taller.hojas.stamp("$dir/${s.pictures[i].path}") == s.pictures[i].stamp && !s.fits_now(i) { continue }
         let room = s.room(s.pictures[i].path)
         let was = s.pictures[i].lost
         if show_picture(mut r, mut s.pictures[i], dir, room) { s.stale = true; if s.list is .Find { s.seek() } }
-        if s.pictures[i].lost != was { s.stale = true; if s.list is .Review { s.inspect() } }
+        if s.pictures[i].lost != was { moved = true }
     }
+    if moved { s.stale = true; if s.list is .Review { s.inspect() } }
 }
 
 priv fn drop_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App) needs { ui.WindowHost } {

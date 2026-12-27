@@ -378,6 +378,22 @@ test "la revisión lleva de una tarjeta a otra de la misma variable y le cambia 
     assert s.vars.len() == 0 && !s.by_var
 }
 
+test "un nombre que ya no cabría en el campo de una tarjeta no se pone" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let set = taller.reglas.Rule { v: "x", op: "=", n: 1 }
+    // Con «[x = 1]» son 32,708 de 32,768 letras; la eñe cuenta una aunque ocupe dos bytes.
+    let _ = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: "ñ", body: std.text.repeat("ñ", 32698), kind: "dialogo", sets: [set] }, 0)
+    taller.vista.update(mut s, .Show { list: .Review })
+    let rev = s.doc.rev
+    taller.vista.update(mut s, .Rename { n: 0 })
+    s.finish_name(std.text.repeat("a", 70))
+    assert s.doc.rev == rev && s.notice.len > 0
+    s.notice = ""
+    taller.vista.update(mut s, .Rename { n: 0 })
+    s.finish_name(std.text.repeat("a", 60))
+    assert s.doc.rev == rev + 1 && s.notice.len == 0
+}
+
 test "muchas variables van por hojas" {
     let s = ruled(20)
     taller.vista.update(mut s, .Show { list: .Review })

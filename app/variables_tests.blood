@@ -29,12 +29,13 @@ test "cada variable dice qué tarjetas la cambian y cuáles la piden, una vez ca
 test "cambiar el nombre llega a todas las reglas en un solo paso" {
     let d = shop()
     let rev = d.rev
+    let before = d.cards.clone()
     assert taller.variables.rename(mut d, "oro", "monedas") && d.rev == rev + 1
     assert d.cards[0].sets == [rule("monedas", "=", 10), rule("monedas", "+", 5)]
     assert d.cards[1].needs == [rule("monedas", ">=", 5)] && d.cards[1].sets == [rule("llave", "=", 1), rule("monedas", "-", 5)]
     // La nota no es del guion: se queda como estaba.
     assert d.cards[3].sets == [rule("oro", "=", 1)]
-    assert d.undo_step() && taller.variables.find(d)[0].v == "oro"
+    assert d.undo_step() && d.cards == before
 }
 
 test "ponerle el nombre de otra las une, y un nombre que no sirve no cambia nada" {

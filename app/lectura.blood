@@ -29,10 +29,11 @@ pub fn words(s: str) -> u64 {
     let inside = false
     for i in 0..s.len {
         let b = std.text.byte(s, i)
-        if b <= 32u8 { inside = false; continue }
+        // El espacio que no se parte también separa.
+        if b <= 32u8 || (b == 194u8 && i + 1 < s.len && std.text.byte(s, i + 1) == 160u8) { inside = false; continue }
         if inside { continue }
-        // Los signos «¿», «¡», «—» y «…» no son letras: empiezan con estos bytes.
-        let sign = b == 194u8 || b == 226u8 || (b >= 128u8 && b < 192u8)
+        // Los signos «¿», «¡», «—» y «…» y los emojis no son letras: empiezan con estos bytes.
+        let sign = b == 194u8 || b == 226u8 || b >= 239u8 || (b >= 128u8 && b < 192u8)
         if sign || b < '0' || (b > '9' && b < 'A') || (b > 'Z' && b < 'a') || (b > 'z' && b < 128u8) { continue }
         inside = true
         n += 1
@@ -95,8 +96,8 @@ pub fn text(title: str, d: taller.modelo.Doc) -> Option<std.bytes.Bytes> {
         let went = false
         for to in next {
             let .Some(j) = d.find(to) else { continue }
-            if !taller.guion.is_script(d.cards[j].kind) { continue }
             went = true
+            if !taller.guion.is_script(d.cards[j].kind) { body.push_str("- Sale del guion: ${name(d.cards[j])}\n"); continue }
             let when = needs(d.cards[j])
             body.push_str("- ${if choice { "Opción" } else { "Sigue" }}: ${link(d, to)}${if when.len > 0 { ", $when" } else { "" }}\n")
         }

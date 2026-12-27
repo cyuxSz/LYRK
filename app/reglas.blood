@@ -93,24 +93,29 @@ pub fn get(vals: Vec<Value>, v: str) -> i64 {
     0
 }
 
-/// Se cumplen todas las condiciones. Una que no se conoce no se cumple.
+/// Si la condición se cumple cuando su variable vale `n`. Una que no se conoce no se cumple.
+pub fn Rule.met(r: Rule, n: i64) -> bool {
+    if r.op == "=" { n == r.n } else if r.op == "!=" { n != r.n } else if r.op == "<" { n < r.n } else if r.op == "<=" { n <= r.n } else if r.op == ">" { n > r.n } else if r.op == ">=" { n >= r.n } else { false }
+}
+
+/// Se cumplen todas las condiciones.
 pub fn holds(needs: Vec<Rule>, vals: Vec<Value>) -> bool {
-    for r in needs {
-        let n = get(vals, r.v)
-        let ok = if r.op == "=" { n == r.n } else if r.op == "!=" { n != r.n } else if r.op == "<" { n < r.n } else if r.op == "<=" { n <= r.n } else if r.op == ">" { n > r.n } else if r.op == ">=" { n >= r.n } else { false }
-        if !ok { return false }
-    }
+    for r in needs { if !r.met(get(vals, r.v)) { return false } }
     true
 }
 
 priv fn clamp(n: i64) -> i64 { if n > TOP { TOP } else if n < 0 - TOP { 0 - TOP } else { n } }
 
+/// Lo que queda valiendo su variable si antes valía `now`.
+pub fn Rule.after(r: Rule, now: i64) -> i64 {
+    let by = clamp(r.n)
+    clamp(if r.op == "=" { by } else if r.op == "+" { now + by } else if r.op == "-" { now - by } else { now })
+}
+
 /// Aplica los cambios de una tarjeta, en orden.
 pub fn apply(sets: Vec<Rule>, mut vals: Vec<Value>) {
     for r in sets {
-        let now = get(vals, r.v)
-        let by = clamp(r.n)
-        let n = clamp(if r.op == "=" { by } else if r.op == "+" { now + by } else if r.op == "-" { now - by } else { now })
+        let n = r.after(get(vals, r.v))
         let had = false
         for i in 0..vals.len() { if vals[i].v == r.v { vals[i].n = n; had = true; break } }
         if !had { vals.push(Value { v: r.v.clone(), n }) }

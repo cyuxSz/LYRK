@@ -133,9 +133,8 @@ priv fn flood(next: Vec<Vec<u64>>, from: Vec<u64>, mut seen: Vec<bool>) {
     }
 }
 
-/// Las salidas de un diálogo o decisión que dependen de condiciones: (hay alguna que nunca se usa, podría no abrirse ninguna).
-priv fn gates(d: taller.modelo.Doc, next: Vec<u64>) -> (bool, bool) {
-    // La tarjeta donde ya se cubrió todo, de arriba abajo: la primera sin condición, o la de abajo de dos que se complementan.
+/// La salida donde ya se cubrió todo, de arriba abajo: la primera sin condición, o la de abajo de dos que se complementan.
+priv fn covered(d: taller.modelo.Doc, next: Vec<u64>) -> Option<u64> {
     let last: Option<u64> = .None
     for a in 0..next.len() {
         let one = next[a]
@@ -146,7 +145,12 @@ priv fn gates(d: taller.modelo.Doc, next: Vec<u64>) -> (bool, bool) {
             if d.cards[two].needs.len() == 1 && taller.reglas.cover(d.cards[one].needs[0], d.cards[two].needs[0]) { last = sooner(d, last, if above(d.cards[one], d.cards[two]) { two } else { one }) }
         }
     }
-    let .Some(end) = last else { return (false, next.len() > 0) }
+    last
+}
+
+/// Las salidas de un diálogo o decisión que dependen de condiciones: (hay alguna que nunca se usa, podría no abrirse ninguna).
+priv fn gates(d: taller.modelo.Doc, next: Vec<u64>) -> (bool, bool) {
+    let .Some(end) = covered(d, next) else { return (false, next.len() > 0) }
     for i in next { if above(d.cards[end], d.cards[i]) { return (true, false) } }
     (false, false)
 }
@@ -165,78 +169,98 @@ priv fn unread(body: str) -> bool {
     false
 }
 
-/// Situaciones distintas (una tarjeta con ciertos valores) que se prueban como mucho. Si no alcanza, no se afirma nada.
+/// Situaciones distintas (una tarjeta con ciertos valores) que se prueban como mucho, y cuánto trabajo en total: cada variable, regla y
+/// salida que se mira cuenta uno. Si no alcanza, no se afirma nada.
 const TRIES: u64 = 20000
+const WORK: u64 = 1000000
 
-struct Try { i: u64, vals: Vec<taller.reglas.Value> }
+struct Try { i: u64, vals: Vec<i64> }
+
+/// Una regla y el lugar de su variable.
+struct Spot { k: u64, rule: taller.reglas.Rule }
 
 /// Lo que hace falta saber de las variables que alguna tarjeta pide.
 struct Trial {
+    needs: Vec<Vec<Spot>> = []
     /// Los cambios de cada tarjeta que importan.
-    sets: Vec<Vec<taller.reglas.Rule>> = []
+    sets: Vec<Vec<Spot>> = []
     /// Una que solo sube da lo mismo pasado el número más alto que se pide, y al revés: así una vuelta que suma oro termina.
     top: Vec<i64> = []
     low: Vec<i64> = []
     seen: Vec<bool> = []
     been: std.Set<str>
     todo: Vec<Try> = []
+    work: u64 = 0
 }
 
-priv fn Trial.enter(mut t: Trial, i: u64, vals: Vec<taller.reglas.Value>) {
+/// `false` si ya no alcanza para probar más.
+priv fn Trial.enter(mut t: Trial, i: u64, vals: Vec<i64>) -> bool {
+    t.work += vals.len() + t.sets[i].len() + 1
+    if t.work > WORK { return false }
     let now = vals.clone()
-    taller.reglas.apply(t.sets[i], mut now)
-    let key = "$i"
+    for s in t.sets[i] { now[s.k] = s.rule.after(now[s.k]) }
+    let key = std.bytes.Bytes.new()
+    key.push_str("$i")
     for k in 0..now.len() {
-        if now[k].n > t.top[k] { now[k].n = t.top[k] } else if now[k].n < t.low[k] { now[k].n = t.low[k] }
-        key = "$key ${now[k].n}"
+        if now[k] > t.top[k] { now[k] = t.top[k] } else if now[k] < t.low[k] { now[k] = t.low[k] }
+        key.push_str(" ${now[k]}")
     }
-    if t.been.insert(move key) { t.seen[i] = true; t.todo.push(Try { i, vals: move now }) }
+    if !t.been.insert(std.text.from_utf8_lossy(key.view_of())) { return true }
+    t.seen[i] = true
+    t.todo.push(Try { i, vals: move now })
+    t.been.len() <= TRIES
 }
 
 /// Las tarjetas a las que se puede llegar jugando desde `starts`, con las variables en 0 al empezar. `next` va de arriba abajo.
 /// `None` si ninguna pide nada o si hay demasiadas situaciones para probarlas todas.
 priv fn playable(d: taller.modelo.Doc, next: Vec<Vec<u64>>, starts: Vec<u64>) -> Option<Vec<bool>> {
     let t = Trial { been: std.Set.new<str>(), seen: std.Vec.filled<bool>(d.cards.len(), false) }
-    let zero: Vec<taller.reglas.Value> = []
     let at = std.Map.new<str, u64>()
-    for c in d.cards { if is_script(c.kind) { for r in c.needs {
-        let k = at.get_cloned(r.v) ?? zero.len()
-        if k == zero.len() {
-            at.insert(r.v.clone(), k)
-            zero.push(taller.reglas.Value { v: r.v.clone(), n: 0 })
-            t.top.push(r.n + 1)
-            t.low.push(r.n - 1)
-        }
-        if r.n + 1 > t.top[k] { t.top[k] = r.n + 1 }
-        if r.n - 1 < t.low[k] { t.low[k] = r.n - 1 }
-    } } }
-    if zero.len() == 0 { return .None }
-    let (up, down) = (std.Vec.filled<bool>(zero.len(), false), std.Vec.filled<bool>(zero.len(), false))
     for c in d.cards {
-        let mine: Vec<taller.reglas.Rule> = []
-        if is_script(c.kind) { for r in c.sets { if at.get_cloned(r.v) is .Some(k) {
+        let mine: Vec<Spot> = []
+        for r in c.needs {
+            let k = at.get_cloned(r.v) ?? t.top.len()
+            if k == t.top.len() {
+                at.insert(r.v.clone(), k)
+                t.top.push(r.n + 1)
+                t.low.push(r.n - 1)
+            }
+            if r.n + 1 > t.top[k] { t.top[k] = r.n + 1 }
+            if r.n - 1 < t.low[k] { t.low[k] = r.n - 1 }
+            mine.push(Spot { k, rule: r.clone() })
+        }
+        t.needs.push(move mine)
+    }
+    let vars = t.top.len()
+    if vars == 0 { return .None }
+    let (up, down) = (std.Vec.filled<bool>(vars, false), std.Vec.filled<bool>(vars, false))
+    for c in d.cards {
+        let mine: Vec<Spot> = []
+        for r in c.sets { if at.get_cloned(r.v) is .Some(k) {
             if (r.op == "+" && r.n > 0) || (r.op == "-" && r.n < 0) { up[k] = true }
             if (r.op == "-" && r.n > 0) || (r.op == "+" && r.n < 0) { down[k] = true }
-            mine.push(r.clone())
-        } } }
+            mine.push(Spot { k, rule: r.clone() })
+        } }
         t.sets.push(move mine)
     }
-    for k in 0..zero.len() {
+    for k in 0..vars {
         if down[k] { t.top[k] = taller.reglas.TOP }
         if up[k] { t.low[k] = 0 - taller.reglas.TOP }
     }
-    for i in starts { t.enter(i, zero) }
-    let tries: u64 = 0
+    let zero = std.Vec.filled<i64>(vars, 0)
+    for i in starts { if !t.enter(i, zero) { return .None } }
     while t.todo.len() > 0 {
-        tries += 1
-        if tries > TRIES { return .None }
         let now = try { t.todo.pop()? } catch { _ => break }
         for k in 0..next[now.i].len() {
             let j = next[now.i][k]
-            if !taller.reglas.holds(d.cards[j].needs, now.vals) { continue }
-            t.enter(j, now.vals)
-            // Un diálogo sigue por la primera salida que se cumple; en una decisión elige quien juega.
-            if d.cards[now.i].kind == "dialogo" { break }
+            t.work += t.needs[j].len() + 1
+            if t.work > WORK { return .None }
+            let open = true
+            for s in t.needs[j] { if !s.rule.met(now.vals[s.k]) { open = false; break } }
+            if !open { continue }
+            if !t.enter(j, now.vals) { return .None }
+            // Solo en una decisión elige quien juega; de lo demás se sigue por la primera salida que se cumple.
+            if d.cards[now.i].kind != "decision" { break }
         }
     }
     .Some(t.seen.clone())
@@ -248,6 +272,8 @@ pub fn review(d: taller.modelo.Doc) -> Review {
     let script: Vec<bool> = []
     let next: Vec<Vec<u64>> = []
     let back: Vec<Vec<u64>> = []
+    // Como se juega: también se pasa por las notas.
+    let steps: Vec<Vec<u64>> = []
     let known: std.Set<str> = std.Set.new<str>()
     for c in d.cards {
         let yes = is_script(c.kind)
@@ -255,6 +281,7 @@ pub fn review(d: taller.modelo.Doc) -> Review {
         script.push(yes)
         next.push([])
         back.push([])
+        steps.push([])
     }
     let voices: Vec<u64> = std.Vec.filled<u64>(n, 0)
     // Salidas hacia tarjetas que no son del guion, y si a la tarjeta se llega eligiéndola en una decisión.
@@ -263,7 +290,8 @@ pub fn review(d: taller.modelo.Doc) -> Review {
     for w in d.wires {
         if d.find(w.a) is .Some(a) { if d.find(w.b) is .Some(b) {
             if d.cards[a].kind == "personaje" { voices[b] += 1 }
-            else if script[a] && script[b] {
+            else { steps[a].push(b) }
+            if script[a] && script[b] {
                 next[a].push(b)
                 back[b].push(a)
                 if d.cards[a].kind == "decision" { option[b] = true }
@@ -272,10 +300,13 @@ pub fn review(d: taller.modelo.Doc) -> Review {
     }
     let loose: Vec<bool> = []
     let starts: Vec<u64> = []
+    // Aquí también cuentan las sueltas: una puede llevar al guion por una nota.
+    let begins: Vec<u64> = []
     let stops: Vec<u64> = []
     for i in 0..n {
         let alone = script[i] && next[i].len() == 0 && back[i].len() == 0 && out.cards > 1
         loose.push(alone)
+        if script[i] && back[i].len() == 0 { begins.push(i) }
         if !script[i] || alone { continue }
         if back[i].len() == 0 { starts.push(i) }
         if next[i].len() == 0 {
@@ -285,8 +316,10 @@ pub fn review(d: taller.modelo.Doc) -> Review {
         }
     }
     out.scenes = starts.len()
-    for i in 0..n { if next[i].len() > 1 { next[i].sort_by { a, b => if a == b { .Equal } else if above(d.cards[a], d.cards[b]) { .Less } else { .Greater } } } }
-    let played = playable(d, next, starts)
+    for i in 0..n { if steps[i].len() > 1 { steps[i].sort_by { a, b => if a == b { .Equal } else if above(d.cards[a], d.cards[b]) { .Less } else { .Greater } } } }
+    let played = playable(d, steps, begins)
+    // Dónde se cubre todo en cada diálogo, para no calcularlo por cada salida: `n` es en ninguna y `n + 1`, que falta verlo.
+    let shut: Vec<u64> = std.Vec.filled<u64>(n, n + 1)
     let reached: Vec<bool> = std.Vec.filled<bool>(n, false)
     flood(next, starts, mut reached)
     let ends: Vec<bool> = std.Vec.filled<bool>(n, false)
@@ -320,10 +353,14 @@ pub fn review(d: taller.modelo.Doc) -> Review {
         for r in d.cards[i].needs { if !known.contains(r.v) { unset = true; break } }
         if unset { out.issues.push(Issue { id, what: .NeverSet }) }
         else if d.cards[i].needs.len() > 0 { if played is .Some(seen) { if !seen[i] {
-            // Solo la primera del camino cerrado, y si no es porque una de arriba ya le quita el paso.
+            // Solo la primera del camino cerrado, y si no es porque las de arriba ya le quitan el paso.
             for p in back[i] { if seen[p] {
-                let (hidden, _) = gates(d, next[p])
-                if d.cards[p].kind == "decision" || !hidden { out.issues.push(Issue { id, what: .Unreached }); break }
+                let tapped = false
+                if d.cards[p].kind != "decision" {
+                    if shut[p] > n { shut[p] = covered(d, steps[p]) ?? n }
+                    tapped = shut[p] < n && above(d.cards[shut[p]], d.cards[i])
+                }
+                if !tapped { out.issues.push(Issue { id, what: .Unreached }); break }
             } }
         } } }
         if unread(d.cards[i].title) || unread(d.cards[i].body) { out.issues.push(Issue { id, what: .BadRule }) }
