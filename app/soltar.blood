@@ -27,7 +27,7 @@ pub fn read(text: str) -> Vec<Batch> {
 priv fn name(path: str) -> str { try { std.text.rsplit_once(path, "/")?.after.clone() } catch { _ => path.clone() } }
 priv fn bare(path: str) -> str { try { std.text.rsplit_once(path, ".")?.before.clone() } catch { _ => path.clone() } }
 
-pub fn is_image(path: str) -> bool { std.text.ends_with(std.text.ascii_lower_str(path), ".png") }
+pub fn is_image(path: str) -> bool { std.text.ends_with(std.text.ascii_lower_str(path), ".png") || taller.hojas.is_drawing(path) }
 
 /// El JSON con los cuadros de una PNG que viene en el mismo grupo: se copia con ella.
 priv fn beside(path: str, all: Vec<str>) -> bool {
@@ -53,13 +53,14 @@ pub fn take(mut s: taller.vista.App, b: Batch, dir: str, busy: str) -> str needs
     for p in good {
         try {
             let hero = if to is .Some(id) { if s.doc.find(id) is .Some(i) { s.doc.cards[i].kind == "personaje" } else { false } } else { false }
+            if hero && taller.hojas.is_drawing(p) { return taller.personajes.PNG }
             // La hoja de un personaje va con sus demás acciones, donde Unity las busca.
             let sheet = if hero { taller.personajes.adopt(dir, p, busy)? } else { taller.hojas.bring(dir, p)? }
             ready.push((bare(name(p)), sheet))
         } catch { e => { note = "$note\nNo se pudo copiar «${name(p)}»: ${taller.guardado.motivo(e)}." } }
     }
     if ready.len() > 0 { if to is .Some(id) { s.put_in(id, ready[0].1) } else { s.put_files(b.x, b.y, ready) } }
-    if other > 0 { note = "$note\n${taller.cambios.count(other, "archivo no se agregó", "archivos no se agregaron")}: el lienzo acepta PNG, GLB, MD y TXT." }
+    if other > 0 { note = "$note\n${taller.cambios.count(other, "archivo no se agregó", "archivos no se agregaron")}: el lienzo acepta PNG, ASE, ASEPRITE, GLB, MD y TXT." }
     if left > 0 { note = "$note\n${taller.cambios.count(left, "archivo quedó", "archivos quedaron")} fuera: se agregan hasta $MOST a la vez." }
     std.text.trim(note).clone()
 }

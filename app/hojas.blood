@@ -1,4 +1,4 @@
-/// Archivos de las tarjetas: una PNG suelta, una hoja de sprites con el JSON que la acompaña, un modelo 3D o un documento de texto.
+/// Archivos de las tarjetas: PNG, hojas de sprites, dibujos de Aseprite, modelos 3D y documentos de texto.
 /// Aquí se leen, se recortan y se nota si cambiaron en el disco; subirlas a la GPU es de `main`.
 namespace taller.hojas
 
@@ -6,9 +6,9 @@ namespace taller.hojas
 pub const MAX_SIDE: u64 = 480
 /// Los sprites chicos se agrandan hasta esta altura sin suavizar, para que los píxeles se vean nítidos.
 const NICE: u64 = 240
-const MAX_FRAMES: u64 = 32
+pub const MAX_FRAMES: u64 = 32
 /// Lo más que dura un cuadro, en milisegundos. Un número enorme en el JSON se saldría de lo que el reloj sabe contar.
-const MAX_MS: u64 = 60000
+pub const MAX_MS: u64 = 60000
 /// Bytes del documento que se muestran como máximo.
 const MAX_TEXT: u64 = 262144
 /// Bytes de un documento que se ven en su tarjeta.
@@ -39,13 +39,15 @@ priv fn look(path: str) -> (i64, u64) needs { std.sys.Fs } {
 
 pub fn stamp(path: str) -> Stamp needs { std.sys.Fs } {
     let (png, png_len) = look(path)
+    if is_drawing(path) { return Stamp { png, png_len } }
     let (json, json_len) = look(beside(path))
     Stamp { png, png_len, json, json_len }
 }
 
 /// Copia un cuadro de la hoja: agrandado `up` veces o, si es muy grande, promediando bloques de `down`.
-priv fn cut(full: image.Image, x0: u64, w: u64, h: u64, up: u64, down: u64) -> image.Image {
+pub fn cut(full: image.Image, x0: u64, w: u64, h: u64, up: u64, down: u64) -> image.Image {
     let row = full.w.to_u64()
+    if x0 == 0 && w == row && h == full.h.to_u64() && up == 1 && down == 1 { return full.clone() }
     let out: Vec<u8> = []
     if down == 1 {
         for y in 0..h * up { for x in 0..w * up {
@@ -79,6 +81,15 @@ pub fn solid(path: str) -> Option<taller.solido.Model> needs { std.sys.Fs } fail
 /// La imagen lista para subirse, o `None` si no está o está dañada; por ejemplo, a medio guardar.
 /// Falla si ella o su JSON están y no se dejan leer: otro programa los tiene abiertos y al rato se podrá.
 pub fn load(path: str) -> Option<Strip> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if is_drawing(path) {
+        let raw = try { std.sys.Fs.read_regular_bounded(path, taller.dibujo.MAX_BYTES)? } catch {
+            std.sys.IoError { kind, path: donde } => {
+                if kind is .NotFound || kind is .Invalid { return .None }
+                fail std.sys.io(kind, donde)
+            }
+        }
+        return taller.dibujo.read(raw.view_of())
+    }
     let .Some(raw) = taller.guardado.leer(path)? else { return .None }
     let full = try { image.decode(raw.view_of(), image.Caps.default())? } catch { _ => return .None }
     let (w, h) = (full.w.to_u64(), full.h.to_u64())
@@ -99,6 +110,13 @@ pub fn load(path: str) -> Option<Strip> needs { std.sys.Fs } fails { std.sys.IoE
     if count > columns - from { count = columns - from }
     if count > MAX_FRAMES { count = MAX_FRAMES }
     if count == 0 || ms == 0 { count = 1 }
+    let (up, down) = scale(w, h)
+    let frames: Vec<image.Image> = []
+    for n in 0..count { frames.push(cut(full, (from + n) * w, w, h, up, down)) }
+    .Some(Strip { frames: move frames, ms: if ms < 40 { 40 } else if ms > MAX_MS { MAX_MS } else { ms } })
+}
+
+pub fn scale(w: u64, h: u64) -> (u64, u64) {
     let side = if w > h { w } else { h }
     let up: u64 = if h < NICE { NICE / h } else { 1 }
     while up > 1 && side * up > MAX_SIDE { up -= 1 }
@@ -106,9 +124,12 @@ pub fn load(path: str) -> Option<Strip> needs { std.sys.Fs } fails { std.sys.IoE
     // Una tira muy delgada no puede quedarse sin ancho o sin alto.
     let thin = if w < h { w } else { h }
     if down > thin { down = thin }
-    let frames: Vec<image.Image> = []
-    for n in 0..count { frames.push(cut(full, (from + n) * w, w, h, up, down)) }
-    .Some(Strip { frames: move frames, ms: if ms < 40 { 40 } else if ms > MAX_MS { MAX_MS } else { ms } })
+    (up, down)
+}
+
+pub fn is_drawing(path: str) -> bool {
+    let low = std.text.ascii_lower_str(path)
+    std.text.ends_with(low, ".ase") || std.text.ends_with(low, ".aseprite")
 }
 
 /// Termina en .glb.
@@ -184,8 +205,9 @@ priv fn same(a: Option<Vec<u8>>, b: Option<Vec<u8>>) -> bool {
 /// está; si no, se copia a `recursos/` sin pisar otra. La ruta que vuelve es el archivo que hay que editar.
 pub fn bring(dir: str, from: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.text.starts_with(from, "$dir/") { return from["$dir/".len..from.len].clone() }
-    let png = std.sys.Fs.read(from)?
-    let json = taller.guardado.leer(beside(from))?
+    let drawing = is_drawing(from)
+    let png = if drawing { let b = std.sys.Fs.read_regular_bounded(from, taller.dibujo.MAX_BYTES)?; std.bytes.Bytes.into_vec(move b) } else { std.sys.Fs.read(from)? }
+    let json: Option<Vec<u8>> = if drawing { .None } else { taller.guardado.leer(beside(from))? }
     let file = try { std.text.rsplit_once(from, "/")?.after.clone() } catch { _ => from.clone() }
     let (name, ext) = try { let p = std.text.rsplit_once(file, ".")?; (p.before.clone(), p.after.clone()) } catch { _ => (file.clone(), "png") }
     std.sys.Fs.make_dir_all("$dir/recursos")?
@@ -195,8 +217,16 @@ pub fn bring(dir: str, from: str) -> str needs { std.sys.Fs } fails { std.sys.Io
     for n in 1..1000u64 {
         let to = if n == 1 { "recursos/$name.$ext" } else { "recursos/$name $n.$ext" }
         let side = beside("$dir/$to")
-        let old = taller.guardado.leer("$dir/$to")?
-        let old_json = taller.guardado.leer(side)?
+        let old = if drawing {
+            try {
+                let b = std.sys.Fs.read_regular_bounded("$dir/$to", taller.dibujo.MAX_BYTES)?
+                Option<Vec<u8>>.Some(std.bytes.Bytes.into_vec(move b))
+            } catch {
+                std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => .None,
+                std.sys.IoError { kind, path } => fail std.sys.io(kind, path),
+            }
+        } else { taller.guardado.leer("$dir/$to")? }
+        let old_json: Option<Vec<u8>> = if drawing { .None } else { taller.guardado.leer(side)? }
         if old is .None && old_json is .None {
             // Primero el JSON: la hoja nunca se ve sin sus cuadros.
             let own: Option<std.sys.FileId> = .None

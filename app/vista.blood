@@ -688,7 +688,14 @@ priv fn App.command(mut s: App, msg: Msg) {
             let (shape, color) = taller.modelo.look(taller.modelo.KINDS[n])
             s.place(taller.modelo.KINDS[n], shape, color, x, y, 0)
         }
-        .Kind { n } => s.doc.set_kind(s.picked, taller.modelo.KINDS[n])
+        .Kind { n } => {
+            if taller.modelo.KINDS[n] == "personaje" {
+                for id in s.picked { if s.doc.find(id) is .Some(i) {
+                    if taller.hojas.is_drawing(s.doc.cards[i].sheet) { s.notice = taller.personajes.PNG; return }
+                } }
+            }
+            s.doc.set_kind(s.picked, taller.modelo.KINDS[n])
+        }
         .Edit => if s.picked.len() == 1 { s.editing = s.picked[0] }
         .Remove => { s.doc.remove(s.picked); s.picked.clear() }
         .Undo => { let _ = s.doc.undo_step(); s.forget_gone() }

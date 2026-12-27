@@ -1,0 +1,306 @@
+/// Lee dibujos de Aseprite (.aseprite y .ase) sin abrir el programa y arma los cuadros que se ven en una tarjeta.
+///
+/// Escrito desde la especificación pública del formato. No lee mapas de tiles y dibuja como normales las mezclas que no conoce.
+namespace taller.dibujo
+
+pub const MAX_BYTES: u64 = 67108864
+const MAX_WIDE: u64 = 4096
+const MAX_CELS: u64 = 200000
+/// Píxeles que se abren o se mezclan por archivo. Si no alcanzan, se ven menos cuadros.
+const MAX_WORK: u64 = 67108864
+
+/// Una capa con lo que hereda de sus grupos: opacidad 0 si no se ve.
+@derive(Copy)
+struct Layer { opacity: u64, mode: u64, solid: bool, tiles: bool }
+
+/// Un pedazo de dibujo en una capa. `at..end` son sus datos en el archivo, desde su ancho o desde el cuadro al que enlaza.
+@derive(Copy)
+struct Cel { layer: u64, x: i64, y: i64, opacity: u64, kind: u64, z: i64, at: u64, end: u64 }
+
+@derive(Copy)
+struct Tag { from: u64, to: u64, way: u64 }
+
+struct Book {
+    flags: u64
+    layers: Vec<Layer> = []
+    /// Opacidad acumulada de los grupos abiertos, uno por nivel.
+    groups: Vec<u64> = []
+    cels: Vec<Cel> = []
+    /// Dónde empiezan los pedazos de cada cuadro.
+    starts: Vec<u64> = []
+    times: Vec<u64> = []
+    palette: Vec<u8>
+    /// Los bloques de paleta viejos no cuentan si hay uno nuevo.
+    modern: bool = false
+    tag: Option<Tag> = .None
+}
+
+priv fn half(b: [u8], at: u64) -> u64 { b[at].to_u64() | (b[at + 1].to_u64() << 8) }
+priv fn word(b: [u8], at: u64) -> u64 { half(b, at) | (half(b, at + 2) << 16) }
+priv fn signed(b: [u8], at: u64) -> i64 { let v = half(b, at).to_i64(); if v >= 32768 { v - 65536 } else { v } }
+
+priv fn Book.paint(mut k: Book, i: u64, r: u8, g: u8, b: u8, a: u8) {
+    if i >= 256 { return }
+    k.palette[i * 4] = r
+    k.palette[i * 4 + 1] = g
+    k.palette[i * 4 + 2] = b
+    k.palette[i * 4 + 3] = a
+}
+
+/// Toma un bloque de `at` a `end`. `false` si está dañado.
+priv fn Book.chunk(mut k: Book, b: [u8], kind: u64, at: u64, end: u64) -> bool {
+    let size = end - at
+    if kind == 0x2004 {
+        if size < 16 { return false }
+        let (flags, sort) = (half(b, at), half(b, at + 2))
+        let level = half(b, at + 4)
+        let own: u64 = if (sort == 1 && (k.flags & 2) == 0) || (sort != 1 && (k.flags & 1) == 0) { 255 } else { b[at + 12].to_u64() }
+        while k.groups.len() > level { let n = k.groups.len() - 1; k.groups.truncate(n) }
+        let above: u64 = if k.groups.len() == 0 { 255 } else { k.groups[k.groups.len() - 1] }
+        // Las de referencia son guías: Aseprite tampoco las exporta.
+        let opacity: u64 = if (flags & 1) == 0 || (flags & 64) != 0 { 0 } else { above * own / 255 }
+        if sort == 1 { k.groups.push(opacity) }
+        k.layers.push(Layer { opacity: if sort == 1 { 0 } else { opacity }, mode: half(b, at + 10), solid: (flags & 8) != 0, tiles: sort == 2 })
+        return true
+    }
+    if kind == 0x2005 {
+        if size < 16 || k.cels.len() >= MAX_CELS { return false }
+        k.cels.push(Cel { layer: half(b, at), x: signed(b, at + 2), y: signed(b, at + 4), opacity: b[at + 6].to_u64(), kind: half(b, at + 7), z: signed(b, at + 9), at: at + 16, end })
+        return true
+    }
+    if kind == 0x2019 {
+        if size < 20 { return false }
+        if !k.modern { k.modern = true; for i in 0..256u64 { k.paint(i, 0u8, 0u8, 0u8, 255u8) } }
+        let (first, last) = (word(b, at + 4), word(b, at + 8))
+        let p = at + 20
+        let i = first
+        while i <= last {
+            if end - p < 6 { return false }
+            k.paint(i, b[p + 2], b[p + 3], b[p + 4], b[p + 5])
+            let named = (half(b, p) & 1) != 0
+            p += 6
+            if named {
+                if end - p < 2 || half(b, p) > end - p - 2 { return false }
+                p += 2 + half(b, p)
+            }
+            i += 1
+        }
+        return true
+    }
+    if kind == 0x0004 || kind == 0x0011 {
+        if k.modern { return true }
+        if size < 2 { return false }
+        let p = at + 2
+        let i: u64 = 0
+        for _ in 0..half(b, at) {
+            if end - p < 2 { return false }
+            i += b[p].to_u64()
+            let count: u64 = if b[p + 1] == 0u8 { 256 } else { b[p + 1].to_u64() }
+            p += 2
+            if end - p < count * 3 { return false }
+            for _ in 0..count {
+                let c: [u8; 3] = [b[p], b[p + 1], b[p + 2]]
+                // El bloque más viejo usa colores de 0 a 63.
+                if kind == 0x0011 { for n in 0..3u64 { let v = c[n].to_u64(); c[n] = if v > 63 { 255u8 } else { (v * 255 / 63).to_u8() } } }
+                k.paint(i, c[0], c[1], c[2], 255u8)
+                p += 3
+                i += 1
+            }
+        }
+        return true
+    }
+    if kind == 0x2018 {
+        if size < 10 { return false }
+        if half(b, at) > 0 && k.tag is .None {
+            if size < 15 { return false }
+            k.tag = .Some(Tag { from: half(b, at + 10), to: half(b, at + 12), way: b[at + 14].to_u64() })
+        }
+    }
+    true
+}
+
+priv fn mix(mode: u64, back: u64, ink: u64) -> u64 {
+    if mode == 1 { back * ink / 255 }
+    else if mode == 2 { back + ink - back * ink / 255 }
+    else if mode == 16 { if back + ink > 255 { 255 } else { back + ink } }
+    else { ink }
+}
+
+/// Pone un color encima de otro en `out[at..at + 4]`.
+priv fn lay(mut out: Vec<u8>, at: u64, ink: [u64; 4], mode: u64) {
+    let a = ink[3]
+    if a == 0 { return }
+    let under = out[at + 3].to_u64()
+    // Lo que tapa y lo que queda del fondo, los dos por 255.
+    let (top, rest) = (a * 255, under * (255 - a))
+    let sum = top + rest
+    for c in 0..3u64 {
+        let back = out[at + c].to_u64()
+        let v = if mode == 0 || under == 0 { ink[c] } else { ((255 - under) * ink[c] + under * mix(mode, back, ink[c])) / 255 }
+        out[at + c] = ((v * top + back * rest + sum / 2) / sum).to_u8()
+    }
+    out[at + 3] = ((sum + 127) / 255).to_u8()
+}
+
+/// Lo que tienen en común el dibujo y un pedazo que mide `len` y empieza en `at`: desde dónde y hasta dónde del dibujo.
+priv fn common(at: i64, len: u64, all: u64) -> (u64, u64) {
+    let end = at + len.to_i64()
+    if end <= 0 || at >= all.to_i64() { return (0, 0) }
+    (if at < 0 { 0u64 } else { at.to_u64() }, if end > all.to_i64() { all } else { end.to_u64() })
+}
+
+struct Page { w: u64, h: u64, bpp: u64, hole: u64 }
+
+/// Sigue un enlace hasta el pedazo que sí tiene píxeles.
+priv fn Book.real(k: Book, b: [u8], from: Cel) -> Option<Cel> {
+    let c = from
+    // Un archivo sano enlaza directo; uno dañado podría dar vueltas.
+    for _ in 0..8u64 {
+        if c.kind == 0 || c.kind == 2 { return .Some(c) }
+        if c.kind != 1 || c.end - c.at < 2 { return .None }
+        let n = half(b, c.at)
+        if n >= k.times.len() { return .None }
+        let found: Option<Cel> = .None
+        for i in k.starts[n]..k.starts[n + 1] { if k.cels[i].layer == from.layer { found = .Some(k.cels[i]); break } }
+        let .Some(next) = found else { return .None }
+        c = next
+    }
+    .None
+}
+
+/// Un cuadro completo. `None` si está dañado o ya no alcanza el trabajo; entonces `work` queda en cero.
+priv fn Book.frame(k: Book, b: [u8], page: Page, n: u64, mut work: u64) -> Option<image.Image> {
+    let all = page.w * page.h
+    if all > work { work = 0; return .None }
+    work -= all
+    let out = std.Vec.filled<u8>(all * 4, 0u8)
+    let order: Vec<u64> = []
+    for i in k.starts[n]..k.starts[n + 1] {
+        let c = k.cels[i]
+        if c.layer >= k.layers.len() { return .None }
+        // De abajo arriba por capa más su desvío; si empatan, primero el de menor desvío.
+        order.push(((c.layer.to_i64() + c.z + 32768).to_u64() << 34) | ((c.z + 32768).to_u64() << 18) | i)
+    }
+    order.sort()
+    for key in order {
+        let c = k.cels[key & 0x3ffff]
+        let layer = k.layers[c.layer]
+        let opacity = layer.opacity * c.opacity / 255
+        if opacity == 0 { continue }
+        if layer.tiles || c.kind == 3 { return .None }
+        let .Some(d) = k.real(b, c) else { return .None }
+        if d.end - d.at < 4 { return .None }
+        let (w, h) = (half(b, d.at), half(b, d.at + 2))
+        if w == 0 || h == 0 { continue }
+        let (x0, x1) = common(c.x, w, page.w)
+        let (y0, y1) = common(c.y, h, page.h)
+        if x0 >= x1 || y0 >= y1 { continue }
+        if w * h > work { work = 0; return .None }
+        work -= w * h
+        let need = w * h * page.bpp
+        let raw: Vec<u8> = []
+        if d.kind == 2 {
+            raw = try { std.compress.deflate.inflate_into_exact(b[d.at + 4..d.end], need, 1000000)? } catch { _ => return .None }
+        } else if d.end - d.at - 4 < need { return .None }
+        let px = if d.kind == 2 { raw.view_of() } else { b[d.at + 4..d.end] }
+        for y in y0..y1 {
+            let row = (y.to_i64() - c.y).to_u64() * w
+            for x in x0..x1 {
+                let p = (row + (x.to_i64() - c.x).to_u64()) * page.bpp
+                let ink: [u64; 4] = [0, 0, 0, 0]
+                if page.bpp == 4 {
+                    for m in 0..4u64 { ink[m] = px[p + m].to_u64() }
+                } else if page.bpp == 2 {
+                    let v = px[p].to_u64()
+                    ink = [v, v, v, px[p + 1].to_u64()]
+                } else {
+                    let v = px[p].to_u64()
+                    if v == page.hole && !layer.solid { continue }
+                    for m in 0..4u64 { ink[m] = k.palette[v * 4 + m].to_u64() }
+                }
+                ink[3] = ink[3] * opacity / 255
+                lay(mut out, (y * page.w + x) * 4, ink, layer.mode)
+            }
+        }
+    }
+    .Some(image.Image { w: page.w.to_u32(), h: page.h.to_u32(), pixels: move out })
+}
+
+/// Los cuadros en el orden en que se mueven: los de la primera etiqueta o todos.
+priv fn Book.play(k: Book) -> Vec<u64> {
+    let count = k.times.len()
+    let (from, to, way) = (0u64, count - 1, 0u64)
+    if k.tag is .Some(t) { if t.from < count && t.from <= t.to {
+        from = t.from
+        to = if t.to < count { t.to } else { count - 1 }
+        way = t.way
+    } }
+    let out: Vec<u64> = []
+    let len = to - from + 1
+    // La ida y vuelta no repite los de las puntas.
+    let total = if way >= 2 && way <= 3 && len > 2 { len * 2 - 2 } else { len }
+    let back = way == 1 || way == 3
+    for i in 0..total {
+        if out.len() == taller.hojas.MAX_FRAMES { break }
+        let step = if i < len { i } else { total - i }
+        out.push(if back { to - step } else { from + step })
+    }
+    out
+}
+
+/// Los cuadros listos para subirse, o `None` si el archivo está dañado, a medio guardar o usa algo que aquí no se lee.
+pub fn read(b: [u8]) -> Option<taller.hojas.Strip> {
+    if b.len < 128 || b.len > MAX_BYTES || half(b, 4) != 0xa5e0 || word(b, 0) > b.len { return .None }
+    let (count, w, h, depth) = (half(b, 6), half(b, 8), half(b, 10), half(b, 12))
+    let bpp: u64 = if depth == 32 { 4 } else if depth == 16 { 2 } else if depth == 8 { 1 } else { 0 }
+    if count == 0 || w == 0 || h == 0 || w > MAX_WIDE || h > MAX_WIDE || bpp == 0 { return .None }
+    let speed = half(b, 18)
+    let k = Book { flags: word(b, 14), palette: std.Vec.filled<u8>(1024, 0u8) }
+    for i in 0..256u64 { k.paint(i, 0u8, 0u8, 0u8, 255u8) }
+    let at: u64 = 128
+    for _ in 0..count {
+        if b.len - at < 16 { return .None }
+        let size = word(b, at)
+        if size < 16 || size > b.len - at || half(b, at + 4) != 0xf1fa { return .None }
+        k.starts.push(k.cels.len())
+        let ms = half(b, at + 8)
+        k.times.push(if ms > 0 { ms } else if speed > 0 { speed } else { 100 })
+        let chunks = word(b, at + 12)
+        if chunks == 0 { chunks = half(b, at + 6) }
+        let (p, end) = (at + 16, at + size)
+        for _ in 0..chunks {
+            if end - p < 6 { return .None }
+            let len = word(b, p)
+            if len < 6 || len > end - p || !k.chunk(b, half(b, p + 4), p + 6, p + len) { return .None }
+            p += len
+        }
+        at = end
+    }
+    k.starts.push(k.cels.len())
+    let page = Page { w, h, bpp, hole: b[28].to_u64() }
+    let (up, down) = taller.hojas.scale(w, h)
+    let work = MAX_WORK
+    let frames: Vec<image.Image> = []
+    let list = k.play()
+    let sum: u64 = 0
+    for i in 0..list.len() {
+        // Al volver, la animación repite cuadros que ya están hechos.
+        let twin: Option<u64> = .None
+        for j in 0..i { if list[j] == list[i] { twin = .Some(j); break } }
+        if twin is .Some(j) { let same = frames[j].clone(); frames.push(move same) }
+        else {
+            let made = k.frame(b, page, list[i], mut work)
+            if made is .None {
+                // Si solo faltó trabajo se muestran los cuadros que hay.
+                if frames.len() > 0 && work == 0 { break }
+                return .None
+            }
+            let .Some(full) = move made else { return .None }
+            frames.push(taller.hojas.cut(full, 0, w, h, up, down))
+        }
+        sum += k.times[list[i]]
+    }
+    if frames.len() == 0 { return .None }
+    let ms = (sum + frames.len() / 2) / frames.len()
+    .Some(taller.hojas.Strip { frames: move frames, ms: if ms < 40 { 40 } else if ms > taller.hojas.MAX_MS { taller.hojas.MAX_MS } else { ms } })
+}
