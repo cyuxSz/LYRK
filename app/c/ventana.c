@@ -388,7 +388,9 @@ static int avisar(const wchar_t *texto, UINT tipo) {
         int bx = g_av.todo.cx - aire - (g_av.n - i) * bw - (g_av.n - 1 - i) * hueco;
         g_av.botones[i] = (RECT){ bx, aire * 2 + alto, bx + bw, aire * 2 + alto + bh };
     }
-    alignas(4) static const struct { DLGTEMPLATE t; WORD menu, clase, titulo; } plantilla = { .t = { .style = WS_POPUP | WS_CLIPCHILDREN } };
+    // Sin WS_VISIBLE, Windows espera a que no queden mensajes para mostrarlo: si no paran de llegar, la app se queda bloqueada detrás de
+    // un aviso que nadie ve.
+    alignas(4) static const struct { DLGTEMPLATE t; WORD menu, clase, titulo; } plantilla = { .t = { .style = WS_POPUP | WS_CLIPCHILDREN | WS_VISIBLE } };
     MessageBeep(MB_ICONWARNING);
     INT_PTR r = DialogBoxIndirectParamW(GetModuleHandleW(NULL), &plantilla.t, g_win, aviso, 0);
     DeleteObject(g_av.letra);
