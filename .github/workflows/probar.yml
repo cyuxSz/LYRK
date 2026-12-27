@@ -48,6 +48,8 @@ jobs:
       - if: runner.os == 'Windows' && !cancelled()
         run: python app/guion_prueba.py lyrk.exe
       - if: runner.os == 'Windows' && !cancelled()
+        run: python app/tablero_prueba.py lyrk.exe
+      - if: runner.os == 'Windows' && !cancelled()
         run: python app/personaje_prueba.py lyrk.exe
       - if: runner.os == 'Windows' && !cancelled()
         run: python app/largo_prueba.py lyrk.exe
