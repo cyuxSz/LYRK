@@ -1,0 +1,30 @@
+namespace taller.mezclas_tests
+
+priv fn near(got: [u64; 3], want: [u64; 3]) -> bool {
+    for c in 0..3u64 { if got[c] > want[c] + 1 || want[c] > got[c] + 1 { return false } }
+    true
+}
+
+/// Calculados aparte, en punto flotante, con las fórmulas del W3C.
+test "cada mezcla da el color de su fórmula" {
+    for (mode, want) in [(0u64, [180u64, 60u64, 220u64]), (1u64, [71u64, 47u64, 43u64]), (2u64, [209u64, 213u64, 227u64]), (3u64, [141u64, 171u64, 86u64]), (4u64, [100u64, 60u64, 50u64]),
+        (5u64, [180u64, 200u64, 220u64]), (7u64, [35u64, 21u64, 17u64]), (8u64, [164u64, 94u64, 199u64]), (9u64, [125u64, 177u64, 96u64]), (10u64, [80u64, 140u64, 170u64]),
+        (11u64, [139u64, 166u64, 184u64]), (12u64, [216u64, 103u64, 253u64]), (13u64, [96u64, 203u64, 43u64]), (14u64, [217u64, 102u64, 255u64]), (15u64, [60u64, 160u64, 10u64]),
+        (17u64, [0u64, 140u64, 0u64]), (18u64, [142u64, 255u64, 58u64]), (19u64, [180u64, 60u64, 220u64])] {
+        assert near(taller.mezclas.mix(mode, [100, 200, 50], [180, 60, 220]), want)
+    }
+    // Las que aclaran, con un color que no lo quema todo: 100 / (1 - 40/255), 30 / (1 - 90/255) y 50 / (1 - 100/255).
+    assert near(taller.mezclas.mix(6, [100, 30, 50], [40, 90, 100]), [119, 46, 82]) && near(taller.mezclas.mix(16, [100, 30, 50], [40, 90, 100]), [140, 120, 150])
+}
+
+test "ninguna mezcla se sale de 0 a 255, ni con negro o blanco" {
+    let tones: [u64; 6] = [0, 1, 127, 128, 254, 255]
+    for mode in 0..taller.mezclas.LAST + 2 { for a in tones { for b in tones { for c in tones {
+        for (back, ink) in [([a, b, c], [c, a, b]), ([a, a, a], [b, c, b]), ([a, b, c], [b, b, b])] {
+            for v in taller.mezclas.mix(mode, back, ink) { assert v <= 255 }
+        }
+    } } } }
+    // Sobre gris, el tono y la saturación de otro gris no cambian nada.
+    for mode in [12u64, 13u64, 14u64] { assert near(taller.mezclas.mix(mode, [90, 90, 90], [200, 200, 200]), [90, 90, 90]) }
+    assert taller.mezclas.mix(18, [0, 5, 0], [0, 0, 9]) == [0, 255, 0] && taller.mezclas.mix(7, [255, 0, 9], [0, 0, 0]) == [255, 0, 0]
+}

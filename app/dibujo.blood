@@ -1,6 +1,6 @@
 /// Lee dibujos de Aseprite (.aseprite y .ase) sin abrir el programa y arma los cuadros que se ven en una tarjeta.
 ///
-/// Escrito desde la especificación pública del formato. No lee mapas de tiles y dibuja como normales las mezclas que no conoce.
+/// Escrito desde la especificación pública del formato. No lee los tiles que están en otro archivo.
 namespace taller.dibujo
 
 pub const MAX_BYTES: u64 = 67108864
@@ -10,10 +10,26 @@ const MAX_CELS: u64 = 200000
 const MAX_PALETTES: u64 = 1024
 /// Píxeles que se abren o se mezclan por archivo. Si no alcanzan, se ven menos cuadros.
 const MAX_WORK: u64 = 67108864
+/// Juegos de tiles por archivo.
+const MAX_SETS: u64 = 4096
 
 /// Una capa con lo que hereda de sus grupos: opacidad 0 si no se ve.
 @derive(Copy)
-struct Layer { opacity: u64, mode: u64, solid: bool, tiles: bool }
+struct Layer { opacity: u64, mode: u64, solid: bool, tiles: bool, set: u64 = 0 }
+
+/// Un juego de tiles: `count` dibujos de `w` por `h`, uno debajo del otro. `at..end` son sus datos comprimidos en el archivo.
+struct Tiles {
+    id: u64
+    count: u64
+    w: u64
+    h: u64
+    at: u64
+    end: u64
+    /// Si es falso, el lugar vacío se marca con todos los bits en vez de con el tile 0. Así lo hacían versiones viejas.
+    zero: bool
+    /// Sus píxeles, si alguna capa que se ve los usa.
+    px: Vec<u8> = []
+}
 
 /// Un pedazo de dibujo en una capa. `at..end` son sus datos en el archivo, desde su ancho o desde el cuadro al que enlaza.
 @derive(Copy)
@@ -27,6 +43,7 @@ struct Book {
     layers: Vec<Layer> = []
     /// Opacidad acumulada de los grupos abiertos, uno por nivel.
     groups: Vec<u64> = []
+    sets: Vec<Tiles> = []
     cels: Vec<Cel> = []
     /// Dónde empiezan los pedazos de cada cuadro.
     starts: Vec<u64> = []
@@ -68,12 +85,32 @@ priv fn Book.chunk(mut k: Book, b: [u8], kind: u64, at: u64, end: u64) -> bool {
         // La opacidad de un grupo se reparte entre sus capas. Aseprite junta antes el grupo, así que donde se enciman puede variar un poco.
         let opacity: u64 = if (flags & 1) == 0 || (flags & 64) != 0 { 0 } else { above * own / 255 }
         if sort == 1 { k.groups.push(opacity) }
-        k.layers.push(Layer { opacity: if sort == 1 { 0 } else { opacity }, mode: half(b, at + 10), solid: (flags & 8) != 0, tiles: sort == 2 })
+        let set: u64 = 0
+        if sort == 2 {
+            // Va después del nombre.
+            if size < 18 || size - 18 < half(b, at + 16) + 4 { return false }
+            set = word(b, at + 18 + half(b, at + 16))
+        }
+        k.layers.push(Layer { opacity: if sort == 1 { 0 } else { opacity }, mode: half(b, at + 10), solid: (flags & 8) != 0, tiles: sort == 2, set })
         return true
     }
     if kind == 0x2005 {
         if size < 16 || k.cels.len() >= MAX_CELS { return false }
         k.cels.push(Cel { layer: half(b, at), x: signed(b, at + 2), y: signed(b, at + 4), opacity: b[at + 6].to_u64(), kind: half(b, at + 7), z: signed(b, at + 9), at: at + 16, end })
+        return true
+    }
+    if kind == 0x2023 {
+        if size < 34 || k.sets.len() >= MAX_SETS { return false }
+        let flags = word(b, at + 4)
+        let p = at + 34 + half(b, at + 32) + (if (flags & 1) != 0 { 8u64 } else { 0u64 })
+        // Sin sus tiles aquí adentro queda vacío, y lo que los use no se lee.
+        let (from, to) = (p, p)
+        if (flags & 2) != 0 {
+            if p > end || end - p < 4 || word(b, p) > end - p - 4 { return false }
+            from = p + 4
+            to = from + word(b, p)
+        }
+        k.sets.push(Tiles { id: word(b, at), count: word(b, at + 8), w: half(b, at + 12), h: half(b, at + 14), at: from, end: to, zero: (flags & 4) != 0 })
         return true
     }
     if kind == 0x2019 {
@@ -127,13 +164,6 @@ priv fn Book.chunk(mut k: Book, b: [u8], kind: u64, at: u64, end: u64) -> bool {
     true
 }
 
-priv fn mix(mode: u64, back: u64, ink: u64) -> u64 {
-    if mode == 1 { back * ink / 255 }
-    else if mode == 2 { back + ink - back * ink / 255 }
-    else if mode == 16 { if back + ink > 255 { 255 } else { back + ink } }
-    else { ink }
-}
-
 /// Pone un color encima de otro en `out[at..at + 4]`.
 priv fn lay(mut out: Vec<u8>, at: u64, ink: [u64; 4], mode: u64) {
     let a = ink[3]
@@ -142,9 +172,12 @@ priv fn lay(mut out: Vec<u8>, at: u64, ink: [u64; 4], mode: u64) {
     // Lo que tapa y lo que queda del fondo, los dos por 255.
     let (top, rest) = (a * 255, under * (255 - a))
     let sum = top + rest
+    let plain = mode == 0 || under == 0
+    let mixed: [u64; 3] = [ink[0], ink[1], ink[2]]
+    if !plain { mixed = taller.mezclas.mix(mode, [out[at].to_u64(), out[at + 1].to_u64(), out[at + 2].to_u64()], mixed) }
     for c in 0..3u64 {
         let back = out[at + c].to_u64()
-        let v = if mode == 0 || under == 0 { ink[c] } else { ((255 - under) * ink[c] + under * mix(mode, back, ink[c])) / 255 }
+        let v = if plain { ink[c] } else { ((255 - under) * ink[c] + under * mixed[c]) / 255 }
         out[at + c] = ((v * top + back * rest + sum / 2) / sum).to_u8()
     }
     out[at + 3] = ((sum + 127) / 255).to_u8()
@@ -164,7 +197,7 @@ priv fn Book.real(k: Book, b: [u8], from: Cel) -> Option<Cel> {
     let c = from
     // Un archivo sano enlaza directo; uno dañado podría dar vueltas.
     for _ in 0..8u64 {
-        if c.kind == 0 || c.kind == 2 { return .Some(c) }
+        if c.kind == 0 || c.kind == 2 || c.kind == 3 { return .Some(c) }
         if c.kind != 1 || c.end - c.at < 2 { return .None }
         let n = half(b, c.at)
         if n >= k.times.len() { return .None }
@@ -174,6 +207,43 @@ priv fn Book.real(k: Book, b: [u8], from: Cel) -> Option<Cel> {
         c = next
     }
     .None
+}
+
+/// Abre los tiles que usan las capas que se ven. `false` si alguno falta, está dañado o ya no alcanza el trabajo.
+priv fn Book.open_sets(mut k: Book, b: [u8], bpp: u64, mut work: u64) -> bool {
+    for n in 0..k.layers.len() {
+        if !k.layers[n].tiles || k.layers[n].opacity == 0 { continue }
+        let .Some(i) = k.set_of(k.layers[n].set) else { return false }
+        if k.sets[i].px.len() > 0 { continue }
+        let (w, h, count) = (k.sets[i].w, k.sets[i].h, k.sets[i].count)
+        if w == 0 || h == 0 || count == 0 || k.sets[i].at == k.sets[i].end { return false }
+        if count > work || w * h > work / count { return false }
+        work -= w * h * count
+        k.sets[i].px = try { std.compress.deflate.inflate_into_exact(b[k.sets[i].at..k.sets[i].end], w * h * count * bpp, 1000000)? } catch { _ => return false }
+    }
+    true
+}
+
+priv fn Book.set_of(k: Book, id: u64) -> Option<u64> {
+    for i in 0..k.sets.len() { if k.sets[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Un mapa de tiles ya abierto: `w` por `h` lugares de cuatro bytes, con qué bits dicen el tile y cómo se voltea.
+struct Grid { w: u64, id: u64, flip_x: u64, flip_y: u64, turn: u64, cells: Vec<u8> = [] }
+
+/// El píxel de su juego de tiles que va en (x, y) del mapa; `None` si ese lugar está vacío.
+priv fn Grid.spot(g: Grid, t: Tiles, x: u64, y: u64) -> Option<u64> {
+    let v = word(g.cells.view_of(), (y / t.h * g.w + x / t.w) * 4)
+    let n = v & g.id
+    if (if t.zero { n == 0 } else { v == 0xffffffff }) || n >= t.count { return .None }
+    let (px, py) = (x % t.w, y % t.h)
+    if (v & g.flip_x) != 0 { px = t.w - 1 - px }
+    if (v & g.flip_y) != 0 { py = t.h - 1 - py }
+    if (v & g.turn) != 0 { std.mem.swap(mut px, mut py) }
+    // Un tile que no es cuadrado y va girado no llena su lugar.
+    if px >= t.w || py >= t.h { return .None }
+    .Some((n * t.h + py) * t.w + px)
 }
 
 /// Un cuadro completo. `None` si está dañado o ya no alcanza el trabajo; entonces `work` queda en cero.
@@ -196,26 +266,46 @@ priv fn Book.frame(k: Book, b: [u8], page: Page, n: u64, mut work: u64) -> Optio
         let layer = k.layers[c.layer]
         let opacity = layer.opacity * c.opacity / 255
         if opacity == 0 { continue }
-        if layer.tiles || c.kind == 3 { return .None }
         let .Some(d) = k.real(b, c) else { return .None }
-        if d.end - d.at < 4 { return .None }
+        if layer.tiles != (d.kind == 3) || d.end - d.at < 4 { return .None }
         let (w, h) = (half(b, d.at), half(b, d.at + 2))
         if w == 0 || h == 0 { continue }
+        let grid = Grid { w, id: 0, flip_x: 0, flip_y: 0, turn: 0 }
+        let set: u64 = 0
+        if layer.tiles {
+            // Aseprite siempre usa 32 bits por lugar.
+            if d.end - d.at < 32 || half(b, d.at + 4) != 32 { return .None }
+            set = k.set_of(layer.set) ?? k.sets.len()
+            if set == k.sets.len() || k.sets[set].px.len() == 0 { return .None }
+            if w * h > work { work = 0; return .None }
+            work -= w * h
+            let cells = try { std.compress.deflate.inflate_into_exact(b[d.at + 32..d.end], w * h * 4, 1000000)? } catch { _ => return .None }
+            grid = Grid { w, id: word(b, d.at + 6), flip_x: word(b, d.at + 10), flip_y: word(b, d.at + 14), turn: word(b, d.at + 18), cells: move cells }
+            w *= k.sets[set].w
+            h *= k.sets[set].h
+        }
         let (x0, x1) = common(c.x, w, page.w)
         let (y0, y1) = common(c.y, h, page.h)
         if x0 >= x1 || y0 >= y1 { continue }
-        if w * h > work { work = 0; return .None }
-        work -= w * h
+        // De un mapa solo se recorre lo que cae en el dibujo.
+        let area = if layer.tiles { (x1 - x0) * (y1 - y0) } else { w * h }
+        if area > work { work = 0; return .None }
+        work -= area
         let need = w * h * page.bpp
         let raw: Vec<u8> = []
-        if d.kind == 2 {
+        if layer.tiles {} else if d.kind == 2 {
             raw = try { std.compress.deflate.inflate_into_exact(b[d.at + 4..d.end], need, 1000000)? } catch { _ => return .None }
         } else if d.end - d.at - 4 < need { return .None }
-        let px = if d.kind == 2 { raw.view_of() } else { b[d.at + 4..d.end] }
+        let px = if layer.tiles { k.sets[set].px.view_of() } else if d.kind == 2 { raw.view_of() } else { b[d.at + 4..d.end] }
         for y in y0..y1 {
-            let row = (y.to_i64() - c.y).to_u64() * w
+            let line = (y.to_i64() - c.y).to_u64()
             for x in x0..x1 {
-                let p = (row + (x.to_i64() - c.x).to_u64()) * page.bpp
+                let at = line * w + (x.to_i64() - c.x).to_u64()
+                if layer.tiles {
+                    let .Some(spot) = grid.spot(k.sets[set], (x.to_i64() - c.x).to_u64(), line) else { continue }
+                    at = spot
+                }
+                let p = at * page.bpp
                 let ink: [u64; 4] = [0, 0, 0, 0]
                 if page.bpp == 4 {
                     for m in 0..4u64 { ink[m] = px[p + m].to_u64() }
@@ -292,6 +382,7 @@ pub fn read(b: [u8]) -> Option<taller.hojas.Strip> {
     let page = Page { w, h, bpp, hole: b[28].to_u64() }
     let (up, down) = taller.hojas.scale(w, h)
     let work = MAX_WORK
+    if !k.open_sets(b, bpp, mut work) { return .None }
     let frames: Vec<image.Image> = []
     let list = k.play()
     let sum: u64 = 0

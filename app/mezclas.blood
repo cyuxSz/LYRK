@@ -1,0 +1,75 @@
+/// Las mezclas entre capas de un dibujo de Aseprite, con los números que usa su archivo.
+///
+/// Las fórmulas son las públicas del W3C (Compositing and Blending); suma, resta y división no están ahí y son las cuentas directas.
+namespace taller.mezclas
+
+/// La última que existe; una más nueva se dibuja como normal.
+pub const LAST: u64 = 18
+
+priv fn times(a: u64, b: u64) -> u64 { (a * b + 127) / 255 }
+priv fn screen(a: u64, b: u64) -> u64 { a + b - times(a, b) }
+priv fn hard(back: u64, ink: u64) -> u64 { if ink < 128 { times(back, ink * 2) } else { screen(back, ink * 2 - 255) } }
+
+priv fn soft(back: u64, ink: u64) -> u64 {
+    let (b, s) = (back.to_f64() / 255.0, ink.to_f64() / 255.0)
+    if s <= 0.5 { return byte(b - (1.0 - 2.0 * s) * b * (1.0 - b)) }
+    let d = if b <= 0.25 { ((16.0 * b - 12.0) * b + 4.0) * b } else { std.f64.sqrt(b) }
+    byte(b + (2.0 * s - 1.0) * (d - b))
+}
+
+priv fn byte(v: f64) -> u64 { if v <= 0.0 { 0 } else if v >= 1.0 { 255 } else { (v * 255.0 + 0.5).to_u64() } }
+
+/// Un canal de una mezcla que trata a cada uno por separado.
+priv fn channel(mode: u64, b: u64, s: u64) -> u64 {
+    match mode {
+        1 => times(b, s)
+        2 => screen(b, s)
+        3 => hard(s, b)
+        4 => if b < s { b } else { s }
+        5 => if b > s { b } else { s }
+        6 => if b == 0 { 0 } else if b + s >= 255 { 255 } else { b * 255 / (255 - s) }
+        7 => if b == 255 { 255 } else if 255 - b >= s { 0 } else { 255 - (255 - b) * 255 / s }
+        8 => hard(b, s)
+        9 => soft(b, s)
+        10 => if b > s { b - s } else { s - b }
+        11 => b + s - 2 * b * s / 255
+        16 => if b + s > 255 { 255 } else { b + s }
+        17 => if b > s { b - s } else { 0 }
+        18 => if b == 0 { 0 } else if b >= s { 255 } else { b * 255 / s }
+        _ => s
+    }
+}
+
+priv fn low(c: [f64; 3]) -> f64 { std.f64.min(c[0], std.f64.min(c[1], c[2])) }
+priv fn high(c: [f64; 3]) -> f64 { std.f64.max(c[0], std.f64.max(c[1], c[2])) }
+priv fn light(c: [f64; 3]) -> f64 { 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2] }
+
+/// El mismo color con otra luz; lo que se sale se acerca al gris de esa luz.
+priv fn lit(c: [f64; 3], to: f64) -> [f64; 3] {
+    let by = to - light(c)
+    let out: [f64; 3] = [c[0] + by, c[1] + by, c[2] + by]
+    let (lo, hi) = (low(out), high(out))
+    if lo < 0.0 { for i in 0..3u64 { out[i] = to + (out[i] - to) * to / (to - lo) } }
+    if hi > 1.0 { for i in 0..3u64 { out[i] = to + (out[i] - to) * (1.0 - to) / (hi - to) } }
+    out
+}
+
+/// El mismo tono con otra saturación.
+priv fn vivid(c: [f64; 3], to: f64) -> [f64; 3] {
+    let (lo, hi) = (low(c), high(c))
+    if hi <= lo { return [0.0, 0.0, 0.0] }
+    [(c[0] - lo) * to / (hi - lo), (c[1] - lo) * to / (hi - lo), (c[2] - lo) * to / (hi - lo)]
+}
+
+/// Lo que sale de poner `ink` sobre `back`, los dos opacos: rojo, verde y azul de 0 a 255.
+pub fn mix(mode: u64, back: [u64; 3], ink: [u64; 3]) -> [u64; 3] {
+    if mode == 0 || mode > LAST { return ink }
+    if mode < 12 || mode > 15 { return [channel(mode, back[0], ink[0]), channel(mode, back[1], ink[1]), channel(mode, back[2], ink[2])] }
+    let b: [f64; 3] = [back[0].to_f64() / 255.0, back[1].to_f64() / 255.0, back[2].to_f64() / 255.0]
+    let s: [f64; 3] = [ink[0].to_f64() / 255.0, ink[1].to_f64() / 255.0, ink[2].to_f64() / 255.0]
+    let out = if mode == 12 { lit(vivid(s, high(b) - low(b)), light(b)) }
+        else if mode == 13 { lit(vivid(b, high(s) - low(s)), light(b)) }
+        else if mode == 14 { lit(s, light(b)) }
+        else { lit(b, light(s)) }
+    [byte(out[0]), byte(out[1]), byte(out[2])]
+}
