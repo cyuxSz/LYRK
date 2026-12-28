@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
     (fuera / "ideas.md").write_text("# El viaje\n", "utf-8")
     (fuera / "otro.zip").write_bytes(b"x")
     lienzo.write_text(json.dumps(dict(formato=2, siguiente=2, cables=[], tarjetas=[
-        dict(id=1, shape=0, color=0, x=100, y=400, title="Bandera", body="", kind="nota", sheet="", needs=[], sets=[])])), "utf-8")
+        dict(id=1, shape=0, color=0, x=180, y=400, title="Bandera", body="", kind="nota", sheet="", needs=[], sets=[])])), "utf-8")
     tarjetas = lambda: {t["title"]: t for t in json.loads(lienzo.read_text("utf-8"))["tarjetas"]}
     p, h = abrir(casa)
     try:
