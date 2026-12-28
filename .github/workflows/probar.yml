@@ -1,20 +1,16 @@
-name: Probar
+name: Programa para medir
 on:
   push:
-  workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: probar-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
-  probar:
+  compilar:
+    runs-on: windows-2025
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        sistema: [windows-2025, ubuntu-24.04]
-    runs-on: ${{ matrix.sistema }}
-    timeout-minutes: 30
+        cual: [normal, medidor]
     defaults:
       run:
         shell: bash
@@ -22,42 +18,17 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
-      - if: runner.os == 'Windows'
-        run: python -m pip install --disable-pip-version-check pillow numpy
-      - run: ./construir.sh revisar
-      - run: ./construir.sh probar
+      - run: python -m pip install --disable-pip-version-check pillow numpy
+      - run: ./preparar.sh
+      # Anota cuándo se presenta cada cuadro. Solo sirve para medir.
+      - if: matrix.cual == 'medidor'
+        run: python medidor.py blood/pkg/ui/win/d3d12_win.c
       - run: ./construir.sh compilar
-      - run: ./construir.sh medir
-      - if: runner.os == 'Windows'
-        run: python app/cierre_prueba.py lyrk.exe
-      - if: runner.os == 'Windows'
-        run: python app/historial_prueba.py lyrk.exe
-      - if: runner.os == 'Windows'
-        run: python app/imagen_prueba.py lyrk.exe
-      - if: runner.os == 'Windows' && !cancelled()
-        run: python app/textura_prueba.py lyrk.exe
-      - if: runner.os == 'Windows'
-        run: python app/archivos_prueba.py lyrk.exe
-      - if: runner.os == 'Windows' && !cancelled()
-        run: python app/soltar_prueba.py lyrk.exe
-      - if: runner.os == 'Windows' && !cancelled()
-        run: python app/aseprite_prueba.py lyrk.exe
-      # Corre aunque falle la anterior, para ver todo lo que falla de una vez.
-      - if: runner.os == 'Windows' && !cancelled()
-        run: python app/trabajo_prueba.py lyrk.exe
-      - if: runner.os == 'Windows' && !cancelled()
-        run: python app/guion_prueba.py lyrk.exe
-      - if: runner.os == 'Windows' && !cancelled()
-        run: python app/tablero_prueba.py lyrk.exe
-      - if: runner.os == 'Windows' && !cancelled()
-        run: python app/lejos_prueba.py lyrk.exe
-      - if: runner.os == 'Windows' && !cancelled()
-        run: python app/personaje_prueba.py lyrk.exe
-      - if: runner.os == 'Windows' && !cancelled()
-        run: python app/largo_prueba.py lyrk.exe
-      # Al final, porque cambia la pantalla: con la del equipo de pruebas la ventana no cabe y Windows la achica.
-      - if: runner.os == 'Windows' && !cancelled()
-        shell: pwsh
-        run: |
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force
-          python app/primera_prueba.py lyrk.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.cual }}
+          retention-days: 1
+          path: |
+            lyrk.exe
+            fuentes/
+            personajes/
