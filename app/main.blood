@@ -13,6 +13,7 @@ extern service Desktop {
     priv fn maximized() -> i32 = "taller_maximized";
     priv fn colors(panel: u32, text: u32, line: u32, hot: u32, accent: u32, mark: u32) = "taller_colors";
     priv fn front() -> i32 = "taller_front";
+    priv fn size() -> u32 = "taller_size";
     priv fn reveal(path: [u8]) = "taller_reveal";
     priv fn aseprite(mut out: [u8]) -> u64 = "taller_aseprite";
     priv fn paint(program: [u8], path: [u8]) -> i32 = "taller_paint";
@@ -488,6 +489,12 @@ priv fn sync_text(mut s: taller.vista.App, open: u64, mut room: Vec<u8>) -> u64 
     0
 }
 
+/// La vista con que se abre un lienzo, según el tamaño de la ventana.
+priv fn look_first(mut app: taller.vista.App) needs { Desktop } {
+    let size = Desktop.size()
+    app.first_look((size >> 16).to_f32(), (size & 65535).to_f32())
+}
+
 pub fn main() -> u8 {
     provide { ui.WindowHost, Desktop, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.os.Libc } {
         if Desktop.prepare() == 0 { return 0u8 }
@@ -528,6 +535,7 @@ pub fn main() -> u8 {
         app.theme = first_theme
         app.font = font
         load_font(mut r, fonts, font)
+        look_first(mut app)
         // Tema cuyo fondo ya está en la GPU.
         let shown = taller.tema.COUNT
         while r.next(mut app,
@@ -597,6 +605,7 @@ pub fn main() -> u8 {
                                 app.back = back
                                 app.dropped = move dropped
                                 app.font = face
+                                look_first(mut app)
                                 app.name = taller.variantes.title(to)
                                 app.variant = taller.variantes.name_of(to)
                                 app.maker = maker

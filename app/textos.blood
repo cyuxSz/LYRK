@@ -217,5 +217,5 @@ pub fn update(path: str, d: taller.modelo.Doc) -> str needs { std.sys.Fs } {
         else { era == absent && taller.guardado.nueva(file, out.data.view_of())? }
     } catch { e => return "No se pudo guardar la tabla. Si está abierta en Excel, ciérrala y vuelve a intentarlo.\n${taller.guardado.motivo(e)}.\n$file" }
     if !ok { return "La tabla cambió mientras se preparaba. Vuelve a intentarlo.\n$file" }
-    "${taller.cambios.count(out.total, "texto", "textos")} · Faltan ${out.missing} · Cambiaron ${out.changed}\n$file"
+    "La tabla tiene ${taller.cambios.count(out.total, "texto", "textos")}. Sin traducir: ${out.missing}. Cambiaron después de traducirse: ${out.changed}.\nEscribe cada idioma en su columna y guárdala.\n$file"
 }
