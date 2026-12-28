@@ -113,7 +113,8 @@ uint64_t taller_dropped(uint8_t *out, uint64_t cap) {
 static LRESULT CALLBACK marco(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
         case WM_NCCALCSIZE: {
-            if (!wp) break;
+            // Al crear la ventana Windows lo pide con `wp` en cero y solo el rectángulo, que está en el mismo lugar. Si no se atiende, la barra
+            // de Windows se queda encima de la de Lyrk hasta que la ventana cambia de tamaño.
             RECT *r = &((NCCALCSIZE_PARAMS *)lp)->rgrc[0];
             LONG arriba = r->top;
             CallWindowProcW(g_win_proc, h, m, wp, lp);
@@ -212,6 +213,14 @@ void taller_window(int32_t que) {
     if (que == 0) ShowWindow(g_win, SW_MINIMIZE);
     if (que == 1) ShowWindow(g_win, IsZoomed(g_win) ? SW_RESTORE : SW_MAXIMIZE);
     if (que == 2) PostMessageW(g_win, WM_CLOSE, 0, 0);
+}
+
+/// Ancho y alto del contenido, sin la escala de la pantalla: el ancho va en los 16 bits altos.
+uint32_t taller_size(void) {
+    RECT r;
+    if (!g_win || !GetClientRect(g_win, &r) || r.right <= 0 || r.bottom <= 0) return 1280u << 16 | 800u;
+    double k = escala(g_win);
+    return (uint32_t)(r.right / k) << 16 | ((uint32_t)(r.bottom / k) & 0xffff);
 }
 
 /// Lo que hay sin guardar, para contestar a Windows cuando va a apagarse.

@@ -53,3 +53,9 @@ jobs:
         run: python app/personaje_prueba.py lyrk.exe
       - if: runner.os == 'Windows' && !cancelled()
         run: python app/largo_prueba.py lyrk.exe
+      # Al final, porque cambia la pantalla: con la del equipo de pruebas la ventana no cabe y Windows la achica.
+      - if: runner.os == 'Windows' && !cancelled()
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python app/primera_prueba.py lyrk.exe

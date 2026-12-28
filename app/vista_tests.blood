@@ -183,7 +183,47 @@ test "crear dos veces no las encima" {
     let s = taller.vista.App.new(taller.modelo.Doc.new())
     taller.vista.update(mut s, .Create { n: 2, w: 1280.0, h: 800.0 })
     taller.vista.update(mut s, .Create { n: 2, w: 1280.0, h: 800.0 })
-    assert s.doc.cards[1].x > s.doc.cards[0].x && s.doc.cards[1].y > s.doc.cards[0].y
+    let (a, b) = (s.doc.cards[0], s.doc.cards[1])
+    assert s.doc.inside(a.x, a.y, a.x + 220.0, a.y + 130.0).len() == 1 && s.doc.inside(b.x, b.y, b.x + 220.0, b.y + 130.0).len() == 1
+}
+
+test "las tarjetas nuevas quedan a la vista, sin taparse ni quedar bajo los paneles" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    for n in 0..9u64 { taller.vista.update(mut s, if n % 3 == 0 { .Add { w: 1280.0, h: 800.0 } } else { .Create { n: n % 3, w: 1280.0, h: 800.0 } }) }
+    for c in s.doc.cards {
+        assert s.doc.inside(c.x, c.y, c.x + 220.0, c.y + 130.0).len() == 1
+        assert c.x >= 150.0 && c.y >= 50.0 && c.x + 220.0 <= 1264.0 && c.y + 130.0 <= 724.0
+    }
+    // Con todo ocupado siguen saliendo, sin quedar exactamente encima de otra.
+    for n in 0..20u64 { taller.vista.update(mut s, .Create { n: 2, w: 1280.0, h: 800.0 }) }
+    assert s.doc.cards.len() == 29
+    for i in 0..29u64 { for j in 0..i { assert s.doc.cards[i].x != s.doc.cards[j].x || s.doc.cards[i].y != s.doc.cards[j].y } }
+}
+
+priv fn spread(n: u64, step: f32) -> taller.vista.App {
+    let d = taller.modelo.Doc.new()
+    for i in 0..n { let _ = d.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: i.to_f32() * step, y: 300.0, title: "T$i", body: "", kind: if i == n / 2 { "dialogo" } else { "nota" } }, 0) }
+    taller.vista.App.new(move d)
+}
+
+test "al abrir se ve todo o, si no se leería, el principio de la historia" {
+    let near = spread(3, 300.0)
+    near.first_look(1280.0, 800.0)
+    assert near.cam.x == 0.0 && near.cam.y == 0.0 && near.cam.step == 0
+    let wide = spread(6, 300.0)
+    wide.first_look(1280.0, 800.0)
+    for c in wide.doc.cards {
+        let (x, y) = wide.cam.to_screen(c.x, c.y)
+        let (x1, y1) = wide.cam.to_screen(c.x + 220.0, c.y + 130.0)
+        assert x >= 150.0 && y >= 40.0 && x1 <= 1280.0 && y1 <= 720.0
+    }
+    let huge = spread(101, 300.0)
+    huge.first_look(1280.0, 800.0)
+    let (x, y) = huge.cam.to_screen(huge.doc.cards[50].x, huge.doc.cards[50].y)
+    assert huge.cam.zoom() == 1.0 && x == 530.0 && y == 335.0 && huge.picked.len() == 0
+    let none = taller.vista.App.new(taller.modelo.Doc.new())
+    none.first_look(1280.0, 800.0)
+    assert none.cam.x == 0.0
 }
 
 test "cambiar de tema no toca el lienzo" {
@@ -229,6 +269,10 @@ test "una capa llena de cables no descarta ninguno" {
         let many = if near { taller.vista.WIRES_NEAR } else { taller.vista.WIRES_FAR }
         for i in 0..many { taller.vista.wire(mut c, theme, 100.0, 100.0, 500.0 - 5.0 * i.to_f32(), 300.0, if near { 1.0 } else { 0.3 }, 0xffffffu32, near) }
         assert c.len() < ui.canvas.CTX_STROKES && c.tri_len() < ui.canvas.CTX_TRIS
+        // Los que regresan rodean sus tarjetas y llevan otro dibujo.
+        let r = ui.canvas.Ctx.new(ui.Rect.zero(), 0u64)
+        for i in 0..many { taller.vista.wire(mut r, theme, 500.0, 100.0, 100.0 - i.to_f32(), 120.0, if near { 1.0 } else { 0.3 }, 0xffffffu32, near) }
+        assert r.len() < ui.canvas.CTX_STROKES && r.tri_len() < ui.canvas.CTX_TRIS
     } }
 }
 
