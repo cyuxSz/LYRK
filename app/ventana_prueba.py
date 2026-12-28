@@ -19,8 +19,11 @@ KEYDOWN, CHAR, COMMAND, QUERY = 0x100, 0x102, 0x111, 0x11
 def espera(que, f, s=30):
     fin = time.time() + s
     while time.time() < fin:
-        if r := f():
-            return r
+        try:
+            if r := f():
+                return r
+        except PermissionError:
+            pass  # Windows no deja leer un archivo en el instante en que otro toma su lugar.
         time.sleep(0.02)
     raise SystemExit(f"prueba: se acabó el tiempo esperando {que}")
 
