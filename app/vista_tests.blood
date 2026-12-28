@@ -194,10 +194,45 @@ test "las tarjetas nuevas quedan a la vista, sin taparse ni quedar bajo los pane
         assert s.doc.inside(c.x, c.y, c.x + 220.0, c.y + 130.0).len() == 1
         assert c.x >= 150.0 && c.y >= 50.0 && c.x + 220.0 <= 1264.0 && c.y + 130.0 <= 724.0
     }
-    // Con todo ocupado siguen saliendo, sin quedar exactamente encima de otra.
-    for n in 0..20u64 { taller.vista.update(mut s, .Create { n: 2, w: 1280.0, h: 800.0 }) }
-    assert s.doc.cards.len() == 29
-    for i in 0..29u64 { for j in 0..i { assert s.doc.cards[i].x != s.doc.cards[j].x || s.doc.cards[i].y != s.doc.cards[j].y } }
+    // Con todo ocupado la vista se corre: siguen saliendo a la vista y sin taparse.
+    crowd(mut s, 20, 1280.0, 800.0)
+    let small = taller.vista.App.new(taller.modelo.Doc.new())
+    crowd(mut small, 12, 760.0, 480.0)
+    // La segunda todavía cabía sin mover la vista.
+    assert small.doc.cards[1].x + 220.0 <= 744.0 && small.doc.cards[1].y + 130.0 <= 404.0
+}
+
+/// Crea `n` tarjetas; cada una debe quedar completa a la vista y sin tocar a otra.
+priv fn crowd(mut s: taller.vista.App, n: u64, w: f32, h: f32) {
+    for _ in 0..n {
+        taller.vista.update(mut s, .Create { n: 2, w, h })
+        let c = s.doc.cards[s.doc.cards.len() - 1].clone()
+        let (x, y) = s.cam.to_screen(c.x, c.y)
+        assert s.doc.inside(c.x, c.y, c.x + 220.0, c.y + 130.0).len() == 1
+        assert x >= 149.0 && y >= 49.0 && x + 220.0 <= w - 15.0 && y + 130.0 <= h - 75.0
+    }
+}
+
+test "muy lejos del origen, crear y soltar archivos termina" {
+    let far: f32 = 536871936.0
+    let d = taller.modelo.Doc.new()
+    for j in 0..12u64 { for i in 0..12u64 { let _ = d.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: far - 1280.0 + i.to_f32() * 192.0, y: far - 768.0 + j.to_f32() * 128.0, title: "", body: "", kind: "nota" }, 0) } }
+    let s = taller.vista.App.new(move d)
+    s.cam.x = far - 640.0
+    s.cam.y = far - 384.0
+    taller.vista.update(mut s, .Add { w: 1280.0, h: 800.0 })
+    assert s.doc.cards.len() == 145
+    s.put_files(640.0, 400.0, [("a", "a.png")])
+    assert s.doc.cards.len() == 146
+}
+
+test "un cable que rodea por debajo se ve aunque sus puntas ya no" {
+    // Cinco puntos entre las dos tarjetas: la flecha no cabe y el cable da la vuelta.
+    assert taller.vista.wire_seen(400.0, -10.0, 405.0, -10.0, 1.0, 1280.0, 800.0)
+    assert !taller.vista.wire_seen(400.0, -200.0, 405.0, -200.0, 1.0, 1280.0, 800.0)
+    // Uno que avanza no baja, pero sus adornos sobresalen un poco.
+    assert taller.vista.wire_seen(400.0, -10.0, 700.0, -10.0, 1.0, 1280.0, 800.0)
+    assert !taller.vista.wire_seen(400.0, -60.0, 700.0, -60.0, 1.0, 1280.0, 800.0)
 }
 
 priv fn spread(n: u64, step: f32) -> taller.vista.App {
