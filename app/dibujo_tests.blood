@@ -152,6 +152,62 @@ test "no se ven las capas ocultas, las de referencia ni lo que está en un grupo
     assert first([layer(Look {}), layer(Look { flags: 0, sort: 1 }), layer(Look {}), red.clone(), inside.clone()]) == BLUE
 }
 
+test "se rechazan miles de grupos anidados" {
+    let chunks: Vec<Vec<u8>> = []
+    for level in 0..4096u64 { chunks.push(layer(Look { sort: 1, level, opacity: 128u8 })) }
+    chunks.push(layer(Look { level: 4096 }))
+    chunks.push(cel(Put { on: 4097 }, dot(RED)))
+    let data = file(32, [Shot { chunks: move chunks }])
+    data[14] = 3u8
+    assert taller.dibujo.read(data.view_of()) is .None
+}
+
+priv fn grouped(chunks: Vec<Vec<u8>>) -> Vec<u8> {
+    let data = file(32, [Shot { chunks: chunks.clone() }])
+    data[14] = 3u8
+    data
+}
+
+test "la opacidad se aplica una vez al grupo entero" {
+    let data = grouped([layer(Look { sort: 1, opacity: 128u8 }), layer(Look { level: 1 }), layer(Look { level: 1 }),
+        cel(Put { on: 1 }, dot(RED)), cel(Put { on: 2 }, dot(BLUE))])
+    let .Some(s) = taller.dibujo.read(data.view_of()) else { assert false; return }
+    // El azul tapa todo el rojo. Alfa del grupo = 255 × 128 / 255.
+    assert at(s, 0, 0) == [0u8, 0u8, 255u8, 128u8]
+}
+
+test "un grupo multiplica sobre el fondo y respeta la opacidad del grupo de dentro" {
+    for flags in [0u64, 1u64] {
+        let data = grouped([layer(Look {}), layer(Look { sort: 1, flags, mode: 1 }), layer(Look { level: 1, sort: 1, opacity: 128u8 }),
+            layer(Look { level: 2, mode: 1 }), cel(Put {}, dot(RED)), cel(Put { on: 3 }, dot(BLUE))])
+        let .Some(s) = taller.dibujo.read(data.view_of()) else { assert false; return }
+        // Sobre vacío queda azul. Rojo × azul da negro, queda 255 - 128 de rojo.
+        if flags == 1 { assert at(s, 0, 0) == [127u8, 0u8, 0u8, 255u8] } else { assert at(s, 0, 0) == RED }
+        data[14] = 1u8
+        let .Some(old) = taller.dibujo.read(data.view_of()) else { assert false; return }
+        // Sin grupos separados la propia capa multiplica directamente sobre rojo.
+        if flags == 1 { assert at(old, 0, 0) == [0u8, 0u8, 0u8, 255u8] } else { assert at(old, 0, 0) == RED }
+    }
+}
+
+test "un grupo multiplica sobre un fondo semitransparente" {
+    let data = grouped([layer(Look {}), layer(Look { sort: 1, mode: 1 }), layer(Look { level: 1 }),
+        cel(Put { opacity: 128u8 }, dot(RED)), cel(Put { on: 2 }, [128u8, 128u8, 128u8, 255u8])])
+    let .Some(s) = taller.dibujo.read(data.view_of()) else { assert false; return }
+    // Rojo = 128 en ambas partes. Verde y azul = 128 × 127 / 255, redondeado a 64.
+    assert at(s, 0, 0) == [128u8, 64u8, 64u8, 255u8]
+}
+
+test "la opacidad de las capas y la de los grupos tienen marcas distintas" {
+    let data = grouped([layer(Look { sort: 1, mode: 1, opacity: 128u8 }), layer(Look { level: 1, opacity: 64u8 }), cel(Put { on: 1 }, dot(BLUE))])
+    // Con ambas marcas el alfa es 64 × 128 / 255, redondeado a 32.
+    for (flags, alpha) in [(0u8, 255u8), (1u8, 64u8), (2u8, 128u8), (3u8, 32u8)] {
+        data[14] = flags
+        let .Some(s) = taller.dibujo.read(data.view_of()) else { assert false; return }
+        assert at(s, 0, 0) == [0u8, 0u8, 255u8, alpha]
+    }
+}
+
 test "la opacidad y las mezclas cambian el color" {
     let red = cel(Put {}, dot(RED))
     assert first([layer(Look { opacity: 128u8 }), red.clone()]) == [255u8, 0u8, 0u8, 128u8]
@@ -163,6 +219,21 @@ test "la opacidad y las mezclas cambian el color" {
         let got = first([layer(Look {}), layer(Look { mode }), cel(Put {}, tone.clone()), cel(Put { on: 1 }, gray.clone())])
         for c in 0..4u64 { let (a, b) = (got[c].to_i64(), want[c].to_i64()); assert a - b <= 1 && b - a <= 1 }
     }
+}
+
+test "el desvío cruza un grupo entero y solo sale de él sin la marca 2" {
+    let data = grouped([layer(Look { sort: 1, opacity: 128u8 }), layer(Look { level: 1 }), layer(Look {}),
+        cel(Put { on: 1, z: 1 }, dot(RED)), cel(Put { on: 2 }, dot(BLUE))])
+    let .Some(s) = taller.dibujo.read(data.view_of()) else { assert false; return }
+    assert at(s, 0, 0) == BLUE
+    data[14] = 1u8
+    let .Some(old) = taller.dibujo.read(data.view_of()) else { assert false; return }
+    // 1 + 1 empata con 2 y gana el desvío mayor.
+    assert at(old, 0, 0) == RED
+    let across = grouped([layer(Look {}), layer(Look { sort: 1 }), layer(Look { level: 1 }),
+        cel(Put { z: 1 }, dot(RED)), cel(Put { on: 2 }, dot(BLUE))])
+    let .Some(top) = taller.dibujo.read(across.view_of()) else { assert false; return }
+    assert at(top, 0, 0) == RED
 }
 
 test "lo que se sale del dibujo se recorta y el desvío cambia el orden" {
@@ -300,6 +371,18 @@ test "un mapa de tiles pone cada uno en su lugar, volteado o girado" {
     assert grays([own.clone(), tiles(Set { id: 7, flags: 2 }, tones([5, 6, 10, 20, 30, 40])), map(Put { w: 2 }, [0, 0xffffffff])], 0) == [5, 6, 0, 0]
 }
 
+test "un mapa en otro grupo recibe un lienzo limpio" {
+    let data = file(16, [Shot { chunks: [layer(Look { sort: 1, opacity: 128u8 }), layer(Look { level: 1 }),
+        layer(Look { sort: 1, opacity: 64u8 }), layer(Look { level: 1, sort: 2 }),
+        tiles(Set { count: 2 }, tones([0, 0, 10, 20])), cel(Put { on: 1 }, tones([90])), map(Put { on: 3, x: 1 }, [1])] }])
+    data[14] = 3u8
+    let .Some(s) = taller.dibujo.read(data.view_of()) else { assert false; return }
+    // Cada gris opaco conserva su tono y toma el alfa de su grupo.
+    assert at(s, 0, 0) == [90u8, 90u8, 90u8, 128u8]
+    assert at(s, 0, 1) == [10u8, 10u8, 10u8, 64u8]
+    assert at(s, 0, 2) == [20u8, 20u8, 20u8, 64u8]
+}
+
 test "un mapa enlazado se repite, y de colores usa la paleta" {
     let set = tiles(Set { count: 2 }, [0u8, 0u8, 1u8, 0u8])
     let red = chunk(0x0004, [1u8, 0u8, 1u8, 1u8, 255u8, 0u8, 0u8])
@@ -334,11 +417,7 @@ test "un tamaño falso o algo que no es un dibujo no se lee" {
     assert taller.dibujo.read([]) is .None && taller.dibujo.read(std.Vec.filled<u8>(400, 7u8).view_of()) is .None
 }
 
-test "cortar o cambiar cualquier byte de un dibujo no rompe nada" {
-    let colors: Vec<u8> = []
-    for v in [2u64, 0u64, 1u64, 0u64, 0u64] { word(mut colors, v) }
-    for c in [RED, BLUE] { half(mut colors, 1); colors.push_bytes(c); text(mut colors, "t") }
-    let good = file(8, [Shot { chunks: [layer(Look {}), chunk(0x2019, colors), tag(0, 1, 2u8), cel(Put { kind: 2, w: 2 }, [1u8, 0u8])] }, Shot { chunks: [cel(Put { kind: 1 }, [])] }])
+priv fn damage(good: Vec<u8>) {
     assert taller.dibujo.read(good.view_of()) is .Some(_)
     for i in 0..good.len() {
         assert taller.dibujo.read(good.view_of()[0..i]) is .None
@@ -350,6 +429,15 @@ test "cortar o cambiar cualquier byte de un dibujo no rompe nada" {
             if taller.dibujo.read(bad.view_of()) is .Some(s) { assert s.frames.len() > 0 && s.frames.len() <= 32 && s.ms >= 40 }
         }
     }
+}
+
+test "cortar o cambiar cualquier byte de un dibujo no rompe nada" {
+    let colors: Vec<u8> = []
+    for v in [2u64, 0u64, 1u64, 0u64, 0u64] { word(mut colors, v) }
+    for c in [RED, BLUE] { half(mut colors, 1); colors.push_bytes(c); text(mut colors, "t") }
+    damage(file(8, [Shot { chunks: [layer(Look {}), chunk(0x2019, colors), tag(0, 1, 2u8), cel(Put { kind: 2, w: 2 }, [1u8, 0u8])] }, Shot { chunks: [cel(Put { kind: 1 }, [])] }]))
+    damage(grouped([layer(Look { sort: 1, mode: 1 }), layer(Look { sort: 1, level: 1, opacity: 128u8 }),
+        layer(Look { level: 2 }), cel(Put { on: 2 }, dot(RED))]))
 }
 
 test "un dibujo se carga y se copia como una imagen, sin buscarle un JSON" {

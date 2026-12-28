@@ -51,7 +51,7 @@ y por ahora solo funciona en Windows.
   programa, la tarjeta se actualiza sola en un segundo. Al elegir una de otra carpeta se copia a `recursos/`; «Ver archivo» muestra
   la que hay que editar.
 - **Aseprite:** puedes elegir o soltar un `.aseprite` o `.ase` para animar su primera etiqueta o, si no tiene, todos sus cuadros,
-  con sus capas, mezclas y mapas de tiles.
+  con sus capas, grupos, mezclas y mapas de tiles.
   Para personajes, Unity solo recibe hojas PNG. El botón «Aseprite» abre la imagen de la tarjeta y al guardarla se actualiza. Encuentra el de su
   instalador y el de Steam; si lo tienes en otra carpeta, pregunta una vez dónde está. Aseprite no viene con Lyrk.
 - **Modelos 3D:** un `.glb` gira dentro de su tarjeta con el color base y las texturas PNG o JPEG incluidas en el archivo.

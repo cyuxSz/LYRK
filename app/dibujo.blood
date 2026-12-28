@@ -15,7 +15,7 @@ const MAX_SETS: u64 = 4096
 
 /// Una capa con lo que hereda de sus grupos: opacidad 0 si no se ve.
 @derive(Copy)
-struct Layer { opacity: u64, mode: u64, solid: bool, tiles: bool, set: u64 = 0 }
+struct Layer { opacity: u64, mode: u64, solid: bool, tiles: bool, group: bool, parent: u16, slot: u16, set: u64 }
 
 /// Un juego de tiles: `count` dibujos de `w` por `h`, uno debajo del otro. `at..end` son sus datos comprimidos en el archivo.
 struct Tiles {
@@ -41,8 +41,12 @@ struct Tag { from: u64, to: u64, way: u64 }
 struct Book {
     flags: u64
     layers: Vec<Layer> = []
-    /// Opacidad acumulada de los grupos abiertos, uno por nivel.
+    /// Índices de los grupos abiertos más uno. El cero es la raíz.
     groups: Vec<u64> = []
+    next_slot: u64 = 0
+    has_groups: bool = false
+    shifted: bool = false
+    separate: bool = false
     sets: Vec<Tiles> = []
     cels: Vec<Cel> = []
     /// Dónde empiezan los pedazos de cada cuadro.
@@ -75,28 +79,45 @@ priv fn Book.paint(mut k: Book, i: u64, r: u8, g: u8, b: u8, a: u8) {
 priv fn Book.chunk(mut k: Book, b: [u8], kind: u64, at: u64, end: u64) -> bool {
     let size = end - at
     if kind == 0x2004 {
-        if size < 16 { return false }
+        // La celda identifica su capa con 16 bits.
+        if size < 16 || k.layers.len() >= 65536 { return false }
         let (flags, sort) = (half(b, at), half(b, at + 2))
         let level = half(b, at + 4)
+        if level > k.groups.len() || (sort == 1 && level >= 64) { return false }
         let own: u64 = if (sort == 1 && (k.flags & 2) == 0) || (sort != 1 && (k.flags & 1) == 0) { 255 } else { b[at + 12].to_u64() }
-        while k.groups.len() > level { let n = k.groups.len() - 1; k.groups.truncate(n) }
-        let above: u64 = if k.groups.len() == 0 { 255 } else { k.groups[k.groups.len() - 1] }
-        // Las de referencia son guías: Aseprite tampoco las exporta.
-        // La opacidad de un grupo se reparte entre sus capas. Aseprite junta antes el grupo, así que donde se enciman puede variar un poco.
-        let opacity: u64 = if (flags & 1) == 0 || (flags & 64) != 0 { 0 } else { above * own / 255 }
-        if sort == 1 { k.groups.push(opacity) }
+        if level < k.groups.len() {
+            k.next_slot = k.layers[k.groups[level] - 1].slot.to_u64() + 1
+            k.groups.truncate(level)
+        }
+        let parent: u64 = if level == 0 { 0 } else { k.groups[level - 1] }
+        // Las de referencia son guías. De los grupos solo se hereda si se ven.
+        let hidden = (flags & 1) == 0 || (flags & 64) != 0 || (parent > 0 && k.layers[parent - 1].opacity == 0)
+        let opacity: u64 = if hidden { 0 } else { own }
+        let mode: u64 = if sort == 1 && (k.flags & 2) == 0 { 0 } else { half(b, at + 10) }
+        let slot = k.next_slot
+        k.next_slot += 1
+        if sort == 1 {
+            let id = k.layers.len() + 1
+            k.has_groups = true
+            k.groups.push(id)
+            k.next_slot = 0
+            if opacity > 0 && (opacity < 255 || mode != 0) { k.separate = true }
+        }
+        if parent != 0 && opacity > 0 && mode != 0 && (k.flags & 2) != 0 { k.separate = true }
         let set: u64 = 0
         if sort == 2 {
             // Va después del nombre.
             if size < 18 || size - 18 < half(b, at + 16) + 4 { return false }
             set = word(b, at + 18 + half(b, at + 16))
         }
-        k.layers.push(Layer { opacity: if sort == 1 { 0 } else { opacity }, mode: half(b, at + 10), solid: (flags & 8) != 0, tiles: sort == 2, set })
+        k.layers.push(Layer { opacity, mode, group: sort == 1, parent: parent.to_u16(), slot: slot.to_u16(), solid: (flags & 8) != 0, tiles: sort == 2, set })
         return true
     }
     if kind == 0x2005 {
         if size < 16 || k.cels.len() >= MAX_CELS { return false }
-        k.cels.push(Cel { layer: half(b, at), x: signed(b, at + 2), y: signed(b, at + 4), opacity: b[at + 6].to_u64(), kind: half(b, at + 7), z: signed(b, at + 9), at: at + 16, end })
+        let z = signed(b, at + 9)
+        if z != 0 { k.shifted = true }
+        k.cels.push(Cel { layer: half(b, at), x: signed(b, at + 2), y: signed(b, at + 4), opacity: b[at + 6].to_u64(), kind: half(b, at + 7), z, at: at + 16, end })
         return true
     }
     if kind == 0x2023 {
@@ -177,8 +198,9 @@ priv fn lay(mut out: Vec<u8>, at: u64, ink: [u64; 4], mode: u64) {
     if !plain { mixed = taller.mezclas.mix(mode, [out[at].to_u64(), out[at + 1].to_u64(), out[at + 2].to_u64()], mixed) }
     for c in 0..3u64 {
         let back = out[at + c].to_u64()
-        let v = if plain { ink[c] } else { ((255 - under) * ink[c] + under * mixed[c]) / 255 }
-        out[at + c] = ((v * top + back * rest + sum / 2) / sum).to_u8()
+        // Redondea una sola vez, incluso sobre un fondo semitransparente.
+        let v = if plain { ink[c] * top } else { ((255 - under) * ink[c] + under * mixed[c]) * a }
+        out[at + c] = ((v + back * rest + sum / 2) / sum).to_u8()
     }
     out[at + 3] = ((sum + 127) / 255).to_u8()
 }
@@ -246,6 +268,59 @@ priv fn Grid.spot(g: Grid, t: Tiles, x: u64, y: u64) -> Option<u64> {
     .Some((n * t.h + py) * t.w + px)
 }
 
+/// Los 18 bits bajos alcanzan para MAX_CELS. El siguiente distingue un grupo.
+const GROUP: u64 = 262144
+const END_GROUP: u64 = 524288
+
+priv fn rank(slot: u64, z: i64, id: u64) -> u64 {
+    ((slot.to_i64() + z + 32768).to_u64() << 36) | ((z + 32768).to_u64() << 20) | id
+}
+
+/// Con la marca 2 cada grupo cuenta como un hermano con desvío cero.
+/// Sus hijos se ordenan dentro, aunque el desvío los llevaría fuera.
+priv fn sequence(rows: Vec<Vec<u64>>, parent: u64, separate: bool, mut order: Vec<u64>) {
+    for key in rows[parent] {
+        let id = key & (END_GROUP - 1)
+        if id < GROUP { order.push(id); continue }
+        if separate { order.push(id) }
+        sequence(rows, id - GROUP + 1, separate, mut order)
+        if separate { order.push(id + GROUP) }
+    }
+}
+
+priv fn Book.arrange(k: Book, n: u64, mut order: Vec<u64>) -> bool {
+    if !k.separate && !(k.has_groups && k.shifted && (k.flags & 2) != 0) {
+        for i in k.starts[n]..k.starts[n + 1] {
+            let c = k.cels[i]
+            if c.layer >= k.layers.len() || k.layers[c.layer].group { return false }
+            order.push(rank(c.layer, c.z, i))
+        }
+        order.sort()
+        return true
+    }
+    let rows: Vec<Vec<u64>> = []
+    for _ in 0..(k.layers.len() + 1) { rows.push([]) }
+    for i in k.starts[n]..k.starts[n + 1] {
+        let c = k.cels[i]
+        if c.layer >= k.layers.len() || k.layers[c.layer].group { return false }
+        let l = k.layers[c.layer]
+        if l.opacity > 0 && c.opacity > 0 { rows[l.parent.to_u64()].push(rank(l.slot.to_u64(), c.z, i)) }
+    }
+    // De los hijos a la raíz, para saltar grupos vacíos.
+    let j = k.layers.len()
+    while j > 0 {
+        if rows[j].len() > 0 {
+            rows[j].sort()
+            let l = k.layers[j - 1]
+            rows[l.parent.to_u64()].push(rank(l.slot.to_u64(), 0, GROUP + j - 1))
+        }
+        j -= 1
+    }
+    rows[0].sort()
+    sequence(rows, 0, k.separate, mut order)
+    true
+}
+
 /// Un cuadro completo. `None` si está dañado o ya no alcanza el trabajo; entonces `work` queda en cero.
 priv fn Book.frame(k: Book, b: [u8], page: Page, n: u64, mut work: u64) -> Option<image.Image> {
     let all = page.w * page.h
@@ -254,15 +329,35 @@ priv fn Book.frame(k: Book, b: [u8], page: Page, n: u64, mut work: u64) -> Optio
     let out = std.Vec.filled<u8>(all * 4, 0u8)
     let look = k.looks[n]
     let order: Vec<u64> = []
-    for i in k.starts[n]..k.starts[n + 1] {
-        let c = k.cels[i]
-        if c.layer >= k.layers.len() { return .None }
-        // De abajo arriba por capa más su desvío; si empatan, primero el de menor desvío.
-        order.push(((c.layer.to_i64() + c.z + 32768).to_u64() << 34) | ((c.z + 32768).to_u64() << 18) | i)
-    }
-    order.sort()
-    for key in order {
-        let c = k.cels[key & 0x3ffff]
+    if !k.arrange(n, mut order) { return .None }
+    let saved: Vec<Vec<u8>> = []
+    let depth: u64 = 0
+    for entry in order {
+        let key = entry & (2 * END_GROUP - 1)
+        if key >= END_GROUP {
+            depth -= 1
+            let group = k.layers[key - END_GROUP]
+            std.mem.swap(mut out, mut saved[depth])
+            // Al mezclar se limpia el lienzo para el siguiente grupo del mismo nivel.
+            for i in 0..all {
+                let p = i * 4
+                let a = saved[depth][p + 3].to_u64()
+                if a == 0 { continue }
+                let ink: [u64; 4] = [saved[depth][p].to_u64(), saved[depth][p + 1].to_u64(), saved[depth][p + 2].to_u64(), (a * group.opacity + 127) / 255]
+                lay(mut out, p, ink, group.mode)
+                for m in 0..4u64 { saved[depth][p + m] = 0u8 }
+            }
+            continue
+        }
+        if key >= GROUP {
+            if all > work { work = 0; return .None }
+            work -= all
+            if depth == saved.len() { saved.push(std.Vec.filled<u8>(all * 4, 0u8)) }
+            std.mem.swap(mut out, mut saved[depth])
+            depth += 1
+            continue
+        }
+        let c = k.cels[key]
         let layer = k.layers[c.layer]
         let opacity = layer.opacity * c.opacity / 255
         if opacity == 0 { continue }
