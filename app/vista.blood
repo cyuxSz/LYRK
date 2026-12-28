@@ -586,32 +586,61 @@ priv fn App.add_at(mut s: App, x: f32, y: f32) {
     s.place("nota", s.shape, s.color, wx - taller.modelo.CARD_W / 2.0, wy - taller.modelo.CARD_H / 2.0, 0)
 }
 
-/// Dónde poner una tarjeta nueva en una ventana de `w` por `h`: el lugar a la vista más cercano al centro que no tape a otra ni quede bajo los paneles.
-priv fn App.spot(s: App, w: f32, h: f32) -> (f32, f32) {
+/// Si una tarjeta en ese punto deja aire con todas las de `cards`.
+priv fn clear_of(cards: Vec<(f32, f32)>, x: f32, y: f32) -> bool {
+    let (cw, ch) = (taller.modelo.CARD_W + 10.0, taller.modelo.CARD_H + 10.0)
+    for c in cards { if c.0 < x + cw && x < c.0 + cw && c.1 < y + ch && y < c.1 + ch { return false } }
+    true
+}
+
+/// Dónde poner una tarjeta nueva en una ventana de `w` por `h`: el lugar a la vista más cercano al centro que no tape a otra ni quede bajo los paneles. Si no hay ninguno, la vista se corre a la derecha hasta el primero libre.
+priv fn App.spot(mut s: App, w: f32, h: f32) -> (f32, f32) {
     let (cw, ch) = (taller.modelo.CARD_W, taller.modelo.CARD_H)
     let (cx, cy) = s.cam.to_world(w / 2.0, h / 2.0)
     let (mx, my) = (cx - cw / 2.0, cy - ch / 2.0)
     let (x0, y0) = s.cam.to_world(SIDE, BAR + 10.0)
     let (x1, y1) = s.cam.to_world(w - 16.0, h - 76.0)
-    let best: Option<(f32, f32)> = .None
-    let near: f32 = 0.0
-    for j in 0..7u64 { for i in 0..9u64 {
-        // 0, 1, -1, 2, -2…: a la derecha y abajo antes que a la izquierda y arriba.
-        let dx = ((i + 1) / 2).to_f32() * (cw + 40.0) * (if i % 2 == 0 { -1.0 } else { 1.0 })
-        let dy = ((j + 1) / 2).to_f32() * (ch + 40.0) * (if j % 2 == 0 { -1.0 } else { 1.0 })
-        let (x, y) = (mx + dx, my + dy)
-        let far = dx * dx + dy * dy
-        if best is .Some(_) { if far >= near { continue } }
-        if i + j > 0 && (x < x0 || y < y0 || x + cw > x1 || y + ch > y1) { continue }
-        if s.doc.inside(x - 10.0, y - 10.0, x + cw + 10.0, y + ch + 10.0).len() > 0 { continue }
-        best = .Some((x, y))
-        near = far
-    } }
-    if best is .Some(p) { return p }
-    // Todo lo que se ve está ocupado: se recorre hasta que su esquina quede libre.
-    let (x, y) = (mx, my)
-    while s.doc.hit(x, y) is .Some(_) { x += 30.0; y += 30.0 }
-    (x, y)
+    // La esquina de la tarjeta puede ir de `x0`, `y0` a `x1`, `y1`.
+    x1 -= cw
+    y1 -= ch
+    if x1 >= x0 && y1 >= y0 {
+        mx = high(x0, low(mx, x1))
+        my = high(y0, low(my, y1))
+        let around: Vec<(f32, f32)> = []
+        for c in s.doc.cards { if c.x < x1 + cw + 10.0 && c.x + cw + 10.0 > x0 && c.y < y1 + ch + 10.0 && c.y + ch + 10.0 > y0 { around.push((c.x, c.y)) } }
+        let best: Option<(f32, f32)> = .None
+        let near: f32 = 0.0
+        for j in 0..7u64 { for i in 0..9u64 {
+            // 0, 1, -1, 2, -2…: a la derecha y abajo antes que a la izquierda y arriba.
+            let dx = ((i + 1) / 2).to_f32() * (cw + 40.0) * (if i % 2 == 0 { -1.0 } else { 1.0 })
+            let dy = ((j + 1) / 2).to_f32() * (ch + 40.0) * (if j % 2 == 0 { -1.0 } else { 1.0 })
+            let (x, y) = (mx + dx, my + dy)
+            let far = dx * dx + dy * dy
+            if best is .Some(_) { if far >= near { continue } }
+            if x < x0 || y < y0 || x > x1 || y > y1 || !clear_of(around, x, y) { continue }
+            best = .Some((x, y))
+            near = far
+        } }
+        if best is .Some(p) { return p }
+        // Los huecos que no caen en esa cuadrícula.
+        for j in 0..17u64 { for i in 0..25u64 {
+            let (x, y) = (x0 + (x1 - x0) * i.to_f32() / 24.0, y0 + (y1 - y0) * j.to_f32() / 16.0)
+            let far = (x - mx) * (x - mx) + (y - my) * (y - my)
+            if best is .Some(_) { if far >= near { continue } }
+            if !clear_of(around, x, y) { continue }
+            best = .Some((x, y))
+            near = far
+        } }
+        if best is .Some(p) { return p }
+    }
+    // De izquierda a derecha por las tarjetas de esa altura: una sola pasada, sin importar dónde estén.
+    let row: Vec<f32> = []
+    for c in s.doc.cards { if c.y < my + ch + 10.0 && c.y + ch + 10.0 > my { row.push(c.x) } }
+    row.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let x = mx
+    for c in row { if c < x + cw + 10.0 && x < c + cw + 10.0 { x = c + cw + 40.0 } }
+    s.cam.x += x - mx
+    (x, my)
 }
 
 /// Encuadra todo dejando libres la barra de arriba, los tipos de la izquierda y las herramientas de abajo.
@@ -669,7 +698,12 @@ pub fn App.put_files(mut s: App, x: f32, y: f32, files: Vec<(str, str)>) {
     left -= taller.modelo.CARD_W / 2.0
     top -= taller.modelo.CARD_H / 2.0
     // No justo encima de otra.
-    while s.doc.hit(left, top) is .Some(_) { left += 30.0; top += 30.0 }
+    while s.doc.hit(left, top) is .Some(_) {
+        // Muy lejos del origen, 30 más puede ser el mismo número.
+        if left + 30.0 == left && top + 30.0 == top { break }
+        left += 30.0
+        top += 30.0
+    }
     let (shape, color) = taller.modelo.look("nota")
     let cards: Vec<taller.modelo.Card> = []
     for i in 0..files.len() {
@@ -1043,11 +1077,23 @@ priv fn star(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, hex: u32) {
     c.tri_solid(.new(x + r, y), .new(x, y - k), .new(x, y + k), ink(hex), 0u32)
 }
 
+/// Dónde termina el trazo de un cable que llega a `x1`: ahí empieza la flecha.
+priv fn wire_end(x1: f32, z: f32) -> f32 { x1 - 9.0 * z }
+
+/// Si un cable entre esos puntos de la pantalla toca una ventana de `w` por `h`, con sus adornos y su grosor.
+pub fn wire_seen(x0: f32, y0: f32, x1: f32, y1: f32, z: f32, w: f32, h: f32) -> bool {
+    let side = 60.0 * z
+    let trim = 20.0 * z + 2.0
+    // Uno que regresa puede pasar por debajo de sus tarjetas.
+    let under = if wire_end(x1, z) < x0 { (taller.modelo.CARD_H / 2.0 + AROUND) * z } else { 0.0 }
+    high(x0, x1) + side > 0.0 && low(x0, x1) - side < w && high(y0, y1) + under + trim > 0.0 && low(y0, y1) - trim < h
+}
+
 /// Un cable con el dibujo de su tema: constelación, enredadera o línea.
 pub fn wire(mut c: ui.canvas.Ctx, theme: u64, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, hex: u32, rich: bool) {
     let t = taller.tema.look(theme)
-    let tip = 9.0 * z
-    let end = x1 - tip
+    let end = wire_end(x1, z)
+    let tip = x1 - end
     c.tri_solid(.new(x1, y1), .new(end, y1 - tip * 0.6), .new(end, y1 + tip * 0.6), ink(hex), 0u32)
     let b = Bend.new(x0, y0, end, y1, z)
     if !rich { b.draw(mut c, 1.0, hex); return }
@@ -1160,16 +1206,13 @@ pub fn plan(cards: u64, ovals: u64, rhombs: u64, wires: u64, letters: u64, near:
 /// Extremos en pantalla de cada cable que toca la ventana.
 priv fn visible_wires(s: App, w: f32, h: f32, z: f32) -> Vec<[f32; 4]> {
     let out: Vec<[f32; 4]> = []
-    let pull = 60.0 * z
     let (cx, cy) = (s.cam.x, s.cam.y)
     let mid = taller.modelo.CARD_H / 2.0
     for k in s.doc.wires {
         if s.doc.find(k.a) is .Some(a) { if s.doc.find(k.b) is .Some(b) {
             let (x0, y0) = ((s.doc.cards[a].x + taller.modelo.CARD_W - cx) * z, (s.doc.cards[a].y + mid - cy) * z)
             let (x1, y1) = ((s.doc.cards[b].x - cx) * z, (s.doc.cards[b].y + mid - cy) * z)
-            // Uno que regresa puede pasar por debajo de sus tarjetas.
-            let under = if x1 < x0 { (mid + AROUND) * z } else { 0.0 }
-            if high(x0, x1) + pull > 0.0 && low(x0, x1) - pull < w && high(y0, y1) + under > 0.0 && low(y0, y1) < h { out.push([x0, y0, x1, y1]) }
+            if wire_seen(x0, y0, x1, y1, z, w, h) { out.push([x0, y0, x1, y1]) }
         } }
     }
     out
