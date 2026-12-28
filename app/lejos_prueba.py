@@ -29,15 +29,15 @@ def caso(lejos):
             espera("la hoja que se ve", lambda: hay(h, VERDE))
             antes = despues = memoria(p)
             if lejos:
-                # Del fondo vacío, hacia la izquierda.
+                # Del fondo, arriba de las tarjetas.
                 for _ in range(7):
-                    arrastrar(h, (1150, 700), (300, 700))
+                    arrastrar(h, (1150, 90), (300, 90))
                     time.sleep(0.3)
                 espera("las hojas que estaban lejos", lambda: hay(h, ROSA))
                 comprueba(not hay(h, VERDE), "la primera quedó fuera de la vista")
                 despues = memoria(p)
                 for _ in range(7):
-                    arrastrar(h, (300, 700), (1150, 700))
+                    arrastrar(h, (300, 90), (1150, 90))
                     time.sleep(0.3)
                 espera("la primera al regresar", lambda: hay(h, VERDE))
             u.PostMessageW(h, CLOSE, 0, 0)
