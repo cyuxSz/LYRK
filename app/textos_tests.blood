@@ -122,7 +122,7 @@ test "crear la tabla no pisa una que no se entiende ni la de una variante" {
         let note = taller.textos.update("d/Pueblo.json", story())
         assert std.text.starts_with(note, "La tabla tiene 7 textos. Sin traducir: 7. Cambiaron después de traducirse: 0.")
         let first = std.sys.Fs.read("d/Pueblo.textos.csv")?
-        assert std.text.starts_with(taller.textos.update("d/Pueblo.json", story()), "7 textos") && std.sys.Fs.read("d/Pueblo.textos.csv")? == first
+        assert std.text.starts_with(taller.textos.update("d/Pueblo.json", story()), "La tabla tiene 7 textos.") && std.sys.Fs.read("d/Pueblo.textos.csv")? == first
         std.sys.Fs.write("d/Pueblo.textos.csv", [104u8, 111u8, 108u8, 97u8])?
         assert std.text.starts_with(taller.textos.update("d/Pueblo.json", story()), "No se entiende la tabla")
         assert std.sys.Fs.read("d/Pueblo.textos.csv")? == [104u8, 111u8, 108u8, 97u8]
