@@ -52,6 +52,11 @@ const RENAME: u64 = 4000000003
 const BOARD_ROWS: u64 = 8
 const BOARD_ROW: f32 = 60.0
 const BOARD_W: f32 = 300.0
+/// Donde empieza la primera columna y lo que separa a cada una de la siguiente.
+const BOARD_X: f32 = 16.0
+const BOARD_GAP: f32 = 8.0
+/// Al arrastrar una tarea, que no está sobre ninguna columna.
+pub const NOWHERE: u64 = 3
 /// Letras que caben en el campo de una tarjeta: la mitad de `MAX_TEXTO` en `ventana.c`.
 const EDIT_MAX: u64 = 32768
 /// Cuadros que se tienen en la GPU a la vez, entre todas las tarjetas. Blood guarda 256 imágenes por ventana, contando el fondo,
@@ -143,6 +148,14 @@ pub enum Msg {
     Mark { n: u64 }
     /// En el tablero, pasa la tarea `n` de una columna a otra.
     Put { col: u64, n: u64, to: u64 }
+    /// Se presionó la tarea `n` de una columna del tablero.
+    Grab { col: u64, n: u64 }
+    /// El ratón la lleva por ahí, sobre la columna `to`; `NOWHERE` si no está sobre ninguna.
+    Carry { x: f32, y: f32, to: u64 }
+    /// Se soltó: pasa a esa columna o, si no se movió, se va a su tarjeta.
+    Release { to: u64, w: f32, h: f32 }
+    /// El arrastre terminó sin soltarla: se queda donde estaba.
+    Loose
     /// Lo que se hace con la versión marcada; deja la lista abierta.
     Past { what: Ask }
     Tick
@@ -167,6 +180,8 @@ pub enum Drag {
     Cards { x: f32, y: f32, dx: f32, dy: f32 }
     Wire { from: u64, x: f32, y: f32 }
     Box { x0: f32, y0: f32, x: f32, y: f32 }
+    /// Una tarea del tablero, por su tarjeta y su renglón. Mientras no se mueva, `held` es falso y soltarla es un clic.
+    Task { id: u64, row: u64, col: u64, to: u64, held: bool, x: f32, y: f32 }
 }
 
 /// El archivo de una tarjeta, ya leído. De una imagen, `image` es el cuadro que se ve; vacía si no se pudo leer o si es un documento.
@@ -785,6 +800,7 @@ priv fn react(mut s: App, msg: Msg) {
         .Look => { s.look = true }
         .Window { what } => { s.editing = 0; s.list = .None; s.ask = what }
         .Down { x, y, left, twice, shift } => {
+            if s.drag is .Task { .. } { s.drag = .None }
             if !(s.drag is .None) { return }
             s.editing = 0
             // La revisión y el historial se quedan abiertos para trabajar sin perderlos de vista.
@@ -823,8 +839,24 @@ priv fn react(mut s: App, msg: Msg) {
                 }
                 .Wire { from, .. } => { s.drag = .Wire { from, x, y } }
                 .Box { x0, y0, .. } => { s.drag = .Box { x0, y0, x, y } }
+                // Mientras se lleva, el ratón es de la tarea. Si el movimiento llega al lienzo es que su botón desapareció.
+                .Task { .. } => { s.drag = .None }
             }
         }
+        .Grab { col, n } => {
+            if !(s.drag is .None) || col >= s.board.len() || n >= s.board[col].page.len() { return }
+            s.drag = .Task { id: s.board[col].page[n].id, row: s.board[col].page[n].row, col, to: col, held: false, x: 0.0, y: 0.0 }
+        }
+        .Carry { x, y, to } => if s.drag is .Task { id, row, col, .. } { s.drag = .Task { id, row, col, to, held: true, x, y } }
+        .Release { to, w, h } => {
+            let .Task { id, row, col, held, .. } = s.drag else { return }
+            s.drag = .None
+            if !held { s.command(.Go { id, w, h }); return }
+            if to == col || to >= NOWHERE || col >= s.board.len() { return }
+            // Se busca otra vez: el lienzo pudo cambiar mientras tanto.
+            for n in 0..s.board[col].page.len() { if s.board[col].page[n].id == id && s.board[col].page[n].row == row { s.command(.Put { col, n, to }); return } }
+        }
+        .Loose => if s.drag is .Task { .. } { s.drag = .None }
         .Up => {
             let was = s.drag
             s.drag = .None
@@ -1861,7 +1893,20 @@ priv fn brief(s: str) -> str {
     s[0..n].clone()
 }
 
-/// Las tareas de todo el lienzo en tres columnas. Tocar una lleva a su tarjeta.
+/// Lo ancho de cada columna del tablero.
+priv fn board_wide(w: f32) -> f32 { high(160.0, low(BOARD_W, (w - 48.0) / 3.0)) }
+
+/// La columna del tablero que está en ese lugar de la ventana, sin importar la altura; `NOWHERE` si no hay.
+pub fn board_col(x: f32, w: f32) -> u64 {
+    let wide = board_wide(w)
+    for k in 0..NOWHERE {
+        let from = BOARD_X + (wide + BOARD_GAP) * k.to_f32()
+        if x >= from && x < from + wide { return k }
+    }
+    NOWHERE
+}
+
+/// Las tareas de todo el lienzo en tres columnas. Tocar una lleva a su tarjeta y arrastrarla la pasa de columna.
 priv fn draw_board(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
     let t = taller.tema.look(s.theme)
     let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 12.0 })
@@ -1869,10 +1914,16 @@ priv fn draw_board(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
     let name = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.TEXT), color: rgb(t.text) })
     let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.muted) })
     let back = v.style(ui.Style { bg: rgb(t.fills[0]), hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0, clip_children: true })
-    let wide = high(160.0, low(BOARD_W, (w - 48.0) / 3.0))
-    let full = wide * 3.0 + 16.0
+    let wide = board_wide(w)
+    let full = wide * 3.0 + BOARD_GAP * 2.0
     let rows = board_room(h)
     let most = longest(s.board)
+    let target = v.style(ui.Style { bg: fade(t.accent, 0.16), radius: 8.0 })
+    let gone = v.style(ui.Style { bg: fade(t.fills[0], 0.35), border: rgb(t.line), border_w: 1.0, radius: 8.0, clip_children: true })
+    // Las tres miden lo mismo: así también se ve dónde soltar en una vacía.
+    let tall: u64 = 1
+    for c in s.board { if c.page.len() > tall { tall = c.page.len() } }
+    if tall > rows { tall = rows }
     v.col("tablero", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: 8.0, top: BAR + 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("lista", ui.Box { w: .Hug, h: .Hug, gap: 4.0, pad: .xy(8.0, 10.0), style: panel }) { mut v =>
             v.row("titulo", ui.Box { w: .Fixed(full), h: .Fixed(30.0), align: .Center, pad: .xy(9.0, 0.0) }) { mut v =>
@@ -1880,10 +1931,13 @@ priv fn draw_board(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
                 v.space()
                 turn_wide(mut v, t, "cerrar", "Cerrar", 62.0, false, .Show { list: .Board })
             }
-            v.row("columnas", ui.Box { w: .Fixed(full), h: .Hug, gap: 8.0, align: .Start }) { mut v =>
+            v.row("columnas", ui.Box { w: .Fixed(full), h: .Hug, gap: BOARD_GAP, align: .Start }) { mut v =>
                 for k in 0..s.board.len() {
                     let col = s.board[k]
-                    v.col("columna${k}", ui.Box { w: .Fixed(wide), h: .Hug, gap: 4.0 }) { mut v =>
+                    let here = false
+                    if s.drag is .Task { col: from, to, held, .. } { here = held && to == k && from != k }
+                    let room = 26.0 + BOARD_ROW * tall.to_f32()
+                    v.col("columna${k}", if here { ui.Box { w: .Fixed(wide), h: .Fixed(room), gap: 4.0, style: target } } else { ui.Box { w: .Fixed(wide), h: .Fixed(room), gap: 4.0 } }) { mut v =>
                         let title = if k == taller.tareas.WAITING { "Pendiente" } else if k == taller.tareas.DOING { "En curso" } else { "Hecho" }
                         v.row("cuantas", ui.Box { w: .Fixed(wide), h: .Fixed(26.0), align: .Center, pad: .xy(9.0, 0.0) }) { mut v => v.text("t", "$title · ${col.total}", head) }
                         let shown = if col.page.len() > rows { rows } else { col.page.len() }
@@ -1892,7 +1946,18 @@ priv fn draw_board(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
                             let .Some(i) = s.doc.find(one.id) else { continue }
                             // El renglón lleva su texto en el nombre: si la columna se recorre, soltar el botón no mueve la que quedó en ese lugar.
                             v.stack("tarea${one.id}-${one.row}-${one.line}", ui.Box { w: .Fixed(wide), h: .Fixed(BOARD_ROW - 4.0) }) { mut v =>
-                                v.button_box("b", "", .Fixed(wide), .Fixed(BOARD_ROW - 4.0), back, .Go { id: one.id, w, h })
+                                let away = false
+                                if s.drag is .Task { id, row, held, .. } { away = held && id == one.id && row == one.row }
+                                v.button_box("b", "", .Fixed(wide), .Fixed(BOARD_ROW - 4.0), if away { gone } else { back }, .Go { id: one.id, w, h })
+                                v.on_drag(|e: ui.DragEvent| -> Option<Msg> {
+                                    match e.kind {
+                                        .Start => .Some(.Grab { col: k, n })
+                                        // Un clic con la mano poco firme sigue siendo un clic.
+                                        .Move => if std.f32.abs(e.dx) + std.f32.abs(e.dy) < 6.0 && !(s.drag is .Task { held: true, .. }) { .None } else { .Some(.Carry { x: e.x, y: e.y, to: board_col(e.x, w) }) }
+                                        .End => .Some(.Release { to: board_col(e.x, w), w, h })
+                                        .Cancel => .Some(.Loose)
+                                    }
+                                })
                                 v.col("i", ui.Box { w: .Fixed(wide), h: .Fixed(BOARD_ROW - 4.0), gap: 2.0, pad: .xy(9.0, 4.0) }) { mut v =>
                                     v.text_box("t", brief(taller.tareas.label(one.line)), .Fill, .Fixed(20.0), name)
                                     v.row("hacer", ui.Box { w: .Fixed(wide - 18.0), h: .Fixed(26.0), align: .Center, gap: 4.0 }) { mut v =>
@@ -1923,6 +1988,18 @@ priv fn draw_board(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
             }
         }
         v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
+    }
+    // La que se lleva va con el ratón, encima de todo.
+    if s.drag is .Task { id, row, col, held, x, y, .. } {
+        if !held || col >= s.board.len() { return }
+        for one in s.board[col].page {
+            if one.id != id || one.row != row { continue }
+            let hand = v.style(ui.Style { bg: rgb(t.hot), border: rgb(t.accent), border_w: 1.5, radius: 8.0, clip_children: true })
+            v.row("llevada", ending(high(wide, x + wide / 2.0), y + 17.0)) { mut v =>
+                v.row("t", ui.Box { w: .Fixed(wide), h: .Fixed(34.0), align: .Center, pad: .xy(9.0, 0.0), style: hand }) { mut v => v.text_box("t", brief(taller.tareas.label(one.line)), .Fill, .Fixed(20.0), name) }
+            }
+            return
+        }
     }
 }
 

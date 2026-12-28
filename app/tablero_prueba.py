@@ -1,4 +1,5 @@
-"""Usa el tablero de tareas con la ventana real: lo abre con su tecla y lleva una tarea de pendiente a hecha.
+"""Usa el tablero de tareas con la ventana real: lo abre con su tecla y lleva una tarea de pendiente a hecha
+con sus botones, y otra arrastrándola.
 También mide la memoria con 10,000 tareas: abrir y cerrar el tablero no debe costar.
 Uso: python tablero_prueba.py lyrk.exe
 
@@ -16,6 +17,17 @@ def tocar(h, x, y):
     for m, b in ((MOVE, 0), (DOWN, 1), (UP, 0)):
         u.PostMessageW(h, m, b, y << 16 | x)
         time.sleep(0.1)
+
+
+def arrastrar(h, desde, hasta):
+    """Un botón presionado que se mueve en ocho pasos, como lo manda Windows."""
+    (x0, y0), (x1, y1) = desde, hasta
+    u.PostMessageW(h, MOVE, 0, y0 << 16 | x0)
+    u.PostMessageW(h, DOWN, 1, y0 << 16 | x0)
+    for n in range(1, 9):
+        u.PostMessageW(h, MOVE, 1, (y0 + (y1 - y0) * n // 8) << 16 | (x0 + (x1 - x0) * n // 8))
+        time.sleep(0.03)
+    u.PostMessageW(h, UP, 0, y1 << 16 | x1)
 
 
 def memoria(p):
@@ -77,6 +89,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
             tocar(h, *boton)
             espera(f"que se guarde {queda!r}", lambda: texto() == queda)
         comprueba(True, "la tarea pasa a en curso y a hecha, y queda guardada en su tarjeta")
+        # «animar» quedó arriba en la primera columna.
+        for desde, hasta, queda in (((100, 135), (420, 300), "[x] dibujar\n[/] animar"), ((420, 135), (100, 400), "[x] dibujar\n[ ] animar")):
+            arrastrar(h, desde, hasta)
+            espera(f"que al arrastrar se guarde {queda!r}", lambda: texto() == queda)
+        comprueba(True, "arrastrar una tarea la pasa de columna y también queda guardada")
         u.PostMessageW(h, CLOSE, 0, 0)
         comprueba(p.wait(20) == 0, "cierra bien")
     finally:
