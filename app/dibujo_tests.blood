@@ -162,6 +162,44 @@ test "se rechazan miles de grupos anidados" {
     assert taller.dibujo.read(data.view_of()) is .None
 }
 
+priv fn grouped(chunks: Vec<Vec<u8>>) -> Vec<u8> {
+    let data = file(32, [Shot { chunks: chunks.clone() }])
+    data[14] = 3u8
+    data
+}
+
+test "la opacidad se aplica una vez al grupo entero" {
+    let data = grouped([layer(Look { sort: 1, opacity: 128u8 }), layer(Look { level: 1 }), layer(Look { level: 1 }),
+        cel(Put { on: 1 }, dot(RED)), cel(Put { on: 2 }, dot(BLUE))])
+    let .Some(s) = taller.dibujo.read(data.view_of()) else { assert false; return }
+    // El azul tapa todo el rojo. Alfa del grupo = 255 × 128 / 255.
+    assert at(s, 0, 0) == [0u8, 0u8, 255u8, 128u8]
+}
+
+test "un grupo multiplica sobre el fondo y respeta la opacidad del grupo de dentro" {
+    for flags in [0u64, 1u64] {
+        let data = grouped([layer(Look {}), layer(Look { sort: 1, flags, mode: 1 }), layer(Look { level: 1, sort: 1, opacity: 128u8 }),
+            layer(Look { level: 2, mode: 1 }), cel(Put {}, dot(RED)), cel(Put { on: 3 }, dot(BLUE))])
+        let .Some(s) = taller.dibujo.read(data.view_of()) else { assert false; return }
+        // Sobre vacío queda azul. Rojo × azul da negro, queda 255 - 128 de rojo.
+        if flags == 1 { assert at(s, 0, 0) == [127u8, 0u8, 0u8, 255u8] } else { assert at(s, 0, 0) == RED }
+        data[14] = 1u8
+        let .Some(old) = taller.dibujo.read(data.view_of()) else { assert false; return }
+        // Sin grupos separados la propia capa multiplica directamente sobre rojo.
+        if flags == 1 { assert at(old, 0, 0) == [0u8, 0u8, 0u8, 255u8] } else { assert at(old, 0, 0) == RED }
+    }
+}
+
+test "la opacidad de las capas y la de los grupos tienen marcas distintas" {
+    let data = grouped([layer(Look { sort: 1, mode: 1, opacity: 128u8 }), layer(Look { level: 1, opacity: 64u8 }), cel(Put { on: 1 }, dot(BLUE))])
+    // Con ambas marcas el alfa es 64 × 128 / 255, redondeado a 32.
+    for (flags, alpha) in [(0u8, 255u8), (1u8, 64u8), (2u8, 128u8), (3u8, 32u8)] {
+        data[14] = flags
+        let .Some(s) = taller.dibujo.read(data.view_of()) else { assert false; return }
+        assert at(s, 0, 0) == [0u8, 0u8, 255u8, alpha]
+    }
+}
+
 test "la opacidad y las mezclas cambian el color" {
     let red = cel(Put {}, dot(RED))
     assert first([layer(Look { opacity: 128u8 }), red.clone()]) == [255u8, 0u8, 0u8, 128u8]
