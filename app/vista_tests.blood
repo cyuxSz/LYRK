@@ -695,7 +695,7 @@ test "arrastrar una tarea la pasa de columna y un clic sigue llevando a su tarje
     let _ = w.step_with(s, mut sh, text, taller.vista.draw)
     let start = "[ ] dibujar\n[ ] animar\n[x] idea"
     // Se toma de su texto y se suelta: en curso, en hecho aunque la mano baje de más, en la suya y fuera de todas.
-    for (x, y, body) in [(400.0f32, 300.0f32, "[/] dibujar\n[ ] animar\n[x] idea"), (900.0f32, 780.0f32, "[x] dibujar\n[ ] animar\n[x] idea"), (200.0f32, 200.0f32, start), (1200.0f32, 135.0f32, start)] {
+    for (x, y, body) in [(400.0f32, 300.0f32, "[/] dibujar\n[ ] animar\n[x] idea"), (900.0f32, 780.0f32, "[x] dibujar\n[ ] animar\n[x] idea"), (200.0f32, 200.0f32, start.clone()), (1200.0f32, 135.0f32, start.clone())] {
         w.input_with(mut s, .Down { x: 100.0, y: 135.0 }, taller.vista.draw, hear)
         // Un temblor no la mueve.
         w.input_with(mut s, .Move { x: 102.0, y: 136.0 }, taller.vista.draw, hear)
