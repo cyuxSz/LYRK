@@ -67,8 +67,10 @@ const HINT_HERO: str = "Nombre, Enter y quién es   ·   Tareas:  [ ] algo por h
 const SIDE: f32 = 150.0
 /// Aire entre un cable que regresa y las tarjetas que rodea.
 const AROUND: f32 = 20.0
-/// Nombre y tecla de cada botón de abajo, que solo llevan dibujo.
-const TIPS: [(str, str); 11] = [("nueva", "Nueva nota · N"), ("forma0", "Rectángulo"), ("forma1", "Rectángulo redondo"), ("forma2", "Óvalo"), ("forma3", "Rombo"), ("deshacer", "Deshacer · Ctrl+Z"), ("rehacer", "Rehacer · Ctrl+Y"), ("alejar", "Alejar · rueda"), ("acercar", "Acercar · rueda"), ("buscar", "Buscar · Ctrl+F"), ("todo", "Ver todo · Ctrl+0")]
+/// Ancho de la barra de abajo.
+const TOOLS_W: f32 = 717.0
+/// Nombre y tecla de cada botón de abajo, que solo llevan dibujo, y dónde está su centro en la barra.
+const TIPS: [(str, f32, str); 11] = [("nueva", 23.0, "Nueva nota · N"), ("forma0", 66.0, "Rectángulo"), ("forma1", 104.0, "Rectángulo redondo"), ("forma2", 142.0, "Óvalo"), ("forma3", 180.0, "Rombo"), ("deshacer", 452.0, "Deshacer · Ctrl+Z"), ("rehacer", 490.0, "Rehacer · Ctrl+Y"), ("alejar", 533.0, "Alejar · rueda"), ("acercar", 617.0, "Acercar · rueda"), ("buscar", 655.0, "Buscar · Ctrl+F"), ("todo", 693.0, "Ver todo · Ctrl+0")]
 /// Opciones que caben al recorrer el guion; también son las teclas del 1 al 9.
 const CHOICES: u64 = 9
 /// Parte de arriba de la ventana que queda libre al recorrer; el cuadro de diálogo ocupa el resto.
@@ -2247,9 +2249,14 @@ priv fn draw_tools(mut v: ui.View<Msg>, s: App, w: f32, h: f32, z: f32) {
     v.col("pie", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: .xy(0.0, 16.0) }) { mut v =>
         let bar = v.scope_id().child("herramientas")
         for tip in TIPS {
-            let (key, says) = tip
+            let (key, x, says) = tip
             if !v.is_hovered(bar.child(key).child("b")) { continue }
-            v.row("nombre", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, pad: .xy(12.0, 0.0), style: panel }) { mut v => v.text("t", says, label) }
+            let wide = v.measure_text(says, ui.Font.sized(12.0, taller.letra.TEXT)) + 24.0
+            v.row("fila", ui.Box { w: .Fixed(TOOLS_W), h: .Fixed(28.0) }) { mut v =>
+                v.row("hasta", ui.Box { w: .Fixed(low(TOOLS_W, high(wide, x + wide / 2.0))), h: .Fixed(28.0), justify: .End }) { mut v =>
+                    v.row("nombre", ui.Box { w: .Fixed(wide), h: .Fixed(28.0), align: .Center, justify: .Center, style: panel }) { mut v => v.text("t", says, label) }
+                }
+            }
             v.spacer("aire", .Fixed(1.0), .Fixed(8.0))
         }
         v.row("herramientas", ui.Box { w: .Hug, h: .Fixed(48.0), gap: 4.0, align: .Center, pad: .xy(8.0, 0.0), style: panel }) { mut v =>
