@@ -26,6 +26,11 @@ pub fn file(dir: str, n: u64, face: u8) -> str {
     "$dir/${key(n)}/$part.ttf"
 }
 
+/// Alto de un renglón por cada punto de tamaño, como viene en los archivos de la fuente.
+pub fn pitch(n: u64, face: u8) -> f32 {
+    match n { 1 => 1.21f32, 2 => 1.5f32, 3 => 1.219f32, 4 => 1.485f32, 5 => 1.32f32, _ => if face == TITLE { 1.24f32 } else { 1.364f32 } }
+}
+
 /// Tamaño de los botones de la barra de arriba. «Historial» en JetBrains Mono a 13 puntos mide 70 y el botón, 62.
 pub fn menu(n: u64) -> f32 { if n == 5 { 11.2f32 } else { 13.0f32 } }
 
