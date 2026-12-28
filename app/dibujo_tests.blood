@@ -152,6 +152,16 @@ test "no se ven las capas ocultas, las de referencia ni lo que está en un grupo
     assert first([layer(Look {}), layer(Look { flags: 0, sort: 1 }), layer(Look {}), red.clone(), inside.clone()]) == BLUE
 }
 
+test "se rechazan miles de grupos anidados" {
+    let chunks: Vec<Vec<u8>> = []
+    for level in 0..4096u64 { chunks.push(layer(Look { sort: 1, level, opacity: 128u8 })) }
+    chunks.push(layer(Look { level: 4096 }))
+    chunks.push(cel(Put { on: 4097 }, dot(RED)))
+    let data = file(32, [Shot { chunks: move chunks }])
+    data[14] = 3u8
+    assert taller.dibujo.read(data.view_of()) is .None
+}
+
 test "la opacidad y las mezclas cambian el color" {
     let red = cel(Put {}, dot(RED))
     assert first([layer(Look { opacity: 128u8 }), red.clone()]) == [255u8, 0u8, 0u8, 128u8]

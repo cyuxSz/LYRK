@@ -75,11 +75,13 @@ priv fn Book.paint(mut k: Book, i: u64, r: u8, g: u8, b: u8, a: u8) {
 priv fn Book.chunk(mut k: Book, b: [u8], kind: u64, at: u64, end: u64) -> bool {
     let size = end - at
     if kind == 0x2004 {
-        if size < 16 { return false }
+        // La celda identifica su capa con 16 bits.
+        if size < 16 || k.layers.len() >= 65536 { return false }
         let (flags, sort) = (half(b, at), half(b, at + 2))
         let level = half(b, at + 4)
+        if level > k.groups.len() || (sort == 1 && level >= 64) { return false }
         let own: u64 = if (sort == 1 && (k.flags & 2) == 0) || (sort != 1 && (k.flags & 1) == 0) { 255 } else { b[at + 12].to_u64() }
-        while k.groups.len() > level { let n = k.groups.len() - 1; k.groups.truncate(n) }
+        k.groups.truncate(level)
         let above: u64 = if k.groups.len() == 0 { 255 } else { k.groups[k.groups.len() - 1] }
         // Las de referencia son guías: Aseprite tampoco las exporta.
         // La opacidad de un grupo se reparte entre sus capas. Aseprite junta antes el grupo, así que donde se enciman puede variar un poco.
