@@ -47,6 +47,51 @@ test "el punto de salida conecta y repetirlo quita el cable" {
     assert s.doc.wires.len() == 0
 }
 
+test "la tarjeta que nace de un cable queda a la altura de la primera si se suelta casi derecho" {
+    for (y, level) in [(306.0f32, true), (420.0f32, false)] {
+        let s = taller.vista.App.new(taller.modelo.Doc.new())
+        press(mut s, 300.0, 300.0, true, false)
+        drag(mut s, 410.0, 300.0, 700.0, y)
+        assert s.doc.cards.len() == 2 && s.doc.wires.len() == 1
+        assert (s.doc.cards[1].y == s.doc.cards[0].y) == level
+        if !level { assert near(s.doc.cards[1].y - s.doc.cards[0].y, 120.0) }
+    }
+}
+
+/// Sin ventana cada letra mide lo mismo: 7.8 puntos a tamaño 13.
+priv fn folds(s: taller.vista.App, mut v: ui.View<taller.vista.Msg>) {
+    let _ = s.font
+    let font = ui.Font.sized(13.0, taller.letra.TEXT)
+    for (text, most, want, rows) in [
+        ("uno dos tres", 4u64, "uno dos\ntres", 2u64), ("uno dos tres", 1u64, "uno dos…", 1u64), ("uno dos", 1u64, "uno dos", 1u64)
+        ("uno\n\ndos\n", 4u64, "uno\n\ndos", 3u64), ("uno\ndos", 1u64, "uno…", 1u64), ("abcdefghijkl mn", 3u64, "abcdefgh\nijkl mn", 2u64)
+        ("ñññññññññññ", 1u64, "ñññññññ…", 1u64), ("", 2u64, "", 1u64)
+    ] {
+        let (got, n) = taller.vista.fold(mut v, text, font, 8.5 * 7.8, most)
+        assert got == want && n == rows
+    }
+    // Una palabra enorme se corta en lo que cabe.
+    let (got, n) = taller.vista.fold(mut v, std.text.repeat("ñ", 90000), font, 8.5 * 7.8, 3)
+    assert n == 3 && got == "ññññññññ\nññññññññ\nñññññññ…"
+    v.text("listo", "listo", v.style(ui.Style { font }))
+}
+
+test "el texto que no cabe en una tarjeta acaba en un renglón completo con puntos" {
+    let s = pair()
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(64u64, 400.0, 300.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, folds)
+}
+
+test "en los tres temas las columnas del tablero se distinguen del panel y de sus tareas" {
+    for n in 0..taller.tema.COUNT {
+        let t = taller.tema.look(n)
+        assert t.ground != t.panel && t.ground != t.fills[0] && t.line != t.fills[0]
+    }
+}
+
 test "arrastrar el fondo mueve la vista y no las tarjetas" {
     let s = pair()
     let x = s.doc.cards[0].x
