@@ -11,6 +11,15 @@ from ventana_prueba import abrir, comprueba, espera, u
 LEJOS = 60
 
 
+def pasear(h, desde, hasta):
+    """Mueve el lienzo 6,400 puntos desde el fondo, arriba de las tarjetas. La ventana del equipo de pruebas mide menos de 1,024 de ancho."""
+    for n in range(8):
+        # Nunca dos veces en el mismo punto, para que no cuente como doble clic.
+        y = 80 + n % 2 * 40
+        arrastrar(h, (desde, y), (hasta, y))
+        time.sleep(0.4)
+
+
 def caso(lejos):
     """Una hoja a la vista y `lejos` más a unas pantallas de distancia. Devuelve los MB en reposo, antes y después de ir a verlas."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
@@ -29,16 +38,11 @@ def caso(lejos):
             espera("la hoja que se ve", lambda: hay(h, VERDE))
             antes = despues = memoria(p)
             if lejos:
-                # Del fondo, arriba de las tarjetas.
-                for _ in range(7):
-                    arrastrar(h, (1150, 90), (300, 90))
-                    time.sleep(0.3)
+                pasear(h, 900, 100)
                 espera("las hojas que estaban lejos", lambda: hay(h, ROSA))
                 comprueba(not hay(h, VERDE), "la primera quedó fuera de la vista")
                 despues = memoria(p)
-                for _ in range(7):
-                    arrastrar(h, (300, 90), (1150, 90))
-                    time.sleep(0.3)
+                pasear(h, 100, 900)
                 espera("la primera al regresar", lambda: hay(h, VERDE))
             u.PostMessageW(h, CLOSE, 0, 0)
             comprueba(p.wait(20) == 0, "cierra bien")
