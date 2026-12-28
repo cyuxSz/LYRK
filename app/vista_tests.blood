@@ -183,7 +183,7 @@ test "crear dos veces no las encima" {
     let s = taller.vista.App.new(taller.modelo.Doc.new())
     taller.vista.update(mut s, .Create { n: 2, w: 1280.0, h: 800.0 })
     taller.vista.update(mut s, .Create { n: 2, w: 1280.0, h: 800.0 })
-    let (a, b) = (s.doc.cards[0], s.doc.cards[1])
+    let (a, b) = (s.doc.cards[0].clone(), s.doc.cards[1].clone())
     assert s.doc.inside(a.x, a.y, a.x + 220.0, a.y + 130.0).len() == 1 && s.doc.inside(b.x, b.y, b.x + 220.0, b.y + 130.0).len() == 1
 }
 
