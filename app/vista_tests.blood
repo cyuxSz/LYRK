@@ -710,6 +710,8 @@ test "arrastrar una tarea la pasa de columna y un clic sigue llevando a su tarje
         assert s.drag is .None && s.list is .Board && s.doc.cards[0].body == body
         if body != start { taller.vista.update(mut s, .Undo) }
         assert s.doc.cards[0].body == start
+        // Deshacer no pasó por la ventana: hay que pedirle que dibuje otra vez.
+        w.invalidate()
         let _ = w.step_with(s, mut sh, text, taller.vista.draw)
     }
     // Con Escape se queda donde estaba, el tablero sigue abierto y soltar después no hace nada.
@@ -717,6 +719,7 @@ test "arrastrar una tarea la pasa de columna y un clic sigue llevando a su tarje
     w.input_with(mut s, .Move { x: 400.0, y: 300.0 }, taller.vista.draw, hear)
     taller.vista.update(mut s, .Cancel)
     assert s.drag is .None && s.list is .Board
+    w.invalidate()
     w.input_with(mut s, .Move { x: 420.0, y: 300.0 }, taller.vista.draw, hear)
     w.input_with(mut s, .Up { x: 420.0, y: 300.0 }, taller.vista.draw, hear)
     assert s.drag is .None && s.list is .Board && s.doc.cards[0].body == start
