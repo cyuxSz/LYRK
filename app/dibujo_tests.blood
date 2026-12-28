@@ -190,6 +190,14 @@ test "un grupo multiplica sobre el fondo y respeta la opacidad del grupo de dent
     }
 }
 
+test "un grupo multiplica sobre un fondo semitransparente" {
+    let data = grouped([layer(Look {}), layer(Look { sort: 1, mode: 1 }), layer(Look { level: 1 }),
+        cel(Put { opacity: 128u8 }, dot(RED)), cel(Put { on: 2 }, [128u8, 128u8, 128u8, 255u8])])
+    let .Some(s) = taller.dibujo.read(data.view_of()) else { assert false; return }
+    // Rojo = 128 en ambas partes. Verde y azul = 128 × 127 / 255, redondeado a 64.
+    assert at(s, 0, 0) == [128u8, 64u8, 64u8, 255u8]
+}
+
 test "la opacidad de las capas y la de los grupos tienen marcas distintas" {
     let data = grouped([layer(Look { sort: 1, mode: 1, opacity: 128u8 }), layer(Look { level: 1, opacity: 64u8 }), cel(Put { on: 1 }, dot(BLUE))])
     // Con ambas marcas el alfa es 64 × 128 / 255, redondeado a 32.

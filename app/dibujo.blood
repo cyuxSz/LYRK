@@ -15,7 +15,7 @@ const MAX_SETS: u64 = 4096
 
 /// Una capa con lo que hereda de sus grupos: opacidad 0 si no se ve.
 @derive(Copy)
-struct Layer { opacity: u64, mode: u64, solid: bool, tiles: bool, set: u64 = 0, group: bool, parent: u64, slot: u64 }
+struct Layer { opacity: u64, mode: u64, solid: bool, tiles: bool, group: bool, parent: u16, slot: u16, set: u64 }
 
 /// Un juego de tiles: `count` dibujos de `w` por `h`, uno debajo del otro. `at..end` son sus datos comprimidos en el archivo.
 struct Tiles {
@@ -86,7 +86,7 @@ priv fn Book.chunk(mut k: Book, b: [u8], kind: u64, at: u64, end: u64) -> bool {
         if level > k.groups.len() || (sort == 1 && level >= 64) { return false }
         let own: u64 = if (sort == 1 && (k.flags & 2) == 0) || (sort != 1 && (k.flags & 1) == 0) { 255 } else { b[at + 12].to_u64() }
         if level < k.groups.len() {
-            k.next_slot = k.layers[k.groups[level] - 1].slot + 1
+            k.next_slot = k.layers[k.groups[level] - 1].slot.to_u64() + 1
             k.groups.truncate(level)
         }
         let parent: u64 = if level == 0 { 0 } else { k.groups[level - 1] }
@@ -110,7 +110,7 @@ priv fn Book.chunk(mut k: Book, b: [u8], kind: u64, at: u64, end: u64) -> bool {
             if size < 18 || size - 18 < half(b, at + 16) + 4 { return false }
             set = word(b, at + 18 + half(b, at + 16))
         }
-        k.layers.push(Layer { opacity, mode, group: sort == 1, parent, slot, solid: (flags & 8) != 0, tiles: sort == 2, set })
+        k.layers.push(Layer { opacity, mode, group: sort == 1, parent: parent.to_u16(), slot: slot.to_u16(), solid: (flags & 8) != 0, tiles: sort == 2, set })
         return true
     }
     if kind == 0x2005 {
@@ -198,8 +198,9 @@ priv fn lay(mut out: Vec<u8>, at: u64, ink: [u64; 4], mode: u64) {
     if !plain { mixed = taller.mezclas.mix(mode, [out[at].to_u64(), out[at + 1].to_u64(), out[at + 2].to_u64()], mixed) }
     for c in 0..3u64 {
         let back = out[at + c].to_u64()
-        let v = if plain { ink[c] } else { ((255 - under) * ink[c] + under * mixed[c]) / 255 }
-        out[at + c] = ((v * top + back * rest + sum / 2) / sum).to_u8()
+        // Redondea una sola vez, incluso sobre un fondo semitransparente.
+        let v = if plain { ink[c] * top } else { ((255 - under) * ink[c] + under * mixed[c]) * a }
+        out[at + c] = ((v + back * rest + sum / 2) / sum).to_u8()
     }
     out[at + 3] = ((sum + 127) / 255).to_u8()
 }
@@ -303,7 +304,7 @@ priv fn Book.arrange(k: Book, n: u64, mut order: Vec<u64>) -> bool {
         let c = k.cels[i]
         if c.layer >= k.layers.len() || k.layers[c.layer].group { return false }
         let l = k.layers[c.layer]
-        if l.opacity > 0 && c.opacity > 0 { rows[l.parent].push(rank(l.slot, c.z, i)) }
+        if l.opacity > 0 && c.opacity > 0 { rows[l.parent.to_u64()].push(rank(l.slot.to_u64(), c.z, i)) }
     }
     // De los hijos a la raíz, para saltar grupos vacíos.
     let j = k.layers.len()
@@ -311,7 +312,7 @@ priv fn Book.arrange(k: Book, n: u64, mut order: Vec<u64>) -> bool {
         if rows[j].len() > 0 {
             rows[j].sort()
             let l = k.layers[j - 1]
-            rows[l.parent].push(rank(l.slot, 0, GROUP + j - 1))
+            rows[l.parent.to_u64()].push(rank(l.slot.to_u64(), 0, GROUP + j - 1))
         }
         j -= 1
     }
