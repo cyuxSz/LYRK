@@ -72,31 +72,32 @@ def muchas(casa):
             p.wait()
 
 
-with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
-    muchas(casa)
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
+        muchas(casa)
 
-with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
-    lienzo = Path(casa, "Documents", "LYRK", "lienzo.json")
-    lienzo.parent.mkdir(parents=True)
-    lienzo.write_text(json.dumps(dict(formato=3, siguiente=2, cables=[], tarjetas=[
-        dict(id=1, shape=0, color=1, x=0, y=0, title="Puerta", body="[ ] dibujar\n[ ] animar", kind="nota", sheet="", needs=[], sets=[])])), "utf-8")
-    texto = lambda: json.loads(lienzo.read_text("utf-8"))["tarjetas"][0]["body"]
-    p, h = abrir(casa)
-    try:
-        u.PostMessageW(h, KEYDOWN, ord("T"), 0x140001)
-        time.sleep(0.6)
-        for boton, queda in ((EMPEZAR, "[/] dibujar\n[ ] animar"), (TERMINAR, "[x] dibujar\n[ ] animar")):
-            tocar(h, *boton)
-            espera(f"que se guarde {queda!r}", lambda: texto() == queda)
-        comprueba(True, "la tarea pasa a en curso y a hecha, y queda guardada en su tarjeta")
-        # «animar» quedó arriba en la primera columna.
-        for desde, hasta, queda in (((100, 135), (420, 300), "[x] dibujar\n[/] animar"), ((420, 135), (100, 400), "[x] dibujar\n[ ] animar")):
-            arrastrar(h, desde, hasta)
-            espera(f"que al arrastrar se guarde {queda!r}", lambda: texto() == queda)
-        comprueba(True, "arrastrar una tarea la pasa de columna y también queda guardada")
-        u.PostMessageW(h, CLOSE, 0, 0)
-        comprueba(p.wait(20) == 0, "cierra bien")
-    finally:
-        if p.poll() is None:
-            p.kill()
-            p.wait()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as casa:
+        lienzo = Path(casa, "Documents", "LYRK", "lienzo.json")
+        lienzo.parent.mkdir(parents=True)
+        lienzo.write_text(json.dumps(dict(formato=3, siguiente=2, cables=[], tarjetas=[
+            dict(id=1, shape=0, color=1, x=0, y=0, title="Puerta", body="[ ] dibujar\n[ ] animar", kind="nota", sheet="", needs=[], sets=[])])), "utf-8")
+        texto = lambda: json.loads(lienzo.read_text("utf-8"))["tarjetas"][0]["body"]
+        p, h = abrir(casa)
+        try:
+            u.PostMessageW(h, KEYDOWN, ord("T"), 0x140001)
+            time.sleep(0.6)
+            for boton, queda in ((EMPEZAR, "[/] dibujar\n[ ] animar"), (TERMINAR, "[x] dibujar\n[ ] animar")):
+                tocar(h, *boton)
+                espera(f"que se guarde {queda!r}", lambda: texto() == queda)
+            comprueba(True, "la tarea pasa a en curso y a hecha, y queda guardada en su tarjeta")
+            # «animar» quedó arriba en la primera columna.
+            for desde, hasta, queda in (((100, 135), (420, 300), "[x] dibujar\n[/] animar"), ((420, 135), (100, 400), "[x] dibujar\n[ ] animar")):
+                arrastrar(h, desde, hasta)
+                espera(f"que al arrastrar se guarde {queda!r}", lambda: texto() == queda)
+            comprueba(True, "arrastrar una tarea la pasa de columna y también queda guardada")
+            u.PostMessageW(h, CLOSE, 0, 0)
+            comprueba(p.wait(20) == 0, "cierra bien")
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()

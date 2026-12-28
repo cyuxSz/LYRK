@@ -284,8 +284,7 @@ priv fn start(s: taller.vista.App, i: u64, dir: str, walk: bool) -> str needs { 
 /// `false` si no se pudo: entonces lo que se veía no cambia.
 priv fn show_picture(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut p: taller.vista.Picture, dir: str, room: u64) -> bool needs { std.sys.Fs, ui.WindowHost } {
     // Antes de leer: si cambia mientras tanto, se vuelve a leer.
-    p.stamp = taller.hojas.stamp("$dir/${p.path}")
-    p.lost = p.stamp.png == 0 && p.stamp.png_len == 0
+    find_picture(mut p, dir)
     // Si otro programa lo tiene abierto, soltarlo no cambia su fecha: hay que volver a intentar.
     try { read_picture(mut r, mut p, "$dir/${p.path}", room)? } catch { _ => { p.stamp = taller.hojas.AGAIN; false } }
 }
@@ -339,20 +338,46 @@ priv fn release_unused(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut 
     }
 }
 
-priv fn load_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App, dir: str) needs { std.sys.Fs, ui.WindowHost } {
+priv fn load_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App, dir: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let want: Vec<str> = []
     for c in s.doc.cards { if c.sheet.len > 0 && s.picture(c.sheet) is .None { want.push(c.sheet.clone()) } }
     // Antes de traer otras, se sueltan las que ya no lleva ninguna tarjeta.
     if want.len() > 0 { release_unused(mut r, mut s) }
     for path in want {
         if s.picture(path) is .Some(_) { continue }
-        let p = taller.vista.Picture { path: path.clone(), image: ui.ImageId.none(), w: 1.0, h: 1.0 }
-        let _ = show_picture(mut r, mut p, dir, s.room(path))
+        let p = taller.vista.Picture { path: path.clone(), image: ui.ImageId.none(), w: 1.0, h: 1.0, asleep: true }
+        find_picture(mut p, dir)
         s.pictures.push(move p)
         s.stale = true
-        if s.list is .Find && taller.hojas.is_paper(path) { s.seek() }
     }
     if want.len() > 0 && s.list is .Review { s.inspect() }
+    let from = std.sys.Clock.now()
+    let papers = false
+    for i in s.wanted() {
+        // Con muchas, las demás llegan en la siguiente vuelta y la app sigue respondiendo.
+        if std.sys.Clock.now() - from > 30000000 { break }
+        let path = s.pictures[i].path.clone()
+        rest_pictures(mut r, mut s, path)
+        s.pictures[i].asleep = false
+        let _ = show_picture(mut r, mut s.pictures[i], dir, s.room(path))
+        s.stale = true
+        if taller.hojas.is_paper(path) { papers = true }
+    }
+    if papers && s.list is .Find { s.seek() }
+}
+
+/// Mira cómo está el archivo de una tarjeta sin leerlo.
+priv fn find_picture(mut p: taller.vista.Picture, dir: str) needs { std.sys.Fs } {
+    p.stamp = taller.hojas.stamp("$dir/${p.path}")
+    p.lost = p.stamp.png == 0 && p.stamp.png_len == 0
+}
+
+/// Suelta las que no se ven si le quitan lugar a `path` o a una que sí se ve.
+priv fn rest_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App, path: str) needs { ui.WindowHost } {
+    for i in s.spare(path) {
+        let _ = r.with_window(ui.app.MAIN) { mut win => for id in s.pictures[i].frames { win.release_image(id) } }
+        s.pictures[i].sleep()
+    }
 }
 
 /// Dibuja los cuadros que le faltan a un modelo, unos milisegundos por vuelta.
@@ -376,14 +401,16 @@ priv fn turn_solids(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: 
 /// Vuelve a leer las imágenes que otro programa cambió y las que no cabían y ya caben. Si una quedó a medias se conserva la anterior
 /// hasta que se pueda leer.
 priv fn refresh_pictures(mut r: ui.app.Runner<ui.app.Main, taller.vista.Msg>, mut s: taller.vista.App, dir: str) needs { std.sys.Fs, ui.WindowHost } {
-    if s.cramped() { release_unused(mut r, mut s) }
+    if s.cramped() { release_unused(mut r, mut s); rest_pictures(mut r, mut s, "") }
     // La revisión se hace una vez al final, aunque falte una carpeta entera.
     let moved = false
     for i in 0..s.pictures.len() {
         if taller.hojas.stamp("$dir/${s.pictures[i].path}") == s.pictures[i].stamp && !s.fits_now(i) { continue }
         let room = s.room(s.pictures[i].path)
         let was = s.pictures[i].lost
-        if show_picture(mut r, mut s.pictures[i], dir, room) { s.stale = true; if s.list is .Find { s.seek() } }
+        // La que no se ha leído solo se busca.
+        if s.pictures[i].asleep { find_picture(mut s.pictures[i], dir) }
+        else if show_picture(mut r, mut s.pictures[i], dir, room) { s.stale = true; if s.list is .Find { s.seek() } }
         if s.pictures[i].lost != was { moved = true }
     }
     if moved { s.stale = true; if s.list is .Review { s.inspect() } }
