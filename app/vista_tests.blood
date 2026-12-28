@@ -208,8 +208,17 @@ priv fn spread(n: u64, step: f32) -> taller.vista.App {
 
 test "al abrir se ve todo o, si no se leería, el principio de la historia" {
     let near = spread(3, 300.0)
+    for i in 0..3u64 { near.doc.cards[i].x += 200.0 }
     near.first_look(1280.0, 800.0)
     assert near.cam.x == 0.0 && near.cam.y == 0.0 && near.cam.step == 0
+    // Cabe en la ventana, pero la primera queda bajo los tipos de tarjeta o las tres bajo las herramientas.
+    let side = spread(3, 300.0)
+    side.first_look(1280.0, 800.0)
+    assert side.cam.step == 0 && side.cam.to_screen(0.0, 300.0).0 >= 150.0
+    let foot = spread(3, 300.0)
+    for i in 0..3u64 { foot.doc.cards[i].x += 200.0; foot.doc.cards[i].y = 640.0 }
+    foot.first_look(1280.0, 800.0)
+    assert foot.cam.step == 0 && foot.cam.to_screen(200.0, 770.0).1 <= 724.0
     let wide = spread(6, 300.0)
     wide.first_look(1280.0, 800.0)
     for c in wide.doc.cards {

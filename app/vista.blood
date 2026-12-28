@@ -621,10 +621,15 @@ priv fn App.fit(mut s: App, w: f32, h: f32) {
     s.cam.y -= 50.0 / s.cam.zoom()
 }
 
-/// La vista al abrir un lienzo. Si algo queda fuera se encuadra todo, y si así no se leería, va a donde empieza la historia.
+/// La vista al abrir un lienzo. Si algo queda fuera o tapado por los paneles se encuadra todo, y si así no se leería, va a donde empieza la historia.
 pub fn App.first_look(mut s: App, w: f32, h: f32) {
     let whole = true
-    for c in s.doc.cards { if c.x < 0.0 || c.y < BAR || c.x + taller.modelo.CARD_W > w || c.y + taller.modelo.CARD_H > h { whole = false; break } }
+    for c in s.doc.cards {
+        let (right, bottom) = (c.x + taller.modelo.CARD_W, c.y + taller.modelo.CARD_H)
+        // Los tipos de tarjeta están a la izquierda, a media altura, y las herramientas abajo.
+        let covered = c.x < SIDE && c.y < h / 2.0 + 100.0 && bottom > h / 2.0 - 100.0
+        if covered || c.x < 0.0 || c.y < BAR || right > w || bottom > h - 76.0 { whole = false; break }
+    }
     if whole { return }
     s.fit(w, h)
     if s.cam.zoom() >= TEXT_ZOOM { return }
