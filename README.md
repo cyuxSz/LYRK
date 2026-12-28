@@ -11,7 +11,9 @@ y por ahora solo funciona en Windows.
   cables, y no modifican el archivo del lienzo. Los avisos usan también sus colores y su letra.
 - **Letra propia:** Unbounded en los títulos y Nunito Sans en el resto. También trae Inter, Poppins, Montserrat, Literata y
   JetBrains Mono, sin instalar nada.
-- **Cables:** arrastra desde el punto del borde de una tarjeta para crear la siguiente.
+- **Cables:** arrastra desde el punto del borde de una tarjeta para crear la siguiente. Los que regresan rodean sus tarjetas.
+- **Al abrir** se ve todo el lienzo o, si es tan grande que no se leería, donde empieza la historia. Las tarjetas nuevas buscan un lugar libre a la
+  vista, y los botones de abajo dicen su nombre y su tecla al pasar el ratón.
 - **Revisar el guion:** cuenta inicios y finales, y lista los caminos rotos: decisiones sin opciones, diálogos sueltos,
   vueltas sin salida o salidas que Unity no usaría. También las tarjetas cuyo archivo ya no está. Al tocar uno, el lienzo va a su tarjeta.
 - **Traducir:** «Revisar» → «Textos para traducir» crea una tabla CSV con lo que ve quien juega, para abrirla en Excel. Al volver a
