@@ -68,7 +68,17 @@ priv fn store(path: str, doc: taller.modelo.Doc, b: [u8], name: str) -> str need
     } catch { std.sys.IoError { kind, path: donde } => taller.guardado.motivo(std.sys.io(kind, donde)), f => motive(f) }
 }
 
-/// Guarda `b`, que es lo que tiene el lienzo `path`, en su historial. Devuelve por qué no se pudo, o vacío.
+/// Al mover una variante también se mueve su historial.
+priv fn Past.store(p: Past, doc: taller.modelo.Doc, b: [u8], name: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    if taller.variantes.main_of(p.path) == p.path { return store(p.path, doc, b, name) }
+    try {
+        let t = taller.variantes.reserve(p.path)?
+        defer taller.guardado.soltar(move t)
+        store(p.path, doc, b, name)
+    } catch { e => taller.guardado.motivo(e) }
+}
+
+/// Guarda el contenido anterior de una variante que ya está reservada.
 pub fn keep_file(path: str, b: [u8]) -> str needs { std.sys.Fs, std.sys.Clock } {
     let doc = try { taller.modelo.from_json(std.text.from_utf8_lossy(b))? } catch { _ => return "no es un lienzo" }
     store(path, doc, b, "")
@@ -76,12 +86,14 @@ pub fn keep_file(path: str, b: [u8]) -> str needs { std.sys.Fs, std.sys.Clock } 
 
 /// Guarda una versión de cómo está ahora; `name` puede ir vacío. Devuelve por qué no se pudo, o vacío.
 pub fn Past.keep(mut p: Past, doc: taller.modelo.Doc, name: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    p.begin()
+    if !p.begun { return p.problem.clone() }
     let text = doc.to_json()
     p.keep_text(doc, text, name)
 }
 
 priv fn Past.keep_text(mut p: Past, doc: taller.modelo.Doc, text: str, name: str) -> str needs { std.sys.Fs, std.sys.Clock } {
-    p.problem = store(p.path, doc, std.bytes.of_str(text).view_of(), name)
+    p.problem = p.store(doc, std.bytes.of_str(text).view_of(), name)
     // Aunque falle se espera: intentarlo en cada guardado solo lo haría lento.
     p.at = std.sys.Clock.now()
     if p.problem.len == 0 { p.rev = doc.rev }
@@ -92,15 +104,17 @@ priv fn Past.keep_text(mut p: Past, doc: taller.modelo.Doc, text: str, name: str
 /// otra vez en el siguiente guardado: después de escribir ya solo queda en memoria.
 priv fn Past.begin(mut p: Past) needs { std.sys.Fs, std.sys.Clock } {
     if p.begun { return }
+    p.problem = ""
     try {
         if p.before is .None { p.before = taller.guardado.leer(p.path)? }
         let .Some(b) = p.before.clone() else { p.begun = true; return }
         let l = versiones.listar(folder(p.path))?
-        let kept = l.versiones.len() > 0 && l.versiones[0].huella == versiones.huella(b.view_of())
+        let matches = l.versiones.len() > 0 && l.versiones[0].huella == versiones.huella(b.view_of())
+        let kept = matches && (try { versiones.leer(folder(p.path), l.versiones[0].id)?.view_of() == b.view_of() } catch { _ => false })
         if !kept {
             let doc = try { taller.modelo.from_json(std.text.from_utf8_lossy(b.view_of()))? } catch { _ => taller.modelo.Doc.new() }
-            if doc.cards.len() > 0 {
-                p.problem = store(p.path, doc, b.view_of(), "")
+            if matches || doc.cards.len() > 0 {
+                p.problem = p.store(doc, b.view_of(), "")
                 if p.problem.len > 0 { return }
             }
         }
@@ -134,7 +148,7 @@ priv fn Past.save_over(mut p: Past, doc: taller.modelo.Doc, was: taller.guardado
     let text = doc.to_json()
     let why = taller.inicio.save_over(p.path, text, was, mut recent)
     if why.len == 0 { p.disk = taller.inicio.wrote(p.path, text) }
-    if why.len == 0 && doc.rev != p.rev && std.sys.Clock.now() - p.at >= EVERY { let _ = p.keep_text(doc, text, "") }
+    if why.len == 0 && p.begun && doc.rev != p.rev && std.sys.Clock.now() - p.at >= EVERY { let _ = p.keep_text(doc, text, "") }
     why
 }
 

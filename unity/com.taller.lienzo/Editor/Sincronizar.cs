@@ -8,13 +8,16 @@ using UnityEngine;
 namespace Taller.Editor
 {
     /// <summary>
-    /// Trae a Assets/LYRK (o a Assets/Taller, si el proyecto ya la usaba) los lienzos y hojas de la carpeta de LYRK cada vez que cambian.
+    /// Trae los lienzos y hojas de la carpeta de LYRK al destino del proyecto cada vez que cambian.
     /// Solo copia hacia Unity: nunca escribe en la carpeta de la app.
     /// </summary>
     [InitializeOnLoad]
     public static class Sincronizar
     {
-        /// <summary>Si el proyecto ya tenía lienzos en Assets/Taller se siguen actualizando ahí: las escenas apuntan a esos archivos.</summary>
+        /// <summary>
+        /// Solo se usa Assets/Taller si contiene archivos .taller y Assets/LYRK no contiene ninguno.
+        /// En cuanto hay uno en Assets/LYRK, las escenas que apuntan a Assets/Taller dejan de recibir actualizaciones.
+        /// </summary>
         public static string Destino => DestinoEn("Assets");
 
         public static string DestinoEn(string assets) =>
@@ -113,8 +116,11 @@ namespace Taller.Editor
             {
                 string a = $"{destino}/{Path.GetFileNameWithoutExtension(f)}.taller";
                 bool espera = ahora is { } t && Espera(f, t);
-                // Una acción nueva no toca el JSON del lienzo, pero sí a sus personajes.
-                if ((!espera && Copiar(f, a, true)) || (cambiaronHojas && File.Exists(a))) nuevos.Add(a);
+                string tabla = Path.ChangeExtension(f, ".textos.csv"), suya = Path.ChangeExtension(a, ".textos.csv");
+                bool textos = File.Exists(tabla) && Copiar(tabla, suya);
+                if (textos) nuevos.Add(suya);
+                // Una acción nueva o una traducción no tocan el JSON del lienzo, pero sí lo que sale de él.
+                if ((!espera && Copiar(f, a, true)) || ((cambiaronHojas || textos) && File.Exists(a))) nuevos.Add(a);
             }
             foreach (var a in nuevos) AssetDatabase.ImportAsset(a, ImportAssetOptions.ForceUpdate);
             return nuevos.Count;

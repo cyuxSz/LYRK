@@ -1,0 +1,132 @@
+namespace taller.textos_tests
+
+const HEAD: str = "clave,quien,original,estado,en\r\n"
+
+/// Amarie dice el 2 y sigue la decisión 3, con dos opciones: la 5 está arriba de la 4. La 6 es una nota.
+priv fn story() -> taller.modelo.Doc {
+    let d = taller.modelo.Doc.new()
+    for (kind, y, title, body) in [
+        ("personaje", 0.0f32, "Amarie", "Heroína"), ("dialogo", 0.0f32, "Saludo", "- Hola, \"tú\".\n¿Abren?"), ("decision", 0.0f32, "La puerta", ""),
+        ("dialogo", 400.0f32, "Irse", ""), ("dialogo", 200.0f32, "Tocar", "Toc"), ("nota", 0.0f32, "Pendiente", "x")
+    ] { let _ = d.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y, title: title.clone(), body: body.clone(), kind: kind.clone() }, 0) }
+    for w in [[1u64, 2u64], [2u64, 3u64], [3u64, 4u64], [3u64, 5u64]] { d.toggle_wire(w[0], w[1]) }
+    d
+}
+
+/// La tabla sin la marca del principio, o vacío si no se pudo.
+priv fn table(d: taller.modelo.Doc, before: str) -> str {
+    let old = taller.textos.blank()
+    if before.len > 0 {
+        let .Some(t) = taller.textos.read(std.bytes.of_str(before).view_of()) else { return "" }
+        old = move t
+    }
+    let .Some(out) = taller.textos.merge(d, move old) else { return "" }
+    let all = std.text.from_utf8_lossy(out.data.view_of())
+    if !std.text.starts_with(all, "\u{feff}") { return "" }
+    all[3..all.len].clone()
+}
+
+const FRESH: str = "1.titulo,,Amarie,falta,\r\n2.titulo,Amarie,Saludo,falta,\r\n2.texto,Amarie,\"'- Hola, \"\"tú\"\".\n¿Abren?\",falta,\r\n3.titulo,,La puerta,falta,\r\n5.titulo,,Tocar,falta,\r\n5.texto,,Toc,falta,\r\n4.titulo,,Irse,falta,\r\n"
+
+test "la tabla sigue el orden de la historia y volver a crearla no cambia nada" {
+    let first = table(story(), "")
+    assert first == "$HEAD$FRESH"
+    assert table(story(), first) == first && table(story(), "\u{feff}$first") == first
+}
+
+test "las traducciones se conservan, y se señala lo que cambió o ya no está" {
+    let d = story()
+    let mine = std.text.replace(std.text.replace(table(d, ""), "Saludo,falta,", "Saludo,,Greeting"), "Irse,falta,", "Irse,,Leave")
+    assert table(d, mine) == mine
+    let c = d.cards[1].clone()
+    d.edit(taller.modelo.Card { title: "Bienvenida", ..c }, false)
+    d.remove([4])
+    let next = table(d, mine)
+    assert std.text.contains(next, "2.titulo,Amarie,Bienvenida,cambió,Greeting\r\n") && std.text.ends_with(next, "4.titulo,,Irse,ya no está,Leave\r\n")
+    // Sigue señalado hasta que alguien borra el estado.
+    assert table(d, next) == next
+    let seen = table(d, std.text.replace(next, "cambió", ""))
+    assert std.text.contains(seen, "2.titulo,Amarie,Bienvenida,,Greeting\r\n")
+    // Si la tarjeta regresa, su traducción también.
+    let _ = d.undo_step()
+    assert std.text.contains(table(d, next), "4.titulo,,Irse,,Leave\r\n")
+}
+
+test "un texto que cambió, se borró y regresó sigue pendiente de revisar" {
+    let d = story()
+    let mine = std.text.replace(table(d, ""), "Irse,falta,", "Irse,,Leave")
+    let c = d.cards[3].clone()
+    d.edit(taller.modelo.Card { title: "Huir", ..c }, false)
+    let next = table(d, mine)
+    assert std.text.contains(next, "4.titulo,,Huir,cambió,Leave\r\n")
+    d.remove([4])
+    let gone = table(d, table(d, next))
+    assert std.text.ends_with(gone, "4.titulo,,Huir,cambió y ya no está,Leave\r\n")
+    let _ = d.undo_step()
+    assert std.text.contains(table(d, gone), "4.titulo,,Huir,cambió,Leave\r\n")
+}
+
+test "cambiar un texto que nadie ha traducido solo dice que falta" {
+    let d = story()
+    let first = table(d, "")
+    let c = d.cards[1].clone()
+    d.edit(taller.modelo.Card { title: "Bienvenida", ..c }, false)
+    assert std.text.contains(table(d, first), "2.titulo,Amarie,Bienvenida,falta,\r\n")
+    // Excel quita las celdas vacías del final.
+    assert table(d, std.text.replace(first, "falta,\r\n", "falta\r\n")) == table(d, "")
+}
+
+test "las columnas que agrega la persona se quedan en su orden" {
+    let more = "clave,quien,original,estado,fr,en,notas\r\n3.titulo,,La puerta,,La porte,The door,ojo\r\n"
+    let out = table(story(), more)
+    assert std.text.starts_with(out, "clave,quien,original,estado,fr,en,notas\r\n1.titulo,,Amarie,falta,,,\r\n")
+    assert std.text.contains(out, "3.titulo,,La puerta,,La porte,The door,ojo\r\n")
+}
+
+test "lo que Excel guarda en español también se lee" {
+    let semi = "clave;quien;original;estado;en\r\n3.titulo;;La puerta;;The door\r\n;;;;\r\n"
+    assert std.text.contains(table(story(), semi), "3.titulo,,La puerta,,The door\r\n")
+    // En Windows-1252, «¿Qué?» y «cambió» son un byte por letra.
+    let raw: Vec<u8> = []
+    raw.push_bytes(std.bytes.of_str("clave;quien;original;estado;en\r\n3.titulo;;La puerta;cambi").view_of())
+    raw.push(243u8)
+    raw.push_bytes(std.bytes.of_str(";").view_of())
+    raw.push_bytes([191u8, 81u8, 117u8, 233u8, 63u8, 32u8, 128u8])
+    raw.push_bytes(std.bytes.of_str("\r\n").view_of())
+    let .Some(t) = taller.textos.read(raw.view_of()) else { assert false; return }
+    let .Some(out) = taller.textos.merge(story(), move t) else { assert false; return }
+    assert out.changed == 1 && std.text.contains(std.text.from_utf8_lossy(out.data.view_of()), "3.titulo,,La puerta,cambió,¿Qué? €\r\n")
+}
+
+test "los comienzos de fórmula van con apóstrofo y regresan igual" {
+    for (s, mark) in [("=1+1", "'"), ("- Hola", "'"), ("+5", "'"), ("@ana", "'"), ("'comillas'", "'"), ("''", "'"), (" =x", "'"), ("'- ya", "'"), ("normal", ""), ("a'b", ""), ("a-b", "")] {
+        let d = taller.modelo.Doc.new()
+        let _ = d.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: s.clone(), body: "", kind: "dialogo" }, 0)
+        let first = table(d, "")
+        // Si no regresara igual, el original contaría como cambiado.
+        assert std.text.contains(first, "1.titulo,,$mark$s,falta,\r\n") && table(d, first) == first
+    }
+}
+
+test "una tabla dañada no se entiende" {
+    for bad in ["", "hola", "clave,quien,original,estado\r\n", "clave,quien,original,estado,\r\n", "clave,quien,original,estado,en, EN\r\n",
+        "${HEAD}2.titulo,,a,,\r\n2.titulo,,b,,\r\n", "${HEAD}x.titulo,,a,,\r\n", "${HEAD}2.otro,,a,,\r\n", "${HEAD}02.titulo,,a,,\r\n", "${HEAD}2.titulo,,a,,,\r\n",
+        "${HEAD},,a,,\r\n", "${HEAD}2.titulo,,\"a,,\r\n", "${HEAD}2.titulo,,a\u{0},,\r\n"] {
+        assert taller.textos.read(std.bytes.of_str(bad).view_of()) is .None
+    }
+}
+
+test "crear la tabla no pisa una que no se entiende ni la de una variante" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        let note = taller.textos.update("d/Pueblo.json", story())
+        assert std.text.starts_with(note, "La tabla tiene 7 textos. Sin traducir: 7. Cambiaron después de traducirse: 0.")
+        let first = std.sys.Fs.read("d/Pueblo.textos.csv")?
+        assert std.text.starts_with(taller.textos.update("d/Pueblo.json", story()), "La tabla tiene 7 textos.") && std.sys.Fs.read("d/Pueblo.textos.csv")? == first
+        std.sys.Fs.write("d/Pueblo.textos.csv", [104u8, 111u8, 108u8, 97u8])?
+        assert std.text.starts_with(taller.textos.update("d/Pueblo.json", story()), "No se entiende la tabla")
+        assert std.sys.Fs.read("d/Pueblo.textos.csv")? == [104u8, 111u8, 108u8, 97u8]
+        let variant = taller.variantes.file("d/Pueblo.json", "Final")
+        assert std.text.starts_with(taller.textos.update(variant, story()), "Abre el lienzo principal")
+    }
+}

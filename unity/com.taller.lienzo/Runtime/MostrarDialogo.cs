@@ -11,6 +11,8 @@ namespace Taller
         public Lienzo lienzo;
         [Tooltip("Id de la tarjeta donde empieza. 0 busca el inicio.")]
         public int desde;
+        [Tooltip("Una columna de la tabla de textos, como «en». Vacío deja el que ya esté puesto.")]
+        public string idioma = "";
         readonly Variables variables = new();
         int actual;
 
@@ -18,6 +20,7 @@ namespace Taller
 
         public void Reiniciar()
         {
+            if (!string.IsNullOrEmpty(idioma)) Lienzo.Idioma = idioma;
             variables.Borrar();
             Ir(desde != 0 ? desde : lienzo ? lienzo.Inicio()?.id ?? 0 : 0);
         }
@@ -46,8 +49,8 @@ namespace Taller
             }
             else
             {
-                if (quien != null) GUILayout.Label(quien.titulo);
-                GUILayout.Label(t.texto.Length > 0 ? t.texto : t.titulo);
+                if (quien != null) GUILayout.Label(lienzo.Titulo(quien));
+                GUILayout.Label(t.texto.Length > 0 ? lienzo.Texto(t) : lienzo.Titulo(t));
                 GUILayout.FlexibleSpace();
                 var abiertas = lienzo.Abiertas(t, variables);
                 if (t.tipo == Tipo.Decision)

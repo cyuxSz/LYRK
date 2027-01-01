@@ -1,0 +1,85 @@
+namespace taller.tareas_tests
+
+priv fn note(title: str, body: str, kind: str) -> taller.modelo.Card {
+    taller.modelo.Card { id: 7, shape: 0, color: 0, x: 0.0, y: 0.0, title: title.clone(), body: body.clone(), kind: kind.clone() }
+}
+
+test "qué renglón es una tarea" {
+    for line in ["[ ] dibujar", "- [ ] dibujar", "* [ ] dibujar", "  \t[ ] dibujar", "  -  [ ]  dibujar  ", "[ ] dibujar\r"] {
+        assert taller.tareas.is_done(line) is .Some(false) && taller.tareas.label(line) == "dibujar"
+    }
+    for line in ["[x] ya", "[X] ya", "- [x] ya"] { assert taller.tareas.is_done(line) is .Some(true) && taller.tareas.label(line) == "ya" }
+    for line in ["", "[", "[ ]", "[ ] ", "[x]", "[]  dibujar", "[ ]dibujar", "[y] dibujar", "[  ] dibujar", "-[ ] dibujar", "1. [ ] dibujar", "hay que [ ] dibujar", "[é] dibujar", "- "] {
+        assert taller.tareas.is_done(line) is .None && taller.tareas.flip(line) == line
+    }
+}
+
+test "una tarea en curso no está hecha, y tocar su casilla la termina" {
+    for line in ["[/] dibujar", "- [/] dibujar\r"] {
+        assert taller.tareas.state(line) is .Some(1) && taller.tareas.is_done(line) is .Some(false) && taller.tareas.label(line) == "dibujar"
+        assert std.text.contains(taller.tareas.flip(line), "[x] dibujar")
+    }
+    assert taller.tareas.put("  - [X]  año ", taller.tareas.DOING) == "  - [/]  año " && taller.tareas.put("[/] año", taller.tareas.WAITING) == "[ ] año"
+    assert taller.tareas.put("[ ] año", 3) == "[ ] año" && taller.tareas.put("año", taller.tareas.DONE) == "año" && taller.tareas.state("[/]") is .None
+}
+
+test "el tablero reparte las tareas y solo guarda la hoja que se ve" {
+    let d = taller.modelo.Doc.new()
+    for n in 0..5u64 {
+        let id = d.add(0, 0, 0.0, 0.0, "[/] título $n")
+        let c = d.cards[n].clone()
+        d.edit(taller.modelo.Card { body: "texto\n[ ] uno $n\n[x] dos $n\n[ ] tres $n", ..c }, false)
+        // El último es del guion: ahí los corchetes son reglas.
+        if n == 4 { d.set_kind([id], "dialogo") }
+    }
+    let b = taller.tareas.board(d, 0, 3)
+    assert b.len() == 3 && b[0].total == 8 && b[1].total == 4 && b[2].total == 4
+    assert b[0].page.len() == 3 && b[1].page.len() == 3 && b[2].page.len() == 3
+    assert b[0].page[2] == taller.tareas.Task { id: d.cards[1].id, row: 2, line: "[ ] uno 1" } && b[1].page[0].row == 0
+    let b = taller.tareas.board(d, 6, 3)
+    assert b[0].total == 8 && b[0].page.len() == 2 && b[0].page[1].line == "[ ] tres 3" && b[1].total == 4 && b[1].page.len() == 0
+}
+
+test "marcar cambia solo la casilla" {
+    for line in ["  - [ ]  Pintar el año «ñandú»  \r", "[ ] a [ ] b", "\t* [ ] 🎮"] {
+        let yes = taller.tareas.flip(line)
+        assert yes.len == line.len && yes != line && std.text.contains(yes, "[x]") && taller.tareas.flip(yes) == line
+    }
+    assert taller.tareas.flip("[X] ya") == "[ ] ya"
+}
+
+test "se cuentan las de notas y personajes, no las del guion" {
+    let d = taller.modelo.Doc.new()
+    let ids: Vec<u64> = []
+    for n in 0..4u64 { ids.push(d.add(0, 0, n.to_f32() * 300.0, 0.0, "[ ] título $n")) }
+    for n in 0..4u64 {
+        let c = d.cards[n].clone()
+        d.edit(taller.modelo.Card { body: "texto\n[x] lista\n- [ ] falta", ..c }, false)
+        d.set_kind([ids[n]], taller.modelo.KINDS[n])
+    }
+    let t = taller.tareas.find(d, 8)
+    assert t.total == 6 && t.done == 2 && t.open.len() == 4
+    assert t.open[0] == taller.tareas.Task { id: ids[0], row: 0, line: "[ ] título 0" } && t.open[1].row == 3 && t.open[2].id == ids[1]
+    // La cuenta sigue completa aunque la lista se corte.
+    let few = taller.tareas.find(d, 1)
+    assert few.total == 6 && few.done == 2 && few.open.len() == 1
+}
+
+test "se marca el renglón correcto y no se adivina" {
+    let c = note("Puerta", "[ ] igual\r\n\r\n[ ] igual\r\nfin  ", "nota")
+    let .Some(second) = taller.tareas.mark(c, taller.tareas.Task { id: 7, row: 3, line: "[ ] igual\r" }) else { assert false; return }
+    assert second.body == "[ ] igual\r\n\r\n[x] igual\r\nfin  " && second.title == "Puerta"
+    // El renglón que se tocó ya no está ahí: hay dos que dicen lo mismo.
+    assert taller.tareas.mark(c, taller.tareas.Task { id: 7, row: 2, line: "[ ] igual\r" }) is .None
+    assert taller.tareas.mark(c, taller.tareas.Task { id: 7, row: 90, line: "[ ] otra" }) is .None
+    // Solo se recorrió.
+    let moved = note("Puerta", "nuevo\n[ ] única", "nota")
+    let .Some(found) = taller.tareas.mark(moved, taller.tareas.Task { id: 7, row: 1, line: "[ ] única" }) else { assert false; return }
+    assert found.body == "nuevo\n[x] única"
+    // Quedó de título, o perdió su retorno de carro.
+    let .Some(up) = taller.tareas.mark(note("[ ] única", "", "nota"), taller.tareas.Task { id: 7, row: 1, line: "[ ] única\r" }) else { assert false; return }
+    assert up.title == "[x] única" && up.body == ""
+    let .Some(head) = taller.tareas.mark(note("[ ] Puerta", "", "personaje"), taller.tareas.Task { id: 7, row: 0, line: "[ ] Puerta" }) else { assert false; return }
+    assert head.title == "[x] Puerta" && head.body == "" && head.kind == "personaje"
+    assert taller.tareas.mark(note("[ ] Puerta", "", "dialogo"), taller.tareas.Task { id: 7, row: 0, line: "[ ] Puerta" }) is .None
+}

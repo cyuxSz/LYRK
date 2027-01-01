@@ -72,6 +72,83 @@ namespace Taller.Tests
         }
 
         [Test]
+        public void LosTextosSalenEnElIdiomaElegido()
+        {
+            var l = Abrir(Json);
+            l.LeerTextos("\uFEFFclave,quien,original,estado,en,fr\r\n1.titulo,,Amarie,,Amy,\r\n2.texto,Amarie,Hola.,cambió,\"'- Hi, \"\"you\"\".\n'Bye'\",\r\n5.titulo,,Sí,falta,Yes,\r\n9.titulo,,Otra,ya no está,Other,\r\n");
+            CollectionAssert.AreEqual(new[] { "en", "fr" }, l.Idiomas);
+            try
+            {
+                Assert.AreEqual("Hola.", l.Texto(l.Buscar(2)));
+                Lienzo.Idioma = "en";
+                Assert.AreEqual("- Hi, \"you\".\n'Bye'", l.Texto(l.Buscar(2)));
+                Assert.AreEqual("Amy", l.Titulo(l.Buscar(1)));
+                Assert.AreEqual("Hola.", l.Buscar(2).texto);
+                // La opción sin traducir sale en el original.
+                var a = l.Abiertas(l.Buscar(3), new Variables());
+                Assert.AreEqual("Yes", a[0].texto);
+                Assert.AreEqual("No", a[1].texto);
+                Assert.AreEqual("Sí", l.Buscar(3).salidas[0].texto);
+                // Un texto que ya se vació no saca su traducción vieja.
+                l.Buscar(2).texto = "";
+                Assert.AreEqual("", l.Texto(l.Buscar(2)));
+                l.Buscar(2).texto = "Hola.";
+                Lienzo.Idioma = "fr";
+                Assert.AreEqual("Amarie", l.Titulo(l.Buscar(1)));
+                Lienzo.Idioma = "xx";
+                Assert.AreEqual("Hola.", l.Texto(l.Buscar(2)));
+            }
+            finally { Lienzo.Idioma = ""; }
+        }
+
+        [Test]
+        public void LeeLaTablaQueGuardaExcelEnEspanol()
+        {
+            var l = Abrir(Json);
+            // «é» y «€» en Windows-1252.
+            var datos = System.Text.Encoding.ASCII.GetBytes("clave;quien;original;estado;fr\r\n2.titulo;;Saludo;;Caf# @\r\n;;;;\r\n");
+            datos[Array.IndexOf(datos, (byte)'#')] = 233;
+            datos[Array.IndexOf(datos, (byte)'@')] = 128;
+            l.LeerTextos(ImportadorLienzo.Decodificar(datos));
+            try { Lienzo.Idioma = "fr"; Assert.AreEqual("Café €", l.Titulo(l.Buscar(2))); }
+            finally { Lienzo.Idioma = ""; }
+            foreach (string mala in new[] { "", "hola", "clave,quien,original,estado,en\r\n2.titulo,,\"a", "clave,quien,original,estado,en\r\nx.titulo,,a,,b\r\n",
+                "clave,quien,original,estado,en\r\n2.titulo,,a,,\"b\" c\r\n", "clave,quien,original,estado,en\r\n2.titulo,,a,,b\r\n2.titulo,,a,,c\r\n", "clave,quien,original,estado,en,EN\r\n" })
+                Assert.Throws<FormatException>(() => l.LeerTextos(mala));
+            Assert.AreEqual(1, l.Idiomas.Count);
+        }
+
+        [Test]
+        public void UnaTraduccionLlegaSinTocarElLienzo()
+        {
+            string carpeta = Path.Combine(Path.GetTempPath(), "taller-prueba-" + Guid.NewGuid().ToString("N"));
+            string nombre = "prueba-" + Guid.NewGuid().ToString("N"), tabla = Path.Combine(carpeta, nombre + ".textos.csv");
+            string asset = $"{Sincronizar.Destino}/{nombre}.taller";
+            Directory.CreateDirectory(carpeta);
+            try
+            {
+                File.WriteAllText(Path.Combine(carpeta, nombre + ".json"), Json);
+                File.WriteAllText(tabla, "clave,quien,original,estado,en\r\n2.texto,Amarie,Hola.,,Hi.\r\n");
+                Sincronizar.Traer(carpeta);
+                Lienzo.Idioma = "en";
+                var l = AssetDatabase.LoadAssetAtPath<Lienzo>(asset);
+                Assert.AreEqual("Hi.", l.Texto(l.Buscar(2)));
+                Assert.AreEqual(0, Sincronizar.Traer(carpeta));
+                File.WriteAllText(tabla, "clave,quien,original,estado,en\r\n2.texto,Amarie,Hola.,,Good evening.\r\n");
+                Sincronizar.Traer(carpeta);
+                l = AssetDatabase.LoadAssetAtPath<Lienzo>(asset);
+                Assert.AreEqual("Good evening.", l.Texto(l.Buscar(2)));
+            }
+            finally
+            {
+                Lienzo.Idioma = "";
+                AssetDatabase.DeleteAsset(asset);
+                AssetDatabase.DeleteAsset($"{Sincronizar.Destino}/{nombre}.textos.csv");
+                Directory.Delete(carpeta, true);
+            }
+        }
+
+        [Test]
         public void RechazaArchivosDanados()
         {
             Assert.Throws<FormatException>(() => Abrir("{no"));

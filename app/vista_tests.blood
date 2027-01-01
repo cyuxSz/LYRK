@@ -47,6 +47,51 @@ test "el punto de salida conecta y repetirlo quita el cable" {
     assert s.doc.wires.len() == 0
 }
 
+test "la tarjeta que nace de un cable queda a la altura de la primera si se suelta casi derecho" {
+    for (y, level) in [(306.0f32, true), (420.0f32, false)] {
+        let s = taller.vista.App.new(taller.modelo.Doc.new())
+        press(mut s, 300.0, 300.0, true, false)
+        drag(mut s, 410.0, 300.0, 700.0, y)
+        assert s.doc.cards.len() == 2 && s.doc.wires.len() == 1
+        assert (s.doc.cards[1].y == s.doc.cards[0].y) == level
+        if !level { assert near(s.doc.cards[1].y - s.doc.cards[0].y, 120.0) }
+    }
+}
+
+/// Sin ventana cada letra mide lo mismo: 7.8 puntos a tamaño 13.
+priv fn folds(s: taller.vista.App, mut v: ui.View<taller.vista.Msg>) {
+    let _ = s.font
+    let font = ui.Font.sized(13.0, taller.letra.TEXT)
+    for (text, most, want, rows) in [
+        ("uno dos tres", 4u64, "uno dos\ntres", 2u64), ("uno dos tres", 1u64, "uno dos…", 1u64), ("uno dos", 1u64, "uno dos", 1u64)
+        ("uno\n\ndos\n", 4u64, "uno\n\ndos", 3u64), ("uno\ndos", 1u64, "uno…", 1u64), ("abcdefghijkl mn", 3u64, "abcdefgh\nijkl mn", 2u64)
+        ("ñññññññññññ", 1u64, "ñññññññ…", 1u64), ("", 2u64, "", 1u64)
+    ] {
+        let (got, n) = taller.vista.fold(mut v, text, font, 8.5 * 7.8, most)
+        assert got == want && n == rows
+    }
+    // Una palabra enorme se corta en lo que cabe.
+    let (got, n) = taller.vista.fold(mut v, std.text.repeat("ñ", 90000), font, 8.5 * 7.8, 3)
+    assert n == 3 && got == "ññññññññ\nññññññññ\nñññññññ…"
+    v.text("listo", "listo", v.style(ui.Style { font }))
+}
+
+test "el texto que no cabe en una tarjeta acaba en un renglón completo con puntos" {
+    let s = pair()
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(64u64, 400.0, 300.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, folds)
+}
+
+test "en los tres temas las columnas del tablero se distinguen del panel y de sus tareas" {
+    for n in 0..taller.tema.COUNT {
+        let t = taller.tema.look(n)
+        assert t.ground != t.panel && t.ground != t.fills[0] && t.line != t.fills[0]
+    }
+}
+
 test "arrastrar el fondo mueve la vista y no las tarjetas" {
     let s = pair()
     let x = s.doc.cards[0].x
@@ -183,7 +228,91 @@ test "crear dos veces no las encima" {
     let s = taller.vista.App.new(taller.modelo.Doc.new())
     taller.vista.update(mut s, .Create { n: 2, w: 1280.0, h: 800.0 })
     taller.vista.update(mut s, .Create { n: 2, w: 1280.0, h: 800.0 })
-    assert s.doc.cards[1].x > s.doc.cards[0].x && s.doc.cards[1].y > s.doc.cards[0].y
+    let (a, b) = (s.doc.cards[0].clone(), s.doc.cards[1].clone())
+    assert s.doc.inside(a.x, a.y, a.x + 220.0, a.y + 130.0).len() == 1 && s.doc.inside(b.x, b.y, b.x + 220.0, b.y + 130.0).len() == 1
+}
+
+test "las tarjetas nuevas quedan a la vista, sin taparse ni quedar bajo los paneles" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    for n in 0..9u64 { taller.vista.update(mut s, if n % 3 == 0 { .Add { w: 1280.0, h: 800.0 } } else { .Create { n: n % 3, w: 1280.0, h: 800.0 } }) }
+    for c in s.doc.cards {
+        assert s.doc.inside(c.x, c.y, c.x + 220.0, c.y + 130.0).len() == 1
+        assert c.x >= 150.0 && c.y >= 50.0 && c.x + 220.0 <= 1264.0 && c.y + 130.0 <= 724.0
+    }
+    // Con todo ocupado la vista se corre: siguen saliendo a la vista y sin taparse.
+    crowd(mut s, 20, 1280.0, 800.0)
+    let small = taller.vista.App.new(taller.modelo.Doc.new())
+    crowd(mut small, 12, 760.0, 480.0)
+    // La segunda todavía cabía sin mover la vista.
+    assert small.doc.cards[1].x + 220.0 <= 744.0 && small.doc.cards[1].y + 130.0 <= 404.0
+}
+
+/// Crea `n` tarjetas; cada una debe quedar completa a la vista y sin tocar a otra.
+priv fn crowd(mut s: taller.vista.App, n: u64, w: f32, h: f32) {
+    for _ in 0..n {
+        taller.vista.update(mut s, .Create { n: 2, w, h })
+        let c = s.doc.cards[s.doc.cards.len() - 1].clone()
+        let (x, y) = s.cam.to_screen(c.x, c.y)
+        assert s.doc.inside(c.x, c.y, c.x + 220.0, c.y + 130.0).len() == 1
+        assert x >= 149.0 && y >= 49.0 && x + 220.0 <= w - 15.0 && y + 130.0 <= h - 75.0
+    }
+}
+
+test "muy lejos del origen, crear y soltar archivos termina" {
+    let far: f32 = 536871936.0
+    let d = taller.modelo.Doc.new()
+    for j in 0..12u64 { for i in 0..12u64 { let _ = d.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: far - 1280.0 + i.to_f32() * 192.0, y: far - 768.0 + j.to_f32() * 128.0, title: "", body: "", kind: "nota" }, 0) } }
+    let s = taller.vista.App.new(move d)
+    s.cam.x = far - 640.0
+    s.cam.y = far - 384.0
+    taller.vista.update(mut s, .Add { w: 1280.0, h: 800.0 })
+    assert s.doc.cards.len() == 145
+    s.put_files(640.0, 400.0, [("a", "a.png")])
+    assert s.doc.cards.len() == 146
+}
+
+test "un cable que rodea por debajo se ve aunque sus puntas ya no" {
+    // Cinco puntos entre las dos tarjetas: la flecha no cabe y el cable da la vuelta.
+    assert taller.vista.wire_seen(400.0, -10.0, 405.0, -10.0, 1.0, 1280.0, 800.0)
+    assert !taller.vista.wire_seen(400.0, -200.0, 405.0, -200.0, 1.0, 1280.0, 800.0)
+    // Uno que avanza no baja, pero sus adornos sobresalen un poco.
+    assert taller.vista.wire_seen(400.0, -10.0, 700.0, -10.0, 1.0, 1280.0, 800.0)
+    assert !taller.vista.wire_seen(400.0, -60.0, 700.0, -60.0, 1.0, 1280.0, 800.0)
+}
+
+priv fn spread(n: u64, step: f32) -> taller.vista.App {
+    let d = taller.modelo.Doc.new()
+    for i in 0..n { let _ = d.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: i.to_f32() * step, y: 300.0, title: "T$i", body: "", kind: if i == n / 2 { "dialogo" } else { "nota" } }, 0) }
+    taller.vista.App.new(move d)
+}
+
+test "al abrir se ve todo o, si no se leería, el principio de la historia" {
+    let near = spread(3, 300.0)
+    for i in 0..3u64 { near.doc.cards[i].x += 200.0 }
+    near.first_look(1280.0, 800.0)
+    assert near.cam.x == 0.0 && near.cam.y == 0.0 && near.cam.step == 0
+    // Cabe en la ventana, pero la primera queda bajo los tipos de tarjeta o las tres bajo las herramientas.
+    let side = spread(3, 300.0)
+    side.first_look(1280.0, 800.0)
+    assert side.cam.step == 0 && side.cam.to_screen(0.0, 300.0).0 >= 150.0
+    let foot = spread(3, 300.0)
+    for i in 0..3u64 { foot.doc.cards[i].x += 200.0; foot.doc.cards[i].y = 640.0 }
+    foot.first_look(1280.0, 800.0)
+    assert foot.cam.step == 0 && foot.cam.to_screen(200.0, 770.0).1 <= 724.0
+    let wide = spread(6, 300.0)
+    wide.first_look(1280.0, 800.0)
+    for c in wide.doc.cards {
+        let (x, y) = wide.cam.to_screen(c.x, c.y)
+        let (x1, y1) = wide.cam.to_screen(c.x + 220.0, c.y + 130.0)
+        assert x >= 150.0 && y >= 40.0 && x1 <= 1280.0 && y1 <= 720.0
+    }
+    let huge = spread(101, 300.0)
+    huge.first_look(1280.0, 800.0)
+    let (x, y) = huge.cam.to_screen(huge.doc.cards[50].x, huge.doc.cards[50].y)
+    assert huge.cam.zoom() == 1.0 && x == 530.0 && y == 335.0 && huge.picked.len() == 0
+    let none = taller.vista.App.new(taller.modelo.Doc.new())
+    none.first_look(1280.0, 800.0)
+    assert none.cam.x == 0.0
 }
 
 test "cambiar de tema no toca el lienzo" {
@@ -229,6 +358,10 @@ test "una capa llena de cables no descarta ninguno" {
         let many = if near { taller.vista.WIRES_NEAR } else { taller.vista.WIRES_FAR }
         for i in 0..many { taller.vista.wire(mut c, theme, 100.0, 100.0, 500.0 - 5.0 * i.to_f32(), 300.0, if near { 1.0 } else { 0.3 }, 0xffffffu32, near) }
         assert c.len() < ui.canvas.CTX_STROKES && c.tri_len() < ui.canvas.CTX_TRIS
+        // Los que regresan rodean sus tarjetas y llevan otro dibujo.
+        let r = ui.canvas.Ctx.new(ui.Rect.zero(), 0u64)
+        for i in 0..many { taller.vista.wire(mut r, theme, 500.0, 100.0, 100.0 - i.to_f32(), 120.0, if near { 1.0 } else { 0.3 }, 0xffffffu32, near) }
+        assert r.len() < ui.canvas.CTX_STROKES && r.tri_len() < ui.canvas.CTX_TRIS
     } }
 }
 
@@ -329,6 +462,131 @@ test "la revisión de un lienzo enorme cabe en el cuadro" {
     w.prefer(.Instant)
     let _ = w.step_with(s, mut sh, text, taller.vista.draw)
     assert sh.core.fb.quads.len() <= 4096 && sh.core.fb.strokes.len() <= 4096 && sh.core.fb.tris.len() <= 4096
+}
+
+/// Cinco tarjetas del guion que usan `n` variables cada una.
+priv fn ruled(n: u64) -> taller.vista.App {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    for k in 0..5u64 {
+        let sets: Vec<taller.reglas.Rule> = []
+        for i in 0..n { sets.push(taller.reglas.Rule { v: "v$i", op: "=", n: 1 }) }
+        let _ = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: k.to_f32() * 300.0, y: 0.0, title: "T$k", body: "", kind: "dialogo", sets: move sets }, 0)
+    }
+    s
+}
+
+test "la revisión lleva de una tarjeta a otra de la misma variable y le cambia el nombre" {
+    let s = ruled(1)
+    taller.vista.update(mut s, .Show { list: .Review })
+    assert s.vars.len() == 1 && !s.by_var
+    taller.vista.update(mut s, .Vars { on: true })
+    for id in [1u64, 2, 3, 4, 5, 1] {
+        taller.vista.update(mut s, .Use { n: 0, w: 1280.0, h: 800.0 })
+        assert s.picked == [id]
+    }
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // «Renombrar», a la derecha del primer renglón.
+    w.input_with(mut s, .Down { x: 549.0, y: 150.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 549.0, y: 150.0 }, taller.vista.draw, hear)
+    assert s.editing == taller.vista.NAMING && s.name_text() == "v0"
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    let rev = s.doc.rev
+    s.finish_name("dos palabras")
+    assert s.editing == 0 && s.doc.rev == rev && s.notice.len > 0
+    s.notice = ""
+    // Vacío cancela.
+    taller.vista.update(mut s, .Rename { n: 0 })
+    s.finish_name("")
+    assert s.doc.rev == rev && s.notice.len == 0
+    taller.vista.update(mut s, .Rename { n: 0 })
+    s.finish_name("monedas")
+    assert s.doc.rev == rev + 1 && s.vars.len() == 1 && s.vars[0].v == "monedas" && s.label.len == 0 && s.notice.len == 0
+    // Sin variables regresa a los problemas.
+    taller.vista.update(mut s, .All)
+    taller.vista.update(mut s, .Remove)
+    assert s.vars.len() == 0 && !s.by_var
+}
+
+test "un nombre que ya no cabría en el campo de una tarjeta no se pone" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let set = taller.reglas.Rule { v: "x", op: "=", n: 1 }
+    // Con «[x = 1]» son 32,708 de 32,768 letras; la eñe cuenta una aunque ocupe dos bytes.
+    let _ = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: "ñ", body: std.text.repeat("ñ", 32698), kind: "dialogo", sets: [set] }, 0)
+    taller.vista.update(mut s, .Show { list: .Review })
+    let rev = s.doc.rev
+    taller.vista.update(mut s, .Rename { n: 0 })
+    s.finish_name(std.text.repeat("a", 70))
+    assert s.doc.rev == rev && s.notice.len > 0
+    s.notice = ""
+    taller.vista.update(mut s, .Rename { n: 0 })
+    s.finish_name(std.text.repeat("a", 60))
+    assert s.doc.rev == rev + 1 && s.notice.len == 0
+}
+
+test "muchas variables van por hojas" {
+    let s = ruled(20)
+    taller.vista.update(mut s, .Show { list: .Review })
+    taller.vista.update(mut s, .Vars { on: true })
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    for want in [6u64, 12, 18, 18] {
+        taller.vista.update(mut s, .Turn { older: true, by: 6 })
+        assert s.first == want
+        let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    }
+    taller.vista.update(mut s, .Vars { on: false })
+    assert s.first == 0
+}
+
+test "la revisión señala la tarjeta cuyo archivo no está" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    for path in ["recursos/no.png", "recursos/si.png"] {
+        let _ = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: "Mapa", body: "", sheet: path.clone() }, 0)
+        s.pictures.push(taller.vista.Picture { path: path.clone(), image: ui.ImageId.none(), w: 1.0, h: 1.0, lost: path == "recursos/no.png" })
+    }
+    taller.vista.update(mut s, .Show { list: .Review })
+    assert s.review.cards == 0 && s.review.issues.len() == 1 && s.review.issues[0].id == 1 && s.review.issues[0].what is .Lost
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    s.pictures[0].lost = false
+    s.inspect()
+    assert s.review.issues.len() == 0
+}
+
+test "las tareas se marcan desde la revisión, y deshacer las regresa" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let door = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: "Puerta", body: "[x] idea\n[ ] dibujar\n[ ] animar" }, 0)
+    taller.vista.update(mut s, .Show { list: .Review })
+    assert s.todo.total == 3 && s.todo.done == 1 && s.todo.open.len() == 2
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    taller.vista.update(mut s, .Mark { n: 0 })
+    assert s.doc.cards[0].body == "[x] idea\n[x] dibujar\n[ ] animar" && s.todo.done == 2 && s.todo.open.len() == 1
+    taller.vista.update(mut s, .Undo)
+    assert s.doc.cards[0].body == "[x] idea\n[ ] dibujar\n[ ] animar" && s.todo.done == 1
+    taller.vista.update(mut s, .Mark { n: 9 })
+    assert s.doc.cards[0].body == "[x] idea\n[ ] dibujar\n[ ] animar"
+    // Con la tarjeta a medio escribir, entran las dos cosas.
+    s.editing = door
+    taller.vista.update(mut s, .Mark { n: 1 })
+    assert s.editing == 0 && s.doc.cards[0].body == "[x] idea\n[ ] dibujar\n[ ] animar"
+    s.finish_edit(door, "Puerta\n[ ] sonido\n[x] idea\n[ ] dibujar\n[ ] animar")
+    assert s.doc.cards[0].body == "[ ] sonido\n[x] idea\n[ ] dibujar\n[x] animar" && s.todo.total == 4 && s.todo.done == 2
+    // Escribir otra vez no la vuelve a tocar.
+    s.finish_edit(door, "Puerta\n[ ] animar")
+    assert s.doc.cards[0].body == "[ ] animar"
 }
 
 priv fn say(mut s: taller.vista.App, kind: str, y: f32, title: str) -> u64 {
@@ -463,4 +721,141 @@ test "si al final no cambió nada, el disco vuelve a quedar como la tarjeta" {
     s.start_typing("Puente")
     s.finish_edit(id, "Puente")
     assert s.status() is .Saved
+}
+
+test "el tablero pasa las tareas de una columna a otra y cerrado no guarda nada" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let door = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: "Puerta", body: "[ ] dibujar\n[ ] animar\n[x] idea" }, 0)
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    assert s.board.len() == 0
+    taller.vista.update(mut s, .Show { list: .Board })
+    assert s.board.len() == 3 && s.board[0].total == 2 && s.board[2].total == 1
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // «Empezar» de la primera y luego «Terminar», «Reabrir» y «Pausar» donde va quedando.
+    for (x, body) in [(275.0f32, "[/] dibujar\n[ ] animar\n[x] idea"), (583.0f32, "[x] dibujar\n[ ] animar\n[x] idea"), (891.0f32, "[ ] dibujar\n[ ] animar\n[x] idea"),
+        (275.0f32, "[/] dibujar\n[ ] animar\n[x] idea"), (513.0f32, "[ ] dibujar\n[ ] animar\n[x] idea")] {
+        w.input_with(mut s, .Down { x, y: 159.0 }, taller.vista.draw, hear)
+        w.input_with(mut s, .Up { x, y: 159.0 }, taller.vista.draw, hear)
+        assert s.doc.cards[0].body == body && s.list is .Board
+        let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    }
+    // Deshacer también se ve aquí.
+    taller.vista.update(mut s, .Undo)
+    assert s.board[1].total == 1
+    taller.vista.update(mut s, .Put { col: 0, n: 9, to: 2 })
+    taller.vista.update(mut s, .Put { col: 9, n: 0, to: 2 })
+    assert s.doc.cards[0].body == "[/] dibujar\n[ ] animar\n[x] idea"
+    // Ir a la tarjeta lo cierra, y también escribir en una.
+    taller.vista.update(mut s, .Go { id: door, w: 1280.0, h: 800.0 })
+    assert s.list is .None && s.board.len() == 0 && s.picked == [door]
+    taller.vista.update(mut s, .Show { list: .Board })
+    taller.vista.update(mut s, .Edit)
+    assert s.editing == door && s.list is .None && s.board.len() == 0
+    // Escape cierra primero lo que está encima: el tablero y después el recorrido.
+    s.editing = 0
+    s.path = [door]
+    taller.vista.update(mut s, .Show { list: .Board })
+    taller.vista.update(mut s, .Cancel)
+    assert s.board.len() == 0 && s.path == [door]
+    taller.vista.update(mut s, .Cancel)
+    assert s.path.len() == 0
+}
+
+test "arrastrar una tarea la pasa de columna y un clic sigue llevando a su tarjeta" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let door = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: "Puerta", body: "[ ] dibujar\n[ ] animar\n[x] idea" }, 0)
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<taller.vista.Msg>(1024u64, 1280.0, 800.0)
+    w.prefer(.Instant)
+    taller.vista.update(mut s, .Show { list: .Board })
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    let start = "[ ] dibujar\n[ ] animar\n[x] idea"
+    // Se toma de su texto y se suelta: en curso, en hecho aunque la mano baje de más, en la suya y fuera de todas.
+    for (x, y, body) in [(400.0f32, 300.0f32, "[/] dibujar\n[ ] animar\n[x] idea"), (900.0f32, 780.0f32, "[x] dibujar\n[ ] animar\n[x] idea"), (200.0f32, 200.0f32, start.clone()), (1200.0f32, 135.0f32, start.clone())] {
+        w.input_with(mut s, .Down { x: 100.0, y: 135.0 }, taller.vista.draw, hear)
+        // Un temblor no la mueve.
+        w.input_with(mut s, .Move { x: 102.0, y: 136.0 }, taller.vista.draw, hear)
+        assert s.drag is .Task { held: false, .. }
+        w.input_with(mut s, .Move { x, y }, taller.vista.draw, hear)
+        assert s.drag is .Task { held: true, .. } && s.doc.cards[0].body == start && !s.should_save()
+        let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+        // Las teclas esperan a que se suelte.
+        taller.vista.update(mut s, .Undo)
+        taller.vista.update(mut s, .Show { list: .Board })
+        w.input_with(mut s, .Up { x, y }, taller.vista.draw, hear)
+        assert s.drag is .None && s.list is .Board && s.doc.cards[0].body == body
+        if body != start { taller.vista.update(mut s, .Undo) }
+        assert s.doc.cards[0].body == start
+        // Deshacer no pasó por la ventana: hay que pedirle que dibuje otra vez.
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    }
+    // Con Escape se queda donde estaba, el tablero sigue abierto y soltar después no hace nada.
+    w.input_with(mut s, .Down { x: 100.0, y: 135.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Move { x: 400.0, y: 300.0 }, taller.vista.draw, hear)
+    taller.vista.update(mut s, .Cancel)
+    assert s.drag is .None && s.list is .Board
+    w.invalidate()
+    w.input_with(mut s, .Move { x: 420.0, y: 300.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 420.0, y: 300.0 }, taller.vista.draw, hear)
+    assert s.drag is .None && s.list is .Board && s.doc.cards[0].body == start
+    // Perder la ventana, igual.
+    w.input_with(mut s, .Down { x: 100.0, y: 135.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Move { x: 400.0, y: 300.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Cancel, taller.vista.draw, hear)
+    assert s.drag is .None && s.list is .Board && s.doc.cards[0].body == start
+    let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    // Sin moverla es un clic.
+    w.input_with(mut s, .Down { x: 100.0, y: 135.0 }, taller.vista.draw, hear)
+    w.input_with(mut s, .Up { x: 101.0, y: 135.0 }, taller.vista.draw, hear)
+    assert s.drag is .None && s.list is .None && s.picked == [door]
+}
+
+test "si la tarea cambia mientras se arrastra no se mueve otra" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let _ = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: "Puerta", body: "[ ] dibujar\n[ ] animar" }, 0)
+    taller.vista.update(mut s, .Show { list: .Board })
+    taller.vista.update(mut s, .Grab { col: 0, n: 7 })
+    taller.vista.update(mut s, .Grab { col: 7, n: 0 })
+    assert s.drag is .None
+    taller.vista.update(mut s, .Grab { col: 0, n: 0 })
+    // Mientras se lleva, desaparece su renglón: el que sube a su lugar no es ella.
+    let old = s.doc.cards[0].clone()
+    s.doc.edit(taller.modelo.Card { body: "nada\n[ ] animar", ..old }, false)
+    taller.vista.update(mut s, .Carry { x: 400.0, y: 300.0, to: 1 })
+    taller.vista.update(mut s, .Release { to: 1, w: 1280.0, h: 800.0 })
+    assert s.drag is .None && s.doc.cards[0].body == "nada\n[ ] animar"
+    // Si su botón desaparece a medio arrastre, el siguiente movimiento la suelta y la app no se queda esperando.
+    taller.vista.update(mut s, .Grab { col: 0, n: 0 })
+    taller.vista.update(mut s, .Move { x: 5.0, y: 5.0 })
+    assert s.drag is .None
+    for (x, w, col) in [(15.0f32, 1280.0f32, 3u64), (16.0f32, 1280.0f32, 0u64), (320.0f32, 1280.0f32, 3u64), (324.0f32, 1280.0f32, 1u64), (931.0f32, 1280.0f32, 2u64), (932.0f32, 1280.0f32, 3u64), (200.0f32, 500.0f32, 1u64)] {
+        assert taller.vista.board_col(x, w) == col
+    }
+}
+
+test "un tablero largo va por hojas y regresa al principio si la última se vacía" {
+    let s = taller.vista.App.new(taller.modelo.Doc.new())
+    let body = ""
+    for n in 0..9u64 { body = "$body\n[ ] tarea $n ${std.text.repeat("ñ", 200)}" }
+    let _ = s.doc.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y: 0.0, title: "Lista", body: move body }, 0)
+    taller.vista.update(mut s, .Show { list: .Board })
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    for (wide, tall) in [(1280.0f32, 800.0f32), (500.0f32, 300.0f32)] {
+        let w = ui.Scene.open<taller.vista.Msg>(1024u64, wide, tall)
+        w.prefer(.Instant)
+        let _ = w.step_with(s, mut sh, text, taller.vista.draw)
+    }
+    assert s.board[0].total == 9 && s.board[0].page.len() == 8
+    taller.vista.update(mut s, .Turn { older: true, by: 8 })
+    assert s.first == 8 && s.board[0].page.len() == 1
+    taller.vista.update(mut s, .Turn { older: true, by: 8 })
+    assert s.first == 8
+    taller.vista.update(mut s, .Put { col: 0, n: 0, to: 2 })
+    assert s.first == 0 && s.board[0].total == 8 && s.board[0].page.len() == 8 && s.board[2].total == 1
 }

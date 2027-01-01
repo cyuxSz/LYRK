@@ -1,0 +1,15 @@
+/// Dónde está Aseprite, el programa con que se editan las imágenes de las tarjetas.
+namespace taller.pintor
+
+/// Solo se abre un programa con ese nombre: la ruta puede venir de un archivo de texto.
+pub fn is_it(path: str) -> bool { std.text.ends_with(std.text.ascii_lower_str(path), "/aseprite.exe") }
+
+/// La que eligió la persona, si sigue ahí; si no, vacío.
+pub fn chosen(dir: str) -> str needs { std.sys.Fs } {
+    try {
+        let b = std.sys.Fs.read("$dir/aseprite.txt")?
+        let path = std.text.trim(std.text.from_utf8_lossy(b.view_of())).clone()
+        if is_it(path) && std.sys.Fs.exists(path)? { return path }
+    } catch { _ => {} }
+    ""
+}

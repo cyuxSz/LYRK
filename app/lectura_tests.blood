@@ -1,0 +1,60 @@
+namespace taller.lectura_tests
+
+priv fn rule(v: str, op: str, n: i64) -> taller.reglas.Rule { taller.reglas.Rule { v: v.clone(), op: op.clone(), n } }
+
+/// Amarie dice el 2 y sigue la decisión 3: la opción 5 pide oro y está arriba de la 4. La 6 es una nota.
+priv fn story() -> taller.modelo.Doc {
+    let d = taller.modelo.Doc.new()
+    for (kind, y, title, body) in [
+        ("personaje", 0.0f32, "Amarie", "Heroína"), ("dialogo", 0.0f32, "Saludo", "- Hola, *tú*.\n\n¿Nos abren?"), ("decision", 0.0f32, "La puerta", ""),
+        ("dialogo", 400.0f32, "Irse", ""), ("dialogo", 200.0f32, "Tocar", "Toc toc"), ("nota", 0.0f32, "Pendiente", "x")
+    ] { let _ = d.create(taller.modelo.Card { id: 0, shape: 0, color: 0, x: 0.0, y, title: title.clone(), body: body.clone(), kind: kind.clone() }, 0) }
+    for w in [[1u64, 2u64], [2u64, 3u64], [3u64, 4u64], [3u64, 5u64], [4u64, 6u64]] { d.toggle_wire(w[0], w[1]) }
+    let a = d.cards[1].clone()
+    d.edit(taller.modelo.Card { sets: [rule("mi_oro", "=", 10)], ..a }, false)
+    let b = d.cards[4].clone()
+    d.edit(taller.modelo.Card { needs: [rule("mi_oro", ">=", 5)], ..b }, false)
+    d
+}
+
+priv fn read(title: str, d: taller.modelo.Doc) -> str {
+    let .Some(out) = taller.lectura.text(title, d) else { return "" }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+const WANT: str = "<!-- Guion de Lyrk -->\n\n# Pueblo\n\nEste archivo se vuelve a crear completo desde Lyrk: lo que cambies aquí se pierde.\n\n4 tarjetas · 1 inicio · 1 final · 9 palabras\n\n<a id=\"t2\"></a>\n\n## Saludo\n\n*Diálogo 2 · Amarie*\n\n\\- Hola, \\*tú\\*.  \n\n¿Nos abren?  \n\n- Cambia: mi\\_oro = 10\n- Sigue: [La puerta](#t3)\n\n<a id=\"t3\"></a>\n\n## La puerta\n\n*Decisión 3*\n\n- Opción: [Tocar](#t5), si mi\\_oro \\>= 5\n- Opción: [Irse](#t4)\n\n<a id=\"t5\"></a>\n\n## Tocar\n\n*Diálogo 5*\n\nToc toc  \n\n- Fin\n\n<a id=\"t4\"></a>\n\n## Irse\n\n*Diálogo 4*\n\n- Sale del guion: Pendiente\n\n## Voces\n\n| Personaje | Tarjetas | Palabras |\n|---|---|---|\n| Amarie | 1 | 4 |\n| Sin personaje | 3 | 5 |\n\n## Variables\n\n| Variable | La cambian | La piden |\n|---|---|---|\n| mi\\_oro | [Saludo](#t2) | [Tocar](#t5) |\n"
+
+test "el documento cuenta la historia en orden, con sus caminos, voces y variables" {
+    let got = read("Pueblo", story())
+    assert got == WANT
+    // Sin guion sigue siendo un documento válido.
+    assert std.text.ends_with(read("Vacío", taller.modelo.Doc.new()), "\n0 tarjetas · 0 inicios · 0 finales · 0 palabras\n")
+}
+
+test "lo que se escribe no cambia el formato del documento" {
+    for (s, want) in [("# no es título", "\\# no es título"), ("1. uno", "1\\. uno"), ("2024 fue", "2024 fue"), ("+1", "\\+1"), ("a-b", "a-b"), ("  sangría", "sangría"),
+        ("<b>|</b>", "\\<b\\>\\|\\</b\\>"), ("a\tb", "a b"), ("ñandú — «sí»", "ñandú — «sí»"), ("", "")] {
+        assert taller.lectura.plain(s) == want
+    }
+}
+
+test "las palabras se cuentan sin los signos" {
+    for (s, n) in [("", 0u64), ("   ", 0u64), ("¿Nos abren?", 2u64), ("— Sí… — dijo «ella».", 3u64), ("uno\ndos\ttres", 3u64), ("Él 25", 2u64), ("... !", 0u64), ("¡Ñandú!", 1u64), ("Hola 😀 mundo ❤️", 2u64), ("uno\u{a0}dos", 2u64)] { assert taller.lectura.words(s) == n }
+}
+
+test "se actualiza el documento propio y no se pisa uno ajeno" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        assert std.text.ends_with(taller.lectura.update("d/Pueblo.json", story()), "d/Pueblo.guion.md")
+        assert std.text.from_utf8_lossy(std.sys.Fs.read("d/Pueblo.guion.md")?.view_of()) == WANT
+        let d = story()
+        let c = d.cards[4].clone()
+        d.edit(taller.modelo.Card { body: "Nadie abre", ..c }, false)
+        let _ = taller.lectura.update("d/Pueblo.json", d)
+        assert std.text.contains(std.text.from_utf8_lossy(std.sys.Fs.read("d/Pueblo.guion.md")?.view_of()), "Nadie abre  \n")
+        std.sys.Fs.write("d/Pueblo.guion.md", [104u8, 111u8, 108u8, 97u8])?
+        assert std.text.starts_with(taller.lectura.update("d/Pueblo.json", d), "Ya hay un archivo con ese nombre")
+        assert std.sys.Fs.read("d/Pueblo.guion.md")? == [104u8, 111u8, 108u8, 97u8]
+        assert std.text.starts_with(taller.lectura.update(taller.variantes.file("d/Pueblo.json", "Final"), d), "Abre el lienzo principal")
+    }
+}

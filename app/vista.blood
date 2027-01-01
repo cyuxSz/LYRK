@@ -46,13 +46,42 @@ pub const NAMING: u64 = 4000000000
 pub const VARIANT: u64 = 4000000001
 /// En `App.named`, lo que se escribe es lo que se busca.
 const SEEK: u64 = 4000000002
+/// En `named`, lo que se escribe es el nombre nuevo de una variable.
+const RENAME: u64 = 4000000003
+/// Tareas por columna del tablero en una ventana alta, lo que ocupa cada una y lo más ancha que es una columna.
+const BOARD_ROWS: u64 = 8
+const BOARD_ROW: f32 = 60.0
+const BOARD_W: f32 = 300.0
+/// Donde empieza la primera columna y lo que separa a cada una de la siguiente.
+const BOARD_X: f32 = 16.0
+const BOARD_GAP: f32 = 8.0
+/// Entre el borde de una columna y sus tareas.
+const BOARD_PAD: f32 = 6.0
+/// Al arrastrar una tarea, que no está sobre ninguna columna.
+pub const NOWHERE: u64 = 3
+/// Letras que caben en el campo de una tarjeta: la mitad de `MAX_TEXTO` en `ventana.c`.
+const EDIT_MAX: u64 = 32768
 /// Cuadros que se tienen en la GPU a la vez, entre todas las tarjetas. Blood guarda 256 imágenes por ventana, contando el fondo,
 /// y las que pasan de ahí no se ven.
 const MAX_IMAGES: u64 = 240
+/// Si quedan menos lugares que estos, puede no caber la siguiente: es lo que llena la más larga, un modelo 3D.
+const ROOMY: u64 = 36
+/// Lo que se lee por adelantado alrededor de la vista, en puntos del lienzo.
+const AHEAD: f32 = 400.0
 /// Alto de las pestañas del historial, con su separación.
 const TABS: f32 = 34.0
 /// Cómo se escriben las reglas; se ve mientras se escribe en un diálogo o una decisión.
-const HINT: str = "Variables:  [oro = 10]   [oro - 5]   [si oro >= 5]"
+const HINT: str = "Título, Enter y el texto   ·   Variables:  [oro = 10]   [oro - 5]   [si oro >= 5]"
+const HINT_NOTE: str = "Título, Enter y el texto   ·   Tareas:  [ ] algo por hacer"
+const HINT_HERO: str = "Nombre, Enter y quién es   ·   Tareas:  [ ] algo por hacer"
+/// Lo que tapan los tipos de tarjeta, a la izquierda.
+const SIDE: f32 = 150.0
+/// Aire entre un cable que regresa y las tarjetas que rodea.
+const AROUND: f32 = 20.0
+/// Ancho de la barra de abajo.
+const TOOLS_W: f32 = 717.0
+/// Nombre y tecla de cada botón de abajo, que solo llevan dibujo, y dónde está su centro en la barra.
+const TIPS: [(str, f32, str); 11] = [("nueva", 23.0, "Nueva nota · N"), ("forma0", 66.0, "Rectángulo"), ("forma1", 104.0, "Rectángulo redondo"), ("forma2", 142.0, "Óvalo"), ("forma3", 180.0, "Rombo"), ("deshacer", 452.0, "Deshacer · Ctrl+Z"), ("rehacer", 490.0, "Rehacer · Ctrl+Y"), ("alejar", 533.0, "Alejar · rueda"), ("acercar", 617.0, "Acercar · rueda"), ("buscar", 655.0, "Buscar · Ctrl+F"), ("todo", 693.0, "Ver todo · Ctrl+0")]
 /// Opciones que caben al recorrer el guion; también son las teclas del 1 al 9.
 const CHOICES: u64 = 9
 /// Parte de arriba de la ventana que queda libre al recorrer; el cuadro de diálogo ocupa el resto.
@@ -115,6 +144,24 @@ pub enum Msg {
     Join { n: u64 }
     /// Quita esa variante de la lista; se puede traer de vuelta.
     Drop { n: u64 }
+    /// En la revisión, pasa del guion a sus variables, o al revés.
+    Vars { on: bool }
+    /// Va a la siguiente tarjeta que usa la variable de ese lugar.
+    Use { n: u64, w: f32, h: f32 }
+    /// Escribe otro nombre para esa variable.
+    Rename { n: u64 }
+    /// Marca la pendiente que está en ese lugar de la lista.
+    Mark { n: u64 }
+    /// En el tablero, pasa la tarea `n` de una columna a otra.
+    Put { col: u64, n: u64, to: u64 }
+    /// Se presionó la tarea `n` de una columna del tablero.
+    Grab { col: u64, n: u64 }
+    /// El ratón la lleva por ahí, sobre la columna `to`; `NOWHERE` si no está sobre ninguna.
+    Carry { x: f32, y: f32, to: u64 }
+    /// Se soltó: pasa a esa columna o, si no se movió, se va a su tarjeta.
+    Release { to: u64, w: f32, h: f32 }
+    /// El arrastre terminó sin soltarla: se queda donde estaba.
+    Loose
     /// Lo que se hace con la versión marcada; deja la lista abierta.
     Past { what: Ask }
     Tick
@@ -122,11 +169,11 @@ pub enum Msg {
 
 /// Lo que solo puede hacer Windows o el disco; `main` lo recoge después de cada vuelta.
 @derive(Copy, Eq, Show)
-pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, Reveal, List, Compare, Restore, Unname, Switch, Paper, Join, Drop, Back }
+pub enum Ask { None, Minimize, Maximize, Close, Quit, New, Open, Save, Sheet, Idle, Walk, Stop, Reveal, List, Compare, Restore, Unname, Switch, Paper, Join, Drop, Back, Paint, Texts, Script }
 
 /// Lista abierta debajo de su botón.
 @derive(Copy, Eq, Show)
-pub enum List { None, Themes, Fonts, Review, Past, Find }
+pub enum List { None, Themes, Fonts, Review, Past, Find, Board }
 
 @derive(Copy, Eq, Show)
 pub enum Status { Saved, Pending, Failed }
@@ -139,6 +186,8 @@ pub enum Drag {
     Cards { x: f32, y: f32, dx: f32, dy: f32 }
     Wire { from: u64, x: f32, y: f32 }
     Box { x0: f32, y0: f32, x: f32, y: f32 }
+    /// Una tarea del tablero, por su tarjeta y su renglón. Mientras no se mueva, `held` es falso y soltarla es un clic.
+    Task { id: u64, row: u64, col: u64, to: u64, held: bool, x: f32, y: f32 }
 }
 
 /// El archivo de una tarjeta, ya leído. De una imagen, `image` es el cuadro que se ve; vacía si no se pudo leer o si es un documento.
@@ -160,6 +209,10 @@ pub struct Picture {
     pub whole: u64 = 0
     /// Cómo estaba el archivo al leerlo la última vez, se haya podido o no.
     pub stamp: taller.hojas.Stamp = taller.hojas.Stamp {}
+    /// Se buscó y no estaba.
+    pub lost: bool = false
+    /// Todavía no se lee: su tarjeta no se ha visto de cerca, o se soltó para dejarle lugar a otra.
+    pub asleep: bool = false
 }
 
 pub struct App {
@@ -187,7 +240,17 @@ pub struct App {
     pub list: List = .None
     /// Revisión del guion mientras su lista está abierta, y el cambio con que se hizo.
     pub review: taller.guion.Review = taller.guion.Review {}
+    pub todo: taller.tareas.Todo = taller.tareas.Todo {}
+    /// Las variables del guion, si se están viendo en lugar de los problemas, y a cuál se le cambia el nombre.
+    pub vars: Vec<taller.variables.Var> = []
+    pub by_var: bool = false
+    renaming: str = ""
     review_rev: u64 = 0
+    /// Las columnas del tablero mientras está abierto; cerrado no guarda nada.
+    pub board: Vec<taller.tareas.Column> = []
+    board_rev: u64 = 0
+    /// La tarea que se tocó mientras su tarjeta se escribía. Espera a que entre ese texto, para no perder ninguno de los dos.
+    marked: Option<taller.tareas.Task> = .None
     /// Tarjetas por las que ya pasó el recorrido; la última es la actual y 0 es el final. Vacío si no se está recorriendo.
     pub path: Vec<u64> = []
     /// Versiones guardadas mientras su lista está abierta, desde cuál se ven y lo que hay que avisar.
@@ -257,13 +320,58 @@ pub fn App.moving(s: App) -> u64 {
     let ms: u64 = 0
     for p in s.pictures { if p.lively() && (ms == 0 || p.ms < ms) { ms = p.ms } }
     if ms == 0 { return 0 }
-    // Lo que alcanza a cubrir una pantalla grande desde la esquina de la vista.
-    let (w, h) = (3840.0 / s.cam.zoom(), 2160.0 / s.cam.zoom())
     for c in s.doc.cards {
-        if c.sheet.len == 0 || c.x + taller.modelo.CARD_W < s.cam.x || c.y + taller.modelo.CARD_H < s.cam.y || c.x > s.cam.x + w || c.y > s.cam.y + h { continue }
+        if c.sheet.len == 0 || !s.reaches(c, 0.0) { continue }
         if s.picture(c.sheet) is .Some(i) { if s.pictures[i].lively() { return ms } }
     }
     0
+}
+
+/// La tarjeta cae, a menos de `extra` puntos, en lo que alcanza a cubrir una pantalla grande desde la esquina de la vista.
+priv fn App.reaches(s: App, c: taller.modelo.Card, extra: f32) -> bool {
+    let (w, h) = (3840.0 / s.cam.zoom() + extra, 2160.0 / s.cam.zoom() + extra)
+    c.x + taller.modelo.CARD_W >= s.cam.x - extra && c.y + taller.modelo.CARD_H >= s.cam.y - extra && c.x <= s.cam.x + w && c.y <= s.cam.y + h
+}
+
+/// Para cada una de `pictures`, si alguna de sus tarjetas se ve de cerca o está por verse.
+priv fn App.near(s: App) -> Vec<bool> {
+    let out = std.Vec.filled<bool>(s.pictures.len(), false)
+    if s.cam.zoom() < TEXT_ZOOM { return out }
+    for c in s.doc.cards {
+        if c.sheet.len == 0 || !s.reaches(c, AHEAD) { continue }
+        if s.picture(c.sheet) is .Some(i) { out[i] = true }
+    }
+    out
+}
+
+/// Las que toca leer ya. El buscador necesita todos los documentos.
+pub fn App.wanted(s: App) -> Vec<u64> {
+    let near = s.near()
+    let out: Vec<u64> = []
+    for i in 0..s.pictures.len() {
+        if s.pictures[i].asleep && (near[i] || (s.list is .Find && taller.hojas.is_paper(s.pictures[i].path))) { out.push(i) }
+    }
+    out
+}
+
+/// Las que ocupan lugar sin verse. Vacía si no hace falta: hay de sobra para una más, contando a `path`, y ninguna a la vista está incompleta.
+pub fn App.spare(s: App, path: str) -> Vec<u64> {
+    let near = s.near()
+    let short = path.len > 0 && s.room(path) < ROOMY
+    for i in 0..s.pictures.len() { if near[i] && s.pictures[i].cut() { short = true } }
+    let out: Vec<u64> = []
+    if short { for i in 0..s.pictures.len() { if !near[i] && s.pictures[i].frames.len() > 0 { out.push(i) } } }
+    out
+}
+
+/// Olvida lo que se leyó de ella; sus cuadros ya se soltaron. Se vuelve a leer cuando haga falta.
+pub fn Picture.sleep(mut p: Picture) {
+    p.asleep = true
+    p.image = ui.ImageId.none()
+    p.frames.clear()
+    p.solid = .None
+    p.whole = 0
+    p.restart()
 }
 
 /// Cuadros que caben para esa imagen sin contar los suyos. A un modelo que se está dibujando ya se le cuentan los que le faltan.
@@ -410,18 +518,50 @@ pub fn App.finish_edit(mut s: App, id: u64, text: str) {
         let next = written(s.doc.cards[i], text)
         s.doc.edit(move next, false)
     }
+    if s.marked.clone() is .Some(t) { s.marked = .None; if t.id == id { s.mark(t) } }
     s.recheck()
     if s.editing == id { s.editing = 0 }
     s.stale = true
 }
 
+priv fn App.mark(mut s: App, t: taller.tareas.Task) {
+    let .Some(i) = s.doc.find(t.id) else { return }
+    if taller.tareas.mark(s.doc.cards[i], t) is .Some(next) { s.doc.edit(next.clone(), false) }
+}
+
 /// Dónde se escribe el nombre de una versión: sobre el primer renglón de su lista.
-pub fn App.name_box(s: App) -> [f32; 4] { [past_x() + 18.0, BAR + 24.0 + (if s.list is .Find { 0.0f32 } else { TABS }), REVIEW_W - 20.0, 20.0] }
+pub fn App.name_box(s: App) -> [f32; 4] { [(if s.list is .Review { review_x() } else { past_x() }) + 18.0, BAR + 24.0 + (if s.list is .Find { 0.0f32 } else { TABS }), REVIEW_W - 20.0, 20.0] }
+
+/// Las letras como las cuenta el campo de Windows.
+priv fn letters(t: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..t.len { let b = std.text.byte(t, i); if b < 128u8 || b >= 192u8 { n += if b >= 240u8 { 2u64 } else { 1u64 } } }
+    n
+}
+
+/// Con el nombre nuevo, todas las tarjetas que usan la variable se pueden seguir abriendo.
+priv fn App.rename_fits(s: App, to: str) -> bool {
+    let (was, now) = (letters(s.renaming), letters(to))
+    if now <= was { return true }
+    for id in taller.variables.uses(s.doc, s.renaming) {
+        let .Some(i) = s.doc.find(id) else { continue }
+        let n: u64 = 0
+        for r in s.doc.cards[i].needs { if r.v == s.renaming { n += 1 } }
+        for r in s.doc.cards[i].sets { if r.v == s.renaming { n += 1 } }
+        if letters(s.edit_text(i)) + n * (now - was) > EDIT_MAX { return false }
+    }
+    true
+}
 
 /// Con un nombre escrito queda en `label`; vacío cancela.
 pub fn App.finish_name(mut s: App, text: str) {
     let word = std.text.trim(std.text.replace(text, "\n", " ")).clone()
-    if s.named == SEEK { s.query = move word; s.first = 0; s.seek() } else { s.label = move word }
+    if s.named == SEEK { s.query = move word; s.first = 0; s.seek() }
+    else if s.named == RENAME {
+        if !s.rename_fits(word) { s.notice = "Con ese nombre una tarjeta ya no cabría en su campo: caben unas 32,000 letras. No se cambió nada." }
+        else if word.len > 0 && !taller.variables.rename(mut s.doc, s.renaming, word) { s.notice = "«$word» no sirve como nombre de variable. Usa letras, números y guion bajo, sin espacios y sin empezar con un número." }
+        s.recheck()
+    } else { s.label = move word }
     if s.editing == NAMING { s.editing = 0 }
     s.stale = true
 }
@@ -436,12 +576,19 @@ pub fn App.seek(mut s: App) {
     s.stale = true
 }
 
+priv fn longest(cols: Vec<taller.tareas.Column>) -> u64 {
+    let n: u64 = 0
+    for c in cols { if c.total > n { n = c.total } }
+    n
+}
+
 /// Renglones de la lista abierta, para pasar de hoja.
-priv fn App.lines(s: App) -> u64 { if s.list is .Find { s.hits.len() } else if s.by_variant { s.variants.len() + 1 } else { s.versions.len() } }
+priv fn App.lines(s: App) -> u64 { if s.list is .Find { s.hits.len() } else if s.list is .Review { s.vars.len() } else if s.list is .Board { longest(s.board) } else if s.by_variant { s.variants.len() + 1 } else { s.versions.len() } }
 
 /// Lo que se escribe en el campo al abrirlo: el nombre que ya tenía.
 pub fn App.name_text(s: App) -> str {
     if s.named == SEEK { return s.query.clone() }
+    if s.named == RENAME { return s.renaming.clone() }
     for v in s.versions { if v.id == s.named { return v.name.clone() } }
     ""
 }
@@ -507,10 +654,140 @@ priv fn App.add_at(mut s: App, x: f32, y: f32) {
     s.place("nota", s.shape, s.color, wx - taller.modelo.CARD_W / 2.0, wy - taller.modelo.CARD_H / 2.0, 0)
 }
 
+/// Si una tarjeta en ese punto deja aire con todas las de `cards`.
+priv fn clear_of(cards: Vec<(f32, f32)>, x: f32, y: f32) -> bool {
+    let (cw, ch) = (taller.modelo.CARD_W + 10.0, taller.modelo.CARD_H + 10.0)
+    for c in cards { if c.0 < x + cw && x < c.0 + cw && c.1 < y + ch && y < c.1 + ch { return false } }
+    true
+}
+
+/// Dónde poner una tarjeta nueva en una ventana de `w` por `h`: el lugar a la vista más cercano al centro que no tape a otra ni quede bajo los paneles. Si no hay ninguno, la vista se corre a la derecha hasta el primero libre.
+priv fn App.spot(mut s: App, w: f32, h: f32) -> (f32, f32) {
+    let (cw, ch) = (taller.modelo.CARD_W, taller.modelo.CARD_H)
+    let (cx, cy) = s.cam.to_world(w / 2.0, h / 2.0)
+    let (mx, my) = (cx - cw / 2.0, cy - ch / 2.0)
+    let (x0, y0) = s.cam.to_world(SIDE, BAR + 10.0)
+    let (x1, y1) = s.cam.to_world(w - 16.0, h - 76.0)
+    // La esquina de la tarjeta puede ir de `x0`, `y0` a `x1`, `y1`.
+    x1 -= cw
+    y1 -= ch
+    if x1 >= x0 && y1 >= y0 {
+        mx = high(x0, low(mx, x1))
+        my = high(y0, low(my, y1))
+        let around: Vec<(f32, f32)> = []
+        for c in s.doc.cards { if c.x < x1 + cw + 10.0 && c.x + cw + 10.0 > x0 && c.y < y1 + ch + 10.0 && c.y + ch + 10.0 > y0 { around.push((c.x, c.y)) } }
+        let best: Option<(f32, f32)> = .None
+        let near: f32 = 0.0
+        for j in 0..7u64 { for i in 0..9u64 {
+            // 0, 1, -1, 2, -2…: a la derecha y abajo antes que a la izquierda y arriba.
+            let dx = ((i + 1) / 2).to_f32() * (cw + 40.0) * (if i % 2 == 0 { -1.0 } else { 1.0 })
+            let dy = ((j + 1) / 2).to_f32() * (ch + 40.0) * (if j % 2 == 0 { -1.0 } else { 1.0 })
+            let (x, y) = (mx + dx, my + dy)
+            let far = dx * dx + dy * dy
+            if best is .Some(_) { if far >= near { continue } }
+            if x < x0 || y < y0 || x > x1 || y > y1 || !clear_of(around, x, y) { continue }
+            best = .Some((x, y))
+            near = far
+        } }
+        if best is .Some(p) { return p }
+        // Los huecos que no caen en esa cuadrícula.
+        for j in 0..17u64 { for i in 0..25u64 {
+            let (x, y) = (x0 + (x1 - x0) * i.to_f32() / 24.0, y0 + (y1 - y0) * j.to_f32() / 16.0)
+            let far = (x - mx) * (x - mx) + (y - my) * (y - my)
+            if best is .Some(_) { if far >= near { continue } }
+            if !clear_of(around, x, y) { continue }
+            best = .Some((x, y))
+            near = far
+        } }
+        if best is .Some(p) { return p }
+    }
+    // De izquierda a derecha por las tarjetas de esa altura: una sola pasada, sin importar dónde estén.
+    let row: Vec<f32> = []
+    for c in s.doc.cards { if c.y < my + ch + 10.0 && c.y + ch + 10.0 > my { row.push(c.x) } }
+    row.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let x = mx
+    for c in row { if c < x + cw + 10.0 && x < c + cw + 10.0 { x = c + cw + 40.0 } }
+    s.cam.x += x - mx
+    (x, my)
+}
+
+/// Encuadra todo dejando libres la barra de arriba, los tipos de la izquierda y las herramientas de abajo.
+priv fn App.fit(mut s: App, w: f32, h: f32) {
+    s.cam = taller.modelo.Camera.fit(s.doc, w - SIDE, h - 130.0)
+    s.cam.x -= SIDE / s.cam.zoom()
+    s.cam.y -= 50.0 / s.cam.zoom()
+}
+
+/// La vista al abrir un lienzo. Si algo queda fuera o tapado por los paneles se encuadra todo, y si así no se leería, va a donde empieza la historia.
+pub fn App.first_look(mut s: App, w: f32, h: f32) {
+    let whole = true
+    for c in s.doc.cards {
+        let (right, bottom) = (c.x + taller.modelo.CARD_W, c.y + taller.modelo.CARD_H)
+        // Los tipos de tarjeta están a la izquierda, a media altura, y las herramientas abajo.
+        let covered = c.x < SIDE && c.y < h / 2.0 + 100.0 && bottom > h / 2.0 - 100.0
+        if covered || c.x < 0.0 || c.y < BAR || right > w || bottom > h - 76.0 { whole = false; break }
+    }
+    if whole { return }
+    s.fit(w, h)
+    if s.cam.zoom() >= TEXT_ZOOM { return }
+    s.go(taller.guion.start(s.doc) ?? s.doc.cards[0].id, w, h)
+    s.picked = []
+}
+
 priv fn App.place(mut s: App, kind: str, shape: u64, color: u64, x: f32, y: f32, from: u64) {
     let id = s.doc.create(taller.modelo.Card { id: 0, shape, color, x, y, title: "", body: "", kind: kind.clone() }, from)
     s.picked = [id]
     s.editing = id
+}
+
+/// La tarjeta en ese punto de la ventana, si puede llevar el archivo. Un personaje solo lleva imágenes, y los óvalos y rombos solo texto.
+pub fn App.taker(s: App, x: f32, y: f32, image: bool) -> Option<u64> {
+    if y < BAR { return .None }
+    let (wx, wy) = s.cam.to_world(x, y)
+    let .Some(id) = s.doc.hit(wx, wy) else { return .None }
+    let .Some(i) = s.doc.find(id) else { return .None }
+    let fits = if s.doc.cards[i].kind == "personaje" { image } else { s.doc.cards[i].shape == 0 }
+    if fits { .Some(id) } else { .None }
+}
+
+/// Pone ese archivo en la tarjeta.
+pub fn App.put_in(mut s: App, id: u64, sheet: str) {
+    let .Some(i) = s.doc.find(id) else { return }
+    let old = s.doc.cards[i].clone()
+    s.doc.edit(taller.modelo.Card { sheet: sheet.clone(), ..old }, false)
+    s.arrived([id])
+}
+
+/// Una tarjeta nueva por archivo, con su nombre y su ruta, en filas desde ese punto de la ventana.
+pub fn App.put_files(mut s: App, x: f32, y: f32, files: Vec<(str, str)>) {
+    let columns: u64 = 1
+    while columns * columns < files.len() { columns += 1 }
+    let (left, top) = s.cam.to_world(x, if y < BAR { BAR } else { y })
+    left -= taller.modelo.CARD_W / 2.0
+    top -= taller.modelo.CARD_H / 2.0
+    // No justo encima de otra.
+    while s.doc.hit(left, top) is .Some(_) {
+        // Muy lejos del origen, 30 más puede ser el mismo número.
+        if left + 30.0 == left && top + 30.0 == top { break }
+        left += 30.0
+        top += 30.0
+    }
+    let (shape, color) = taller.modelo.look("nota")
+    let cards: Vec<taller.modelo.Card> = []
+    for i in 0..files.len() {
+        cards.push(taller.modelo.Card {
+            id: 0, shape, color, title: files[i].0.clone(), body: "", sheet: files[i].1.clone()
+            x: left + (i % columns).to_f32() * (taller.modelo.CARD_W + 30.0), y: top + (i / columns).to_f32() * (taller.modelo.CARD_H + 30.0)
+        })
+    }
+    s.arrived(s.doc.create_all(cards))
+}
+
+priv fn App.arrived(mut s: App, ids: Vec<u64>) {
+    s.editing = 0
+    s.picked = ids.clone()
+    s.recheck()
+    s.stale = true
 }
 
 /// Suelta el cable: sobre una tarjeta conecta, en vacío crea la siguiente ya conectada.
@@ -520,7 +797,8 @@ priv fn App.drop_wire(mut s: App, from: u64, x: f32, y: f32) {
     let .Some(i) = s.doc.find(from) else { return }
     let (px, py) = s.cam.to_screen(s.doc.cards[i].x + taller.modelo.CARD_W, s.doc.cards[i].y + taller.modelo.CARD_H / 2.0)
     if (px - x) * (px - x) + (py - y) * (py - y) < WIRE_MIN * WIRE_MIN { return }
-    let top = wy - taller.modelo.CARD_H / 2.0
+    // Soltada casi a la altura de la primera queda a su nivel: un cable con un escalón de un punto parece un error.
+    let top = if std.f32.abs(py - y) < 8.0 { s.doc.cards[i].y } else { wy - taller.modelo.CARD_H / 2.0 }
     // Lo que sigue a un personaje, un diálogo o una decisión es un diálogo.
     if s.doc.cards[i].kind == "nota" { s.place("nota", s.shape, s.color, wx, top, from); return }
     let (shape, color) = taller.modelo.look("dialogo")
@@ -533,8 +811,30 @@ priv fn App.recheck(mut s: App) {
     for i in 0..s.path.len() { if s.path[i] != 0 && s.doc.find(s.path[i]) is .None { s.path.truncate(i); break } }
     if s.list is .Past { if s.then is .Some(d) { if s.diff_rev != s.doc.rev { s.diff = taller.cambios.between(d, s.doc); s.diff_rev = s.doc.rev } } }
     if s.list is .Find && s.hits_rev != s.doc.rev { s.seek() }
-    if !(s.list is .Review) || s.review_rev == s.doc.rev { return }
+    if s.list is .Review && s.review_rev != s.doc.rev { s.inspect() }
+    // El campo de texto quedaría encima del tablero.
+    if s.list is .Board && s.editing != 0 { s.list = .None }
+    if !(s.list is .Board) { if s.board.len() > 0 { s.board = [] } }
+    else if s.board.len() == 0 || s.board_rev != s.doc.rev { s.fill_board() }
+}
+
+priv fn App.fill_board(mut s: App) {
+    s.board = taller.tareas.board(s.doc, s.first, BOARD_ROWS)
+    // La última hoja se quedó vacía.
+    if s.first > 0 && s.first >= s.lines() { s.first = 0; s.board = taller.tareas.board(s.doc, 0, BOARD_ROWS) }
+    s.board_rev = s.doc.rev
+}
+
+/// También hace falta cuando un archivo aparece o desaparece.
+pub fn App.inspect(mut s: App) {
     s.review = taller.guion.review(s.doc)
+    let lost = std.Set.new<str>()
+    for p in s.pictures { if p.lost { let _ = lost.insert(p.path.clone()) } }
+    if lost.len() > 0 { for c in s.doc.cards { if c.sheet.len > 0 && lost.contains(c.sheet) { s.review.issues.push(taller.guion.Issue { id: c.id, what: .Lost }) } } }
+    s.vars = taller.variables.find(s.doc)
+    if s.vars.len() == 0 { s.by_var = false }
+    if s.by_var && s.first >= s.vars.len() { s.first = 0 }
+    s.todo = taller.tareas.find(s.doc, ROWS)
     s.review_rev = s.doc.rev
 }
 
@@ -554,6 +854,7 @@ priv fn react(mut s: App, msg: Msg) {
         .Look => { s.look = true }
         .Window { what } => { s.editing = 0; s.list = .None; s.ask = what }
         .Down { x, y, left, twice, shift } => {
+            if s.drag is .Task { .. } { s.drag = .None }
             if !(s.drag is .None) { return }
             s.editing = 0
             // La revisión y el historial se quedan abiertos para trabajar sin perderlos de vista.
@@ -592,8 +893,24 @@ priv fn react(mut s: App, msg: Msg) {
                 }
                 .Wire { from, .. } => { s.drag = .Wire { from, x, y } }
                 .Box { x0, y0, .. } => { s.drag = .Box { x0, y0, x, y } }
+                // Mientras se lleva, el ratón es de la tarea. Si el movimiento llega al lienzo es que su botón desapareció.
+                .Task { .. } => { s.drag = .None }
             }
         }
+        .Grab { col, n } => {
+            if !(s.drag is .None) || col >= s.board.len() || n >= s.board[col].page.len() { return }
+            s.drag = .Task { id: s.board[col].page[n].id, row: s.board[col].page[n].row, col, to: col, held: false, x: 0.0, y: 0.0 }
+        }
+        .Carry { x, y, to } => if s.drag is .Task { id, row, col, .. } { s.drag = .Task { id, row, col, to, held: true, x, y } }
+        .Release { to, w, h } => {
+            let .Task { id, row, col, held, .. } = s.drag else { return }
+            s.drag = .None
+            if !held { s.command(.Go { id, w, h }); return }
+            if to == col || to >= NOWHERE || col >= s.board.len() { return }
+            // Se busca otra vez: el lienzo pudo cambiar mientras tanto.
+            for n in 0..s.board[col].page.len() { if s.board[col].page[n].id == id && s.board[col].page[n].row == row { s.command(.Put { col, n, to }); return } }
+        }
+        .Loose => if s.drag is .Task { .. } { s.drag = .None }
         .Up => {
             let was = s.drag
             s.drag = .None
@@ -612,7 +929,7 @@ priv fn react(mut s: App, msg: Msg) {
         .Cancel => {
             // Escape o perder la ventana: el arrastre se regresa como si no hubiera pasado.
             if s.drag is .Cards { dx, dy, .. } { s.doc.nudge(s.picked, 0.0 - dx, 0.0 - dy) }
-            if s.drag is .None { if s.path.len() > 0 { s.path.clear() } else { s.list = .None } }
+            if s.drag is .None { if s.path.len() > 0 && !(s.list is .Board) { s.path.clear() } else { s.list = .None } }
             s.drag = .None
         }
         .Wheel { x, y, dy } => {
@@ -631,19 +948,24 @@ priv fn react(mut s: App, msg: Msg) {
 
 priv fn App.command(mut s: App, msg: Msg) {
     let naming = s.editing == NAMING
+    let typing = s.editing
     s.editing = 0
+    s.marked = .None
     match msg {
-        .Add { w, h } => s.add_at(w / 2.0, h / 2.0)
+        .Add { w, h } => { let (x, y) = s.spot(w, h); s.place("nota", s.shape, s.color, x, y, 0) }
         .Create { n, w, h } => {
-            let (x, y) = s.cam.to_world(w / 2.0, h / 2.0)
-            x -= taller.modelo.CARD_W / 2.0
-            y -= taller.modelo.CARD_H / 2.0
-            // No encima de otra: se recorre hasta que su esquina quede libre.
-            while s.doc.hit(x, y) is .Some(_) { x += 30.0; y += 30.0 }
+            let (x, y) = s.spot(w, h)
             let (shape, color) = taller.modelo.look(taller.modelo.KINDS[n])
             s.place(taller.modelo.KINDS[n], shape, color, x, y, 0)
         }
-        .Kind { n } => s.doc.set_kind(s.picked, taller.modelo.KINDS[n])
+        .Kind { n } => {
+            if taller.modelo.KINDS[n] == "personaje" {
+                for id in s.picked { if s.doc.find(id) is .Some(i) {
+                    if taller.hojas.is_drawing(s.doc.cards[i].sheet) { s.notice = taller.personajes.PNG; return }
+                } }
+            }
+            s.doc.set_kind(s.picked, taller.modelo.KINDS[n])
+        }
         .Edit => if s.picked.len() == 1 { s.editing = s.picked[0] }
         .Remove => { s.doc.remove(s.picked); s.picked.clear() }
         .Undo => { let _ = s.doc.undo_step(); s.forget_gone() }
@@ -651,16 +973,13 @@ priv fn App.command(mut s: App, msg: Msg) {
         .Duplicate => { let made = s.doc.duplicate(s.picked); if made.len() > 0 { s.picked = move made } }
         .All => { s.picked.clear(); for c in s.doc.cards { s.picked.push(c.id) } }
         .Zoom { x, y, by } => { s.cam = s.cam.zoom_at(x, y, by) }
-        .Fit { w, h } => {
-            // Deja libre la barra de arriba y las herramientas de abajo.
-            s.cam = taller.modelo.Camera.fit(s.doc, w, h - 130.0)
-            s.cam.y -= 50.0 / s.cam.zoom()
-        }
+        .Fit { w, h } => s.fit(w, h)
         .Shape { n } => { s.shape = n; s.doc.restyle(s.picked, .Some(n), .None) }
         .Show { list } => {
             s.list = if s.list == list { .None } else { list }
-            if s.list is .Review { s.review = taller.guion.review(s.doc); s.review_rev = s.doc.rev }
+            if s.list is .Review { s.by_var = false; s.inspect() }
             if s.list is .Past { s.first = 0; s.chosen = 0; s.then = .None; s.ask = .List }
+            if s.list is .Board { s.first = 0 }
         }
         .Version { id } => {
             s.editing = 0
@@ -670,6 +989,7 @@ priv fn App.command(mut s: App, msg: Msg) {
         }
         .Turn { older, by } => {
             if older { if s.first + by < s.lines() { s.first += by } } else { s.first = if s.first > by { s.first - by } else { 0 } }
+            if s.list is .Board { s.fill_board() }
         }
         // Con otro nombre a medias, este clic solo lo termina: si no, el texto quedaría en la versión equivocada.
         .Name { id } => if !naming || s.named == id { s.named = id; s.editing = NAMING }
@@ -696,8 +1016,27 @@ priv fn App.command(mut s: App, msg: Msg) {
             s.target = move name
             s.ask = if msg is .Drop { .. } { .Drop } else { .Join }
         }
+        .Vars { on } => { s.by_var = on; s.first = 0 }
+        .Use { n, w, h } => if n < s.vars.len() {
+            let uses = taller.variables.uses(s.doc, s.vars[n].v)
+            if uses.len() == 0 { return }
+            let at: u64 = 0
+            for k in 0..uses.len() { if s.picked.len() == 1 && uses[k] == s.picked[0] { at = (k + 1) % uses.len() } }
+            s.go(uses[at], w, h)
+        }
+        // Con otro nombre a medias, este clic solo lo termina.
+        .Rename { n } => if !naming && n < s.vars.len() { s.renaming = s.vars[n].v.clone(); s.named = RENAME; s.editing = NAMING }
+        .Mark { n } => if n < s.todo.open.len() {
+            let t = s.todo.open[n].clone()
+            if typing == t.id { s.marked = .Some(move t) } else { s.mark(t) }
+        }
+        .Put { col, n, to } => if col < s.board.len() && n < s.board[col].page.len() {
+            let t = s.board[col].page[n].clone()
+            if s.doc.find(t.id) is .Some(i) { if taller.tareas.move_to(s.doc.cards[i], t, to) is .Some(next) { s.doc.edit(next.clone(), false) } }
+        }
         .Past { what } => { s.editing = 0; s.ask = what }
-        .Go { id, w, h } => s.go(id, w, h)
+        // El tablero taparía la tarjeta.
+        .Go { id, w, h } => { if s.list is .Board { s.list = .None }; s.go(id, w, h) }
         .Play { w, h } => {
             let from = taller.guion.start(s.doc)
             if s.picked.len() == 1 { if s.doc.find(s.picked[0]) is .Some(i) { if taller.guion.is_script(s.doc.cards[i].kind) { from = .Some(s.picked[0]) } } }
@@ -705,7 +1044,7 @@ priv fn App.command(mut s: App, msg: Msg) {
             if from is .Some(id) {
                 if !(s.list is .Review) { s.list = .None }
                 s.visit(id, w, h)
-            } else { s.list = .Review; s.review = taller.guion.review(s.doc); s.review_rev = s.doc.rev }
+            } else { s.list = .Review; s.inspect() }
         }
         .Step { n, w, h } => {
             if s.path.len() == 0 { return }
@@ -801,11 +1140,12 @@ priv fn Bend.draw(b: Bend, mut c: ui.canvas.Ctx, width: f32, hex: u32) {
     c.quad_bezier(.new(b.mx, b.my), .new(b.bx, b.y1), .new(b.x1, b.y1), st)
 }
 
-/// Esquinas de un cable recto. Si el destino queda atrás, rodea por la mitad de la altura.
+/// Esquinas de un cable recto. Si el destino queda atrás pasa entre las dos tarjetas o, si no hay lugar, por debajo de ambas.
 priv fn corners(x0: f32, y0: f32, x1: f32, y1: f32, z: f32) -> [[f32; 2]; 6] {
     let g = 24.0 * z
     if x1 - x0 < 2.0 * g {
-        let my = (y0 + y1) / 2.0
+        let tall = taller.modelo.CARD_H
+        let my = if x1 >= x0 || std.f32.abs(y1 - y0) >= (tall + 2.0 * AROUND) * z { (y0 + y1) / 2.0 } else { high(y0, y1) + (tall / 2.0 + AROUND) * z }
         return [[x0, y0], [x0 + g, y0], [x0 + g, my], [x1 - g, my], [x1 - g, y1], [x1, y1]]
     }
     let mx = (x0 + x1) / 2.0
@@ -823,14 +1163,40 @@ priv fn star(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, hex: u32) {
     c.tri_solid(.new(x + r, y), .new(x, y - k), .new(x, y + k), ink(hex), 0u32)
 }
 
+/// Dónde termina el trazo de un cable que llega a `x1`: ahí empieza la flecha.
+priv fn wire_end(x1: f32, z: f32) -> f32 { x1 - 9.0 * z }
+
+/// Si un cable entre esos puntos de la pantalla toca una ventana de `w` por `h`, con sus adornos y su grosor.
+pub fn wire_seen(x0: f32, y0: f32, x1: f32, y1: f32, z: f32, w: f32, h: f32) -> bool {
+    let side = 60.0 * z
+    let trim = 20.0 * z + 2.0
+    // Uno que regresa puede pasar por debajo de sus tarjetas.
+    let under = if wire_end(x1, z) < x0 { (taller.modelo.CARD_H / 2.0 + AROUND) * z } else { 0.0 }
+    high(x0, x1) + side > 0.0 && low(x0, x1) - side < w && high(y0, y1) + under + trim > 0.0 && low(y0, y1) - trim < h
+}
+
 /// Un cable con el dibujo de su tema: constelación, enredadera o línea.
 pub fn wire(mut c: ui.canvas.Ctx, theme: u64, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, hex: u32, rich: bool) {
     let t = taller.tema.look(theme)
-    let tip = 9.0 * z
-    let end = x1 - tip
+    let end = wire_end(x1, z)
+    let tip = x1 - end
     c.tri_solid(.new(x1, y1), .new(end, y1 - tip * 0.6), .new(end, y1 + tip * 0.6), ink(hex), 0u32)
     let b = Bend.new(x0, y0, end, y1, z)
     if !rich { b.draw(mut c, 1.0, hex); return }
+    // El que regresa rodea las tarjetas: derecho, quedaría escondido detrás de ellas.
+    if end < x0 && theme != 2 {
+        let p = corners(x0, y0, end, y1, z)
+        for pass in 0..(if theme == 1 { 2u64 } else { 1u64 }) {
+            let st = if theme != 1 { ui.canvas.StrokeStyle { width: 1.5, ink: ink(hex) } } else if pass == 0 { ui.canvas.StrokeStyle { width: 5.0 * z, ink: ink(if hex == t.wire { t.mark } else { hex }) } } else { ui.canvas.StrokeStyle { width: 2.6 * z, ink: ink(t.wire) } }
+            for n in 0..5u64 { c.line(.new(p[n][0], p[n][1]), .new(p[n + 1][0], p[n + 1][1]), st) }
+        }
+        if theme != 1 {
+            star(mut c, p[2][0], p[2][1], 7.0 * z, t.accent)
+            star(mut c, (p[2][0] + p[3][0]) / 2.0, p[2][1], 10.0 * z, t.mark)
+            star(mut c, p[3][0], p[3][1], 7.0 * z, t.accent)
+        }
+        return
+    }
     match theme {
         1 => {
             for n in 1..5u64 {
@@ -926,14 +1292,13 @@ pub fn plan(cards: u64, ovals: u64, rhombs: u64, wires: u64, letters: u64, near:
 /// Extremos en pantalla de cada cable que toca la ventana.
 priv fn visible_wires(s: App, w: f32, h: f32, z: f32) -> Vec<[f32; 4]> {
     let out: Vec<[f32; 4]> = []
-    let pull = 60.0 * z
     let (cx, cy) = (s.cam.x, s.cam.y)
     let mid = taller.modelo.CARD_H / 2.0
     for k in s.doc.wires {
         if s.doc.find(k.a) is .Some(a) { if s.doc.find(k.b) is .Some(b) {
             let (x0, y0) = ((s.doc.cards[a].x + taller.modelo.CARD_W - cx) * z, (s.doc.cards[a].y + mid - cy) * z)
             let (x1, y1) = ((s.doc.cards[b].x - cx) * z, (s.doc.cards[b].y + mid - cy) * z)
-            if high(x0, x1) + pull > 0.0 && low(x0, x1) - pull < w && high(y0, y1) > 0.0 && low(y0, y1) < h { out.push([x0, y0, x1, y1]) }
+            if wire_seen(x0, y0, x1, y1, z, w, h) { out.push([x0, y0, x1, y1]) }
         } }
     }
     out
@@ -972,7 +1337,7 @@ priv fn figure(mut c: ui.canvas.Ctx, shape: u64, w: f32, h: f32, fill: u32, edge
 }
 
 @derive(Copy, Eq)
-enum Icon { Lens, Page, Person, Bubble, Plus, Minus, Undo, Redo, Frame, Hide, Max, Restore, Close, Shape { n: u64 } }
+enum Icon { Lens, Page, Brush, Person, Bubble, Plus, Minus, Undo, Redo, Frame, Hide, Max, Restore, Close, Shape { n: u64 } }
 
 /// Iconos de 16 por 16 hechos con trazos.
 priv fn glyph(mut c: ui.canvas.Ctx, icon: Icon, hex: u32) {
@@ -980,6 +1345,7 @@ priv fn glyph(mut c: ui.canvas.Ctx, icon: Icon, hex: u32) {
     let thin = ui.canvas.StrokeStyle { width: 1.0, ink: ink(hex) }
     match icon {
         .Lens => { c.ring(.new(7.0, 7.0), 4.5, 0.0, 6.2831853, 1.0, st); c.line(.new(10.5, 10.5), .new(14.0, 14.0), st) }
+        .Brush => { c.line(.new(13.5, 2.5), .new(6.5, 9.5), st); c.tri_solid(.new(2.0, 14.0), .new(4.0, 8.5), .new(7.5, 12.0), ink(hex), 0u32) }
         .Page => {
             for k in [[3.0f32, 2.0, 13.0, 2.0], [13.0, 2.0, 13.0, 14.0], [13.0, 14.0, 3.0, 14.0], [3.0, 14.0, 3.0, 2.0], [6.0, 6.0, 10.0, 6.0], [6.0, 9.0, 10.0, 9.0]] {
                 c.line(.new(k[0], k[1]), .new(k[2], k[3]), st)
@@ -1116,6 +1482,13 @@ priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32
                     let k = low(72.0 / s.pictures[p].w, 104.0 / s.pictures[p].h) * z
                     v.image("hoja", ui.Size { w: s.pictures[p].w * k, h: s.pictures[p].h * k }, s.pictures[p].image)
                 } }
+                let wide = taller.modelo.CARD_W - 2.0 * px
+                let peek = ""
+                if s.picture(card.sheet) is .Some(p) {
+                    if !s.pictures[p].image.is_none() { wide -= s.pictures[p].w * low(72.0 / s.pictures[p].w, 104.0 / s.pictures[p].h) + 12.0 }
+                    peek = if s.pictures[p].lost { "No se encuentra ${card.sheet}" } else { s.pictures[p].peek.clone() }
+                }
+                let (name, rules, words, peek) = fitted(mut v, s.font, card, move name, move rules, move peek, wide)
                 v.col("renglones", ui.Box { w: .Fill, h: .Fill, gap: 5.0 * z }) { mut v =>
                     if card.kind != "nota" {
                         let small = v.style(ui.Style { font: ui.Font.sized(11.5 * z, taller.letra.STRONG), color: rgb(t.edges[tone]) })
@@ -1123,11 +1496,13 @@ priv fn draw_card(mut v: ui.View<Msg>, s: App, card: taller.modelo.Card, cw: f32
                     }
                     v.text_box("titulo", name, .Fill, .Hug, title)
                     if rules.len > 0 { v.text_box("reglas", rules, .Fill, .Hug, rule) }
-                    if card.body.len > 0 { v.text_box("cuerpo", card.body, .Fill, .Hug, body) }
-                    if s.picture(card.sheet) is .Some(p) { if s.pictures[p].peek.len > 0 {
-                        let page = v.style(ui.Style { font: ui.Font.sized(12.0 * z, taller.letra.TEXT), color: rgb(t.muted) })
-                        v.text_box("documento", s.pictures[p].peek, .Fill, .Hug, page)
-                    } }
+                    if words.len > 0 { v.text_box("cuerpo", words, .Fill, .Hug, body) }
+                    if peek.len > 0 {
+                        let lost = false
+                        if s.picture(card.sheet) is .Some(p) { lost = s.pictures[p].lost }
+                        let page = v.style(ui.Style { font: ui.Font.sized(12.0 * z, taller.letra.TEXT), color: rgb(if lost { t.edges[5] } else { t.muted }) })
+                        v.text_box("documento", peek, .Fill, .Hug, page)
+                    }
                 }
             }
         }
@@ -1229,6 +1604,116 @@ priv fn wrap(mut v: ui.View<Msg>, mut out: Vec<str>, text: str, font: ui.Font, w
     }
 }
 
+/// Título, reglas, texto y documento de una tarjeta rectangular, recortados a los renglones completos que caben.
+/// Solo mide las palabras si a ojo no cabe: casi todas las tarjetas pasan sin medir nada.
+priv fn fitted(mut v: ui.View<Msg>, face: u64, card: taller.modelo.Card, move name: str, move rules: str, move peek: str, wide: f32) -> (str, str, str, str) {
+    let left = taller.modelo.CARD_H - 24.0
+    if card.kind != "nota" { left -= 11.5 * taller.letra.pitch(face, taller.letra.STRONG) + 5.0 }
+    let sizes: [f32; 4] = [taller.letra.title(face, 15.0), 12.0, 13.0, 12.0]
+    let faces: [u8; 4] = [taller.letra.TITLE, taller.letra.STRONG, taller.letra.TEXT, taller.letra.TEXT]
+    let share = wide / (taller.modelo.CARD_W - 28.0)
+    let need = 0.0 - 5.0f32
+    let parts: Vec<str> = [move name, move rules, card.body.clone(), move peek]
+    for n in 0..4u64 {
+        if parts[n].len == 0 { continue }
+        need += rough(parts[n], (if n == 0 { 15.0f32 } else { 18.0f32 }) * share).to_f32() * sizes[n] * taller.letra.pitch(face, faces[n]) + 5.0
+    }
+    if need > left {
+        for n in 0..4u64 {
+            if parts[n].len == 0 { continue }
+            let tall = sizes[n] * taller.letra.pitch(face, faces[n])
+            let most: u64 = if left + 0.5 < tall { 0 } else { ((left + 0.5) / tall).to_u64() }
+            if most == 0 { parts[n] = ""; continue }
+            let (text, rows) = fold(mut v, parts[n], ui.Font.sized(sizes[n], faces[n]), wide - 1.0, most)
+            parts[n] = move text
+            left -= rows.to_f32() * tall + 5.0
+        }
+    }
+    (parts[0].clone(), parts[1].clone(), parts[2].clone(), parts[3].clone())
+}
+
+/// Cuántos renglones ocuparía `text`, contando de más, con unas `per` letras en cada uno. Deja de contar pasando de nueve.
+priv fn rough(text: str, per: f32) -> u64 {
+    let (rows, used): (u64, f32) = (1, 0.0)
+    for i in 0..text.len {
+        let b = std.text.byte(text, i)
+        if b == 10u8 { rows += 1; used = 0.0 } else if b < 128u8 || b >= 192u8 {
+            used += 1.0
+            if used > per { rows += 1; used = 1.0 }
+        }
+        if rows > 9 { break }
+    }
+    rows
+}
+
+/// Una palabra más larga que esto se parte por letras sin medirla entera.
+const LONG_WORD: u64 = 200
+
+/// Los primeros `most` renglones de `text`, de hasta `wide` puntos, y cuántos son. Si queda algo fuera, el último acaba en «…».
+/// Mide palabra por palabra: se repiten entre tarjetas, y Blood solo recuerda unas mil medidas.
+pub fn fold(mut v: ui.View<Msg>, text: str, font: ui.Font, wide: f32, most: u64) -> (str, u64) {
+    let end = text.len
+    while end > 0 && std.text.byte(text, end - 1) <= 32u8 { end -= 1 }
+    let space = v.measure_text("a a", font) - v.measure_text("aa", font)
+    let short = wide - v.measure_text("…", font)
+    let (out, row) = ("", "")
+    let (rows, pos): (u64, u64) = (0, 0)
+    let used: f32 = 0.0
+    let gap = false
+    while pos < end {
+        let to = pos
+        while to < end && to - pos < LONG_WORD && std.text.byte(text, to) != 32u8 && std.text.byte(text, to) != 10u8 { to += 1 }
+        while to < end && std.text.byte(text, to) >= 128u8 && std.text.byte(text, to) < 192u8 { to -= 1 }
+        let last = rows + 1 >= most
+        let word = text[pos..to].clone()
+        let size = v.measure_text(word, font)
+        let lead: f32 = if gap && row.len > 0 { space } else { 0.0 }
+        if used + lead + size > (if last && to < end { short } else { wide }) {
+            if row.len > 0 {
+                if last { return ("${out}${row}…", rows + 1) }
+                out = "${out}${row}\n"
+                rows += 1
+                row = ""
+                used = 0.0
+                gap = false
+                continue
+            }
+            let cut = pos
+            let room: f32 = 0.0
+            while cut < to {
+                let next = cut + 1
+                while next < to && std.text.byte(text, next) >= 128u8 && std.text.byte(text, next) < 192u8 { next += 1 }
+                let one = v.measure_text(text[cut..next].clone(), font)
+                if cut > pos && room + one > (if last { short } else { wide }) { break }
+                room += one
+                cut = next
+            }
+            if cut < to {
+                if last { return ("${out}${text[pos..cut].clone()}…", rows + 1) }
+                out = "${out}${text[pos..cut].clone()}\n"
+                rows += 1
+                pos = cut
+                gap = false
+                continue
+            }
+        }
+        row = if lead > 0.0 { "${row} ${word}" } else { "${row}${word}" }
+        used += lead + size
+        if to >= end { break }
+        pos = to
+        gap = false
+        if std.text.byte(text, to) == 32u8 { pos = to + 1; gap = true } else if std.text.byte(text, to) == 10u8 {
+            if last { return ("${out}${row}…", rows + 1) }
+            pos = to + 1
+            out = "${out}${row}\n"
+            rows += 1
+            row = ""
+            used = 0.0
+        }
+    }
+    ("${out}${row}", rows + 1)
+}
+
 pub fn draw(s: App, mut v: ui.View<Msg>) {
     let w = v.width()
     let h = v.height()
@@ -1242,7 +1727,10 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Cancel)
     // Mientras se escribe, las teclas son del texto.
     if s.editing == 0 {
-        if s.path.len() > 0 {
+        if s.list is .Board {
+            // Tapa el lienzo y el recorrido: borrar, crear o avanzar a ciegas sería un accidente.
+            v.key(.Char { ch: 116u32 }, ui.Mods {}, .Show { list: .Board })
+        } else if s.path.len() > 0 {
             // Al recorrer, estas teclas eligen; así un número no cambia el tipo de la tarjeta.
             v.key(.Backspace, ui.Mods {}, .Back { w, h })
             let now = s.path[s.path.len() - 1]
@@ -1252,6 +1740,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
             v.key(.Enter, ui.Mods {}, if now == 0 { .Restart { w, h } } else { .Step { n: if fork { CHOICES } else { 0u64 }, w, h } })
             for n in 0..CHOICES { v.key(.Char { ch: 49u32 + n.to_u32() }, ui.Mods {}, .Step { n, w, h }) }
         } else {
+            v.key(.Char { ch: 116u32 }, ui.Mods {}, .Show { list: .Board })
             v.key(.Delete, ui.Mods {}, .Remove)
             v.key(.Backspace, ui.Mods {}, .Remove)
             v.key(.Enter, ui.Mods {}, .Edit)
@@ -1267,7 +1756,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 122u32 }, ui.Mods { cmd: true }, .Undo)
         v.key(.Char { ch: 122u32 }, ui.Mods { cmd: true, shift: true }, .Redo)
         v.key(.Char { ch: 121u32 }, ui.Mods { cmd: true }, .Redo)
-        v.key(.Char { ch: 100u32 }, ui.Mods { cmd: true }, .Duplicate)
+        if !(s.list is .Board) { v.key(.Char { ch: 100u32 }, ui.Mods { cmd: true }, .Duplicate) }
         v.key(.Char { ch: 48u32 }, ui.Mods { cmd: true }, .Fit { w, h })
     }
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
@@ -1323,26 +1812,28 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
             }
         }
         if s.doc.cards.len() == 0 { draw_empty(mut v, t) }
-        if s.doc.find(s.editing) is .Some(i) { if taller.guion.is_script(s.doc.cards[i].kind) {
+        if s.doc.find(s.editing) is .Some(i) {
+            let kind = s.doc.cards[i].kind
+            let hint = if taller.guion.is_script(kind) { HINT } else if kind == "personaje" { HINT_HERO } else { HINT_NOTE }
             let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.soft) })
             let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 8.0 })
             let (x, y) = ((s.doc.cards[i].x - s.cam.x) * z, (s.doc.cards[i].y - s.cam.y) * z)
             // Con el lienzo alejado, el cuadro donde se escribe es más grande que la tarjeta.
             let low_edge = high(y + ch, y + ch / 2.0 + taller.modelo.CARD_H / 2.0)
-            let wide = v.measure_text(HINT, ui.Font.sized(12.0, taller.letra.TEXT)) + 24.0
+            let wide = v.measure_text(hint, ui.Font.sized(12.0, taller.letra.TEXT)) + 24.0
             // Si abajo no cabe, va arriba de la tarjeta.
             let down = if low_edge + 46.0 <= h { low_edge + 38.0 } else { high(BAR + 38.0, low(h - 8.0, y + ch / 2.0 - high(ch, taller.modelo.CARD_H) / 2.0 - 8.0)) }
             let right = high(wide + 8.0, low(w - 8.0, x + cw / 2.0 + wide / 2.0))
             v.row("pista", ending(right, down)) { mut v =>
-                v.row("p", ui.Box { w: .Fixed(wide), h: .Fixed(30.0), align: .Center, justify: .Center, style: panel }) { mut v => v.text("t", HINT, small) }
+                v.row("p", ui.Box { w: .Fixed(wide), h: .Fixed(30.0), align: .Center, justify: .Center, style: panel }) { mut v => v.text("t", hint, small) }
             }
-        } }
+        }
         if s.path.len() > 0 { draw_play(mut v, s, w, h) } else {
             draw_kinds(mut v, s, w, h)
             draw_tools(mut v, s, w, h, z)
         }
         draw_bar(mut v, s)
-        match s.list { .None => {}, .Review => draw_review(mut v, s, w, h), .Past => draw_past(mut v, s, w, h), .Find => draw_find(mut v, s, w, h), _ => draw_list(mut v, s) }
+        match s.list { .None => {}, .Review => draw_review(mut v, s, w, h), .Past => draw_past(mut v, s, w, h), .Find => draw_find(mut v, s, w, h), .Board => draw_board(mut v, s, w, h), _ => draw_list(mut v, s) }
     }
     v.on_input { move e => listen(busy, move e) }
 }
@@ -1404,40 +1895,284 @@ priv fn draw_list(mut v: ui.View<Msg>, s: App) {
 
 priv fn count(n: u64, one: str, many: str) -> str { taller.cambios.count(n, one, many) }
 
-/// Lo que encontró la revisión del guion. Tocar un problema lleva a su tarjeta.
+/// Donde empieza la lista de la revisión: debajo de su botón.
+priv fn review_x() -> f32 { 8.0 + (MENU_BTN + 4.0) * 4.0 }
+
+/// Lo que encontró la revisión del guion y las tareas pendientes. Tocar un problema o una tarea lleva a su tarjeta.
 priv fn draw_review(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
     let t = taller.tema.look(s.theme)
     let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 12.0 })
+    v.col("revision", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: review_x(), top: BAR + 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("lista", ui.Box { w: .Hug, h: .Hug, gap: 4.0, pad: .xy(8.0, 10.0), style: panel }) { mut v =>
+            // Sin variables no hay nada más que ver aquí.
+            if s.vars.len() > 0 {
+                v.row("pestanas", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(TABS - 4.0), gap: 6.0 }) { mut v =>
+                    turn(mut v, t, "guion", "Guion", !s.by_var, .Vars { on: false })
+                    turn(mut v, t, "variables", "Variables", s.by_var, .Vars { on: true })
+                }
+            }
+            if s.by_var { draw_vars(mut v, s, w, h) } else { draw_faults(mut v, s, w, h) }
+        }
+        v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
+    }
+}
+
+/// Los problemas del guion, lo que se puede crear con él y las tareas.
+priv fn draw_faults(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
+    let t = taller.tema.look(s.theme)
     let head = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.STRONG), color: rgb(t.text) })
     let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.muted) })
     let warn = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.edges[5]) })
     let total = s.review.issues.len()
-    let shown = if total > ROWS { ROWS } else { total }
-    v.col("revision", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: .xy(8.0 + (MENU_BTN + 4.0) * 4.0, BAR + 6.0) }) { mut v =>
-        v.col("lista", ui.Box { w: .Hug, h: .Hug, gap: 4.0, pad: .xy(8.0, 10.0), style: panel }) { mut v =>
-            v.col("resumen", ui.Box { w: .Fixed(REVIEW_W), h: .Hug, gap: 3.0, pad: .xy(9.0, 0.0) }) { mut v =>
-                let title = if s.review.cards == 0 { "Aún no hay guion" } else if total == 0 { "Sin caminos rotos" } else { count(total, "cosa por arreglar", "cosas por arreglar") }
-                v.text_box("t", title, .Fill, .Hug, head)
-                let more = if s.review.cards == 0 { "Crea un diálogo o una decisión." } else { "${count(s.review.scenes, "inicio", "inicios")} · ${count(s.review.endings, "final", "finales")}${if s.review.vars == 0 { "" } else { " · ${count(s.review.vars, "variable", "variables")}" }}" }
-                v.text_box("n", more, .Fill, .Hug, small)
+    // Lo que ocupan el resumen, los botones y al menos una tarea.
+    let room = h - BAR - 208.0 - (if s.vars.len() > 0 { TABS } else { 0.0 })
+    let most: u64 = if room < 252.0 { 3 } else { ((room - 108.0) / 48.0).to_u64() }
+    if most > ROWS { most = ROWS }
+    let shown = if total > most { most } else { total }
+    v.col("resumen", ui.Box { w: .Fixed(REVIEW_W), h: .Hug, gap: 3.0, pad: .xy(9.0, 0.0) }) { mut v =>
+        let title = if s.review.cards == 0 && total == 0 { "Aún no hay guion" } else if total == 0 { "Sin caminos rotos" } else { count(total, "cosa por arreglar", "cosas por arreglar") }
+        v.text_box("t", title, .Fill, .Hug, head)
+        let more = if s.review.cards == 0 { "Crea un diálogo o una decisión." } else { "${count(s.review.scenes, "inicio", "inicios")} · ${count(s.review.endings, "final", "finales")}${if s.review.vars == 0 { "" } else { " · ${count(s.review.vars, "variable", "variables")}" }}" }
+        v.text_box("n", more, .Fill, .Hug, small)
+    }
+    for k in 0..shown {
+        let one = s.review.issues[k]
+        let .Some(i) = s.doc.find(one.id) else { continue }
+        let lit = s.picked.len() == 1 && s.picked[0] == one.id
+        let back = v.style(ui.Style { bg: if lit { rgb(t.on) } else { fade(t.hot, 0.0) }, hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0, clip_children: true })
+        v.stack("fila${k}", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0) }) { mut v =>
+            v.button_box("b", "", .Fixed(REVIEW_W), .Fixed(44.0), back, .Go { id: one.id, w, h })
+            v.col("i", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0), justify: .Center, gap: 2.0, pad: .xy(9.0, 0.0) }) { mut v =>
+                let name = s.doc.cards[i].title
+                v.text_box("t", if name.len == 0 { "Sin título" } else { name.clone() }, .Fill, .Fixed(18.0), head)
+                v.text_box("q", one.what.text(), .Fill, .Fixed(17.0), warn)
             }
-            for k in 0..shown {
-                let one = s.review.issues[k]
-                let .Some(i) = s.doc.find(one.id) else { continue }
-                let lit = s.picked.len() == 1 && s.picked[0] == one.id
-                let back = v.style(ui.Style { bg: if lit { rgb(t.on) } else { fade(t.hot, 0.0) }, hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0, clip_children: true })
-                v.stack("fila${k}", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0) }) { mut v =>
-                    v.button_box("b", "", .Fixed(REVIEW_W), .Fixed(44.0), back, .Go { id: one.id, w, h })
-                    v.col("i", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0), justify: .Center, gap: 2.0, pad: .xy(9.0, 0.0) }) { mut v =>
-                        let name = s.doc.cards[i].title
-                        v.text_box("t", if name.len == 0 { "Sin título" } else { name.clone() }, .Fill, .Fixed(18.0), head)
-                        v.text_box("q", one.what.text(), .Fill, .Fixed(17.0), warn)
+        }
+    }
+    if total > shown { v.text_box("mas", "Y ${total - shown} más, que aparecen al arreglar estas", .Fixed(REVIEW_W), .Hug, small) }
+    if s.variant.len == 0 { choice(mut v, t, "textos", "Textos para traducir", REVIEW_W, false, .Window { what: .Texts }) }
+    if s.variant.len == 0 && s.review.cards > 0 { choice(mut v, t, "leer", "Guion para leer", REVIEW_W, false, .Window { what: .Script }) }
+    // Las que caben debajo de los problemas; siempre al menos una.
+    let free = room - shown.to_f32() * 48.0
+    let fit: u64 = if free < 108.0 { 1 } else { (free / 54.0).to_u64() }
+    draw_tasks(mut v, s, w, h, if fit > ROWS { ROWS } else { fit })
+}
+
+/// Las variables del guion. Tocar una recorre las tarjetas que la usan.
+priv fn draw_vars(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
+    let t = taller.tema.look(s.theme)
+    let head = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.STRONG), color: rgb(t.text) })
+    let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.muted) })
+    let warn = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.edges[5]) })
+    let field = v.style(ui.Style { bg: rgb(t.fills[0]), border: rgb(t.accent), border_w: 1.0, radius: 8.0 })
+    let back = v.style(ui.Style { bg: fade(t.hot, 0.0), hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0, clip_children: true })
+    // El campo de Windows se pone justo encima de esta caja.
+    if s.editing == NAMING { v.rect("campo", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(34.0), style: field }) }
+    else { v.row("pista", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(34.0), align: .Center, pad: .xy(9.0, 0.0) }) { mut v => v.text("t", "Toca una para ver sus tarjetas, una por una.", small) } }
+    let (rows, _) = past_room(h, false)
+    let total = s.vars.len()
+    let last = if s.first + rows < total { s.first + rows } else { total }
+    for k in s.first..last {
+        let one = s.vars[k]
+        let (sets, needs) = (one.sets.len(), one.needs.len())
+        let note = if sets == 0 { "Nada la cambia · se pide en $needs" }
+            else if needs == 0 { "Cambia en $sets · nada la pide" }
+            else { "Cambia en $sets · se pide en $needs" }
+        v.stack("variable${k}", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0) }) { mut v =>
+            v.button_box("b", "", .Fixed(REVIEW_W), .Fixed(44.0), back, .Use { n: k, w, h })
+            v.col("i", ui.Box { w: .Fixed(REVIEW_W - 90.0), h: .Fixed(44.0), justify: .Center, gap: 2.0, pad: .xy(9.0, 0.0) }) { mut v =>
+                v.text_box("t", one.v, .Fill, .Fixed(18.0), head)
+                v.text_box("q", note, .Fill, .Fixed(17.0), if sets == 0 { warn } else { small })
+            }
+            v.row("hacer", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(44.0), align: .Center, pad: .xy(6.0, 0.0) }) { mut v =>
+                v.space()
+                turn(mut v, t, "nombre", "Renombrar", false, .Rename { n: k })
+            }
+        }
+    }
+    if total > rows {
+        v.row("hojas", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(26.0), align: .Center, gap: 4.0, pad: .xy(9.0, 0.0) }) { mut v =>
+            v.text("n", "${s.first + 1} a $last de $total", small)
+            v.space()
+            turn(mut v, t, "antes", "Anteriores", false, .Turn { older: false, by: rows })
+            turn(mut v, t, "despues", "Siguientes", false, .Turn { older: true, by: rows })
+        }
+    }
+}
+
+/// Hasta `most` tareas pendientes, debajo del nombre de su tarjeta. Tocar la casilla la marca.
+priv fn draw_tasks(mut v: ui.View<Msg>, s: App, w: f32, h: f32, most: u64) {
+    if s.todo.total == 0 { return }
+    let t = taller.tema.look(s.theme)
+    let head = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.STRONG), color: rgb(t.text) })
+    let name = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.TEXT), color: rgb(t.text) })
+    let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.muted) })
+    let back = v.style(ui.Style { bg: fade(t.hot, 0.0), hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0, clip_children: true })
+    let empty = v.style(ui.Style { border: rgb(t.muted), border_w: 1.5, radius: 4.0 })
+    // Una raya y no un cuadro lleno, que parecería ya hecha.
+    let half = v.style(ui.Style { border: rgb(t.accent), border_w: 1.5, radius: 4.0 })
+    let dash = v.style(ui.Style { bg: rgb(t.accent) })
+    v.row("tareas", ui.Box { w: .Fixed(REVIEW_W), h: .Hug, align: .Center, pad: .xy(9.0, 6.0) }) { mut v =>
+        v.col("i", ui.Box { w: .Fixed(REVIEW_W - 104.0), h: .Hug, gap: 3.0 }) { mut v =>
+            v.text_box("t", "Tareas", .Fill, .Hug, head)
+            v.text_box("n", "${s.todo.done} de ${count(s.todo.total, "hecha", "hechas")}", .Fill, .Hug, small)
+        }
+        turn(mut v, t, "tablero", "Tablero", false, .Show { list: .Board })
+    }
+    let shown = if s.todo.open.len() > most { most } else { s.todo.open.len() }
+    for k in 0..shown {
+        let one = s.todo.open[k]
+        let .Some(i) = s.doc.find(one.id) else { continue }
+        // Si la tarea es el título, no hace falta otro nombre.
+        if one.row > 0 && (k == 0 || s.todo.open[k - 1].id != one.id) {
+            let title = s.doc.cards[i].title
+            v.row("de${k}", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(17.0), pad: .xy(9.0, 0.0) }) { mut v => v.text_box("t", if title.len == 0 { "Sin título" } else { title.clone() }, .Fill, .Fixed(17.0), small) }
+        }
+        let doing = (taller.tareas.state(one.line) ?? taller.tareas.WAITING) == taller.tareas.DOING
+        // Si al hacer clic termina una edición y la lista se recorre, soltar el botón no marca la tarea que quedó en ese lugar.
+        v.row("tarea${one.id}-${one.row}-${one.line}", ui.Box { w: .Fixed(REVIEW_W), h: .Fixed(30.0) }) { mut v =>
+            v.stack("casilla", ui.Box { w: .Fixed(32.0), h: .Fixed(30.0) }) { mut v =>
+                v.button_box("b", "", .Fixed(32.0), .Fixed(30.0), back, .Mark { n: k })
+                v.row("i", ui.Box { w: .Fixed(32.0), h: .Fixed(30.0), align: .Center, justify: .Center }) { mut v => v.col("c", ui.Box { w: .Fixed(15.0), h: .Fixed(15.0), align: .Center, justify: .Center, style: if doing { half } else { empty } }) { mut v => if doing { v.rect("raya", ui.Box { w: .Fixed(7.0), h: .Fixed(2.0), style: dash }) } } }
+            }
+            v.stack("texto", ui.Box { w: .Fixed(REVIEW_W - 32.0), h: .Fixed(30.0) }) { mut v =>
+                v.button_box("b", "", .Fixed(REVIEW_W - 32.0), .Fixed(30.0), back, .Go { id: one.id, w, h })
+                v.row("i", ui.Box { w: .Fixed(REVIEW_W - 32.0), h: .Fixed(30.0), align: .Center, pad: .xy(6.0, 0.0) }) { mut v => 
+                    v.text_box("t", taller.tareas.label(one.line), .Fill, .Fixed(18.0), name)
+                    if doing { v.text_box("va", "en curso", .Fixed(52.0), .Fixed(17.0), small) }
+                }
+            }
+        }
+    }
+    let more = s.todo.total - s.todo.done - shown
+    if more > 0 { v.text_box("faltan", "Y $more más, que aparecen al terminar estas", .Fixed(REVIEW_W), .Hug, small) }
+}
+
+/// Tareas por columna que caben en el tablero con esta altura de ventana.
+priv fn board_room(h: f32) -> u64 {
+    let free = h - BAR - 146.0 - BOARD_PAD
+    let n: u64 = if free < BOARD_ROW { 1 } else { (free / BOARD_ROW).to_u64() }
+    if n > BOARD_ROWS { BOARD_ROWS } else { n }
+}
+
+/// En una columna se ven unas 45 letras. Lo demás se corta, sin partir ninguna, para no gastar las letras que acepta la ventana.
+priv fn brief(s: str) -> str {
+    if s.len <= 60 { return s.clone() }
+    let n: u64 = 60
+    while n > 0 && std.text.byte(s, n) >= 128u8 && std.text.byte(s, n) < 192u8 { n -= 1 }
+    s[0..n].clone()
+}
+
+/// Lo ancho de cada columna del tablero.
+priv fn board_wide(w: f32) -> f32 { high(160.0, low(BOARD_W, (w - 48.0) / 3.0)) }
+
+/// La columna del tablero que está en ese lugar de la ventana, sin importar la altura; `NOWHERE` si no hay.
+pub fn board_col(x: f32, w: f32) -> u64 {
+    let wide = board_wide(w)
+    for k in 0..NOWHERE {
+        let from = BOARD_X + (wide + BOARD_GAP) * k.to_f32()
+        if x >= from && x < from + wide { return k }
+    }
+    NOWHERE
+}
+
+/// Las tareas de todo el lienzo en tres columnas. Tocar una lleva a su tarjeta y arrastrarla la pasa de columna.
+priv fn draw_board(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
+    let t = taller.tema.look(s.theme)
+    let panel = v.style(ui.Style { bg: rgb(t.panel), border: rgb(t.line), border_w: 1.0, radius: 12.0 })
+    let head = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.STRONG), color: rgb(t.text) })
+    let name = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.TEXT), color: rgb(t.text) })
+    let small = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(t.muted) })
+    let back = v.style(ui.Style { bg: rgb(t.fills[0]), border: rgb(t.line), border_w: 1.0, hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 8.0, clip_children: true })
+    let wide = board_wide(w)
+    let inner = wide - 2.0 * BOARD_PAD
+    let full = wide * 3.0 + BOARD_GAP * 2.0
+    let rows = board_room(h)
+    let most = longest(s.board)
+    // El fondo del lienzo separa las columnas del panel, y así cada tarea se ve como una tarjeta.
+    let plain = v.style(ui.Style { bg: rgb(t.ground), border: rgb(t.line), border_w: 1.0, radius: 10.0 })
+    let target = v.style(ui.Style { bg: fade(t.accent, 0.16), border: rgb(t.accent), border_w: 1.0, radius: 10.0 })
+    let gone = v.style(ui.Style { bg: fade(t.fills[0], 0.35), border: rgb(t.line), border_w: 1.0, radius: 8.0, clip_children: true })
+    // Las tres miden lo mismo: así también se ve dónde soltar en una vacía.
+    let tall: u64 = 1
+    for c in s.board { if c.page.len() > tall { tall = c.page.len() } }
+    if tall > rows { tall = rows }
+    v.col("tablero", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: 8.0, top: BAR + 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("lista", ui.Box { w: .Hug, h: .Hug, gap: 4.0, pad: .xy(8.0, 10.0), style: panel }) { mut v =>
+            v.row("titulo", ui.Box { w: .Fixed(full), h: .Fixed(30.0), align: .Center, pad: .xy(9.0, 0.0) }) { mut v =>
+                v.text("t", if most == 0 { "Escribe «[ ] algo por hacer» en una nota o un personaje" } else { "Tablero" }, head)
+                v.space()
+                turn_wide(mut v, t, "cerrar", "Cerrar", 62.0, false, .Show { list: .Board })
+            }
+            v.row("columnas", ui.Box { w: .Fixed(full), h: .Hug, gap: BOARD_GAP, align: .Start }) { mut v =>
+                for k in 0..s.board.len() {
+                    let col = s.board[k]
+                    let here = false
+                    if s.drag is .Task { col: from, to, held, .. } { here = held && to == k && from != k }
+                    let room = 26.0 + BOARD_ROW * tall.to_f32() + BOARD_PAD
+                    v.col("columna${k}", ui.Box { w: .Fixed(wide), h: .Fixed(room), gap: 4.0, pad: ui.Insets { left: BOARD_PAD, top: 0.0, right: BOARD_PAD, bottom: BOARD_PAD }, style: if here { target } else { plain } }) { mut v =>
+                        let title = if k == taller.tareas.WAITING { "Pendiente" } else if k == taller.tareas.DOING { "En curso" } else { "Hecho" }
+                        v.row("cuantas", ui.Box { w: .Fixed(inner), h: .Fixed(26.0), align: .Center, pad: .xy(9.0, 0.0) }) { mut v => v.text("t", "$title · ${col.total}", head) }
+                        let shown = if col.page.len() > rows { rows } else { col.page.len() }
+                        for n in 0..shown {
+                            let one = col.page[n]
+                            let .Some(i) = s.doc.find(one.id) else { continue }
+                            // El renglón lleva su texto en el nombre: si la columna se recorre, soltar el botón no mueve la que quedó en ese lugar.
+                            v.stack("tarea${one.id}-${one.row}-${one.line}", ui.Box { w: .Fixed(inner), h: .Fixed(BOARD_ROW - 4.0) }) { mut v =>
+                                let away = false
+                                if s.drag is .Task { id, row, held, .. } { away = held && id == one.id && row == one.row }
+                                v.button_box("b", "", .Fixed(inner), .Fixed(BOARD_ROW - 4.0), if away { gone } else { back }, .Go { id: one.id, w, h })
+                                v.on_drag(|e: ui.DragEvent| -> Option<Msg> {
+                                    match e.kind {
+                                        .Start => .Some(.Grab { col: k, n })
+                                        // Un clic con la mano poco firme sigue siendo un clic.
+                                        .Move => if std.f32.abs(e.dx) + std.f32.abs(e.dy) < 6.0 && !(s.drag is .Task { held: true, .. }) { .None } else { .Some(.Carry { x: e.x, y: e.y, to: board_col(e.x, w) }) }
+                                        .End => .Some(.Release { to: board_col(e.x, w), w, h })
+                                        .Cancel => .Some(.Loose)
+                                    }
+                                })
+                                v.col("i", ui.Box { w: .Fixed(inner), h: .Fixed(BOARD_ROW - 4.0), gap: 2.0, pad: .xy(9.0, 4.0) }) { mut v =>
+                                    v.text_box("t", brief(taller.tareas.label(one.line)), .Fill, .Fixed(20.0), name)
+                                    v.row("hacer", ui.Box { w: .Fixed(inner - 18.0), h: .Fixed(26.0), align: .Center, gap: 4.0 }) { mut v =>
+                                        // Si la tarea es el título, no hace falta otro nombre.
+                                        let from = if one.row == 0 { "" } else if s.doc.cards[i].title.len == 0 { "Sin título" } else { brief(s.doc.cards[i].title) }
+                                        v.text_box("de", from, .Fill, .Fixed(17.0), small)
+                                        if k == taller.tareas.WAITING { turn_wide(mut v, t, "empezar", "Empezar", 70.0, false, .Put { col: k, n, to: taller.tareas.DOING }) }
+                                        if k == taller.tareas.DOING {
+                                            turn_wide(mut v, t, "pausar", "Pausar", 62.0, false, .Put { col: k, n, to: taller.tareas.WAITING })
+                                            turn_wide(mut v, t, "terminar", "Terminar", 70.0, false, .Put { col: k, n, to: taller.tareas.DONE })
+                                        }
+                                        if k == taller.tareas.DONE { turn_wide(mut v, t, "reabrir", "Reabrir", 70.0, false, .Put { col: k, n, to: taller.tareas.WAITING }) }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-            if total > shown { v.text_box("mas", "Y ${total - shown} más, que aparecen al arreglar estas", .Fixed(REVIEW_W), .Hug, small) }
+            if most > rows {
+                let last = if s.first + rows < most { s.first + rows } else { most }
+                v.row("hojas", ui.Box { w: .Fixed(full), h: .Fixed(26.0), align: .Center, gap: 4.0, pad: .xy(9.0, 0.0) }) { mut v =>
+                    v.text("n", "${s.first + 1} a $last de cada columna", small)
+                    v.space()
+                    turn(mut v, t, "antes", "Anteriores", false, .Turn { older: false, by: rows })
+                    turn(mut v, t, "despues", "Siguientes", false, .Turn { older: true, by: rows })
+                }
+            }
         }
         v.on_input { move e => match e.kind { .Down { .. } => .Take, .Wheel { .. } => .Take, _ => .Pass } }
+    }
+    // La que se lleva va con el ratón, encima de todo.
+    if s.drag is .Task { id, row, col, held, x, y, .. } {
+        if !held || col >= s.board.len() { return }
+        for one in s.board[col].page {
+            if one.id != id || one.row != row { continue }
+            let hand = v.style(ui.Style { bg: rgb(t.hot), border: rgb(t.accent), border_w: 1.5, radius: 8.0, clip_children: true })
+            v.row("llevada", ending(high(wide, x + wide / 2.0), y + 17.0)) { mut v =>
+                v.row("t", ui.Box { w: .Fixed(wide), h: .Fixed(34.0), align: .Center, pad: .xy(9.0, 0.0), style: hand }) { mut v => v.text_box("t", brief(taller.tareas.label(one.line)), .Fill, .Fixed(20.0), name) }
+            }
+            return
+        }
     }
 }
 
@@ -1731,8 +2466,9 @@ priv fn draw_empty(mut v: ui.View<Msg>, t: taller.tema.Look) {
     let big = v.style(ui.Style { font: ui.Font.sized(18.0, taller.letra.TITLE), color: rgb(t.text) })
     let hint = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.TEXT), color: rgb(t.muted) })
     v.col("vacio", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, gap: 8.0 }) { mut v =>
-        v.text("ayuda", "Haz doble clic para crear una tarjeta", big)
-        v.text("ayuda2", "Arrastra desde el punto de su borde para crear la siguiente", hint)
+        v.text("ayuda", "Empieza con un personaje, a la izquierda", big)
+        v.text("ayuda2", "Arrastra desde el punto de su borde y suelta en vacío: ahí escribes lo que dice", hint)
+        v.text("ayuda3", "Doble clic en el lienzo crea una nota", hint)
     }
 }
 
@@ -1757,10 +2493,12 @@ priv fn draw_kinds(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
     // Los óvalos y rombos solo tienen lugar para texto.
     let room = false
     let bare = true
+    let image = false
     if s.picked.len() == 1 { if s.doc.find(s.picked[0]) is .Some(i) {
         hero = s.doc.cards[i].kind == "personaje"
         room = s.doc.cards[i].shape == 0
         bare = s.doc.cards[i].sheet.len == 0
+        image = taller.soltar.is_image(s.doc.cards[i].sheet)
     } }
     v.col("lado", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Start, pad: .xy(16.0, 0.0) }) { mut v =>
         v.col("tipos", ui.Box { w: .Hug, h: .Hug, gap: 4.0, pad: .xy(8.0, 8.0), style: panel }) { mut v =>
@@ -1771,6 +2509,7 @@ priv fn draw_kinds(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
             if room && !hero { entry(mut v, t, "papel", .Page, t.text, "Documento", .Window { what: .Paper }) }
             if !bare {
                 entry(mut v, t, "archivo", .Max, t.text, "Ver archivo", .Window { what: .Reveal })
+                if image { entry(mut v, t, "pintar", .Brush, t.text, "Aseprite", .Window { what: .Paint }) }
                 entry(mut v, t, "quitar", .Close, t.text, "Quitarlo", .Bare)
             }
             if hero {
@@ -1787,9 +2526,9 @@ priv fn draw_kinds(mut v: ui.View<Msg>, s: App, w: f32, h: f32) {
     }
 }
 
-priv fn menu(mut v: ui.View<Msg>, t: taller.tema.Look, key: str, label: str, msg: Msg) {
+priv fn menu(mut v: ui.View<Msg>, t: taller.tema.Look, size: f32, key: str, label: str, msg: Msg) {
     let back = v.style(ui.Style { bg: fade(t.hot, 0.0), hover_bg: rgb(t.hot), pressed_bg: rgb(t.hot), radius: 6.0 })
-    let name = v.style(ui.Style { font: ui.Font.aligned(13.0, taller.letra.TEXT, .Center), color: rgb(t.text) })
+    let name = v.style(ui.Style { font: ui.Font.aligned(size, taller.letra.TEXT, .Center), color: rgb(t.text) })
     v.stack(key, ui.Box { w: .Fixed(MENU_BTN), h: .Fixed(28.0) }) { mut v =>
         v.button_box("b", "", .Fixed(MENU_BTN), .Fixed(28.0), back, msg)
         v.col("i", ui.Box { w: .Fixed(MENU_BTN), h: .Fixed(28.0), justify: .Center }) { mut v => v.text_box("t", label, .Fill, .Hug, name) }
@@ -1806,6 +2545,18 @@ priv fn draw_tools(mut v: ui.View<Msg>, s: App, w: f32, h: f32, z: f32) {
     let color = s.color
     if s.picked.len() > 0 { if s.doc.find(s.picked[0]) is .Some(i) { shape = s.doc.cards[i].shape; color = s.doc.cards[i].color } }
     v.col("pie", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: .xy(0.0, 16.0) }) { mut v =>
+        let bar = v.scope_id().child("herramientas")
+        for tip in TIPS {
+            let (key, x, says) = tip
+            if !v.is_hovered(bar.child(key).child("b")) { continue }
+            let wide = v.measure_text(says, ui.Font.sized(12.0, taller.letra.TEXT)) + 24.0
+            v.row("fila", ui.Box { w: .Fixed(TOOLS_W), h: .Fixed(28.0) }) { mut v =>
+                v.row("hasta", ui.Box { w: .Fixed(low(TOOLS_W, high(wide, x + wide / 2.0))), h: .Fixed(28.0), justify: .End }) { mut v =>
+                    v.row("nombre", ui.Box { w: .Fixed(wide), h: .Fixed(28.0), align: .Center, justify: .Center, style: panel }) { mut v => v.text("t", says, label) }
+                }
+            }
+            v.spacer("aire", .Fixed(1.0), .Fixed(8.0))
+        }
         v.row("herramientas", ui.Box { w: .Hug, h: .Fixed(48.0), gap: 4.0, align: .Center, pad: .xy(8.0, 0.0), style: panel }) { mut v =>
             tool(mut v, t, "nueva", .Plus, 34.0, 34.0, false, hot, 8.0, .Add { w, h })
             split(mut v, t, "s1")
@@ -1838,18 +2589,19 @@ priv fn draw_tools(mut v: ui.View<Msg>, s: App, w: f32, h: f32, z: f32) {
 
 priv fn draw_bar(mut v: ui.View<Msg>, s: App) {
     let t = taller.tema.look(s.theme)
+    let size = taller.letra.menu(s.font)
     let bar = v.style(ui.Style { bg: rgb(t.bar) })
     let name = v.style(ui.Style { font: ui.Font.sized(13.0, taller.letra.STRONG), color: rgb(t.text) })
     let state = v.style(ui.Style { font: ui.Font.sized(12.0, taller.letra.TEXT), color: rgb(if s.failed { t.edges[5] } else { t.muted }) })
     v.row("barra", ui.Box { w: .Fill, h: .Fixed(BAR), align: .Center, style: bar }) { mut v =>
         v.row("marca", ui.Box { w: .Hug, h: .Fixed(BAR), align: .Center, gap: 4.0, pad: .xy(8.0, 0.0) }) { mut v =>
-            menu(mut v, t, "nuevo", "Nuevo", .Window { what: .New })
-            menu(mut v, t, "abrir", "Abrir", .Window { what: .Open })
-            menu(mut v, t, "tema", "Tema", .Show { list: .Themes })
-            menu(mut v, t, "letra", "Letra", .Show { list: .Fonts })
-            menu(mut v, t, "revisar", "Revisar", .Show { list: .Review })
-            menu(mut v, t, "recorrer", "Recorrer", if s.path.len() > 0 { .Cancel } else { .Play { w: v.width(), h: v.height() } })
-            menu(mut v, t, "historial", "Historial", .Show { list: .Past })
+            menu(mut v, t, size, "nuevo", "Nuevo", .Window { what: .New })
+            menu(mut v, t, size, "abrir", "Abrir", .Window { what: .Open })
+            menu(mut v, t, size, "tema", "Tema", .Show { list: .Themes })
+            menu(mut v, t, size, "letra", "Letra", .Show { list: .Fonts })
+            menu(mut v, t, size, "revisar", "Revisar", .Show { list: .Review })
+            menu(mut v, t, size, "recorrer", "Recorrer", if s.path.len() > 0 { .Cancel } else { .Play { w: v.width(), h: v.height() } })
+            menu(mut v, t, size, "historial", "Historial", .Show { list: .Past })
             v.spacer("aire", .Fixed(8.0), .Fixed(1.0))
             v.text("nombre", s.name, name)
             v.spacer("aire2", .Fixed(4.0), .Fixed(1.0))

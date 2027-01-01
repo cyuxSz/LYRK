@@ -1,0 +1,155 @@
+/// El guion como documento para leer, imprimir o mandar a quien no tiene la app: `<lienzo>.guion.md`, junto al lienzo.
+namespace taller.lectura
+
+const MAX_BYTES: u64 = 16_777_216
+/// Así empieza el archivo que hace la app. Uno que empieza de otra forma es de otra persona y no se toca.
+const MARK: str = "<!-- Guion de Lyrk -->\n"
+
+/// Para que Markdown muestre el texto tal como se escribió.
+pub fn plain(s: str) -> str {
+    let s = std.text.trim(s)
+    let out = std.bytes.Bytes.new()
+    let digits: u64 = 0
+    while digits < s.len && std.text.byte(s, digits) >= '0' && std.text.byte(s, digits) <= '9' { digits += 1 }
+    for i in 0..s.len {
+        let b = std.text.byte(s, i)
+        let mark = b == '\\' || b == '`' || b == '*' || b == '_' || b == '[' || b == ']' || b == '<' || b == '>' || b == '#' || b == '|' || b == '~' || b == '&'
+        // Al principio de un renglón, estos harían una lista o un título.
+        let lead = (i == 0 && (b == '-' || b == '+' || b == '=')) || (i == digits && digits > 0 && (b == '.' || b == ')'))
+        if mark || lead { out.push_byte('\\') }
+        // Un tabulador o un salto dentro de un título o una tabla los partiría.
+        out.push_byte(if b < 32u8 { ' ' } else { b })
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Lo que está separado por espacios y tiene al menos una letra o un número.
+pub fn words(s: str) -> u64 {
+    let n: u64 = 0
+    let inside = false
+    for i in 0..s.len {
+        let b = std.text.byte(s, i)
+        // El espacio que no se parte también separa.
+        if b <= 32u8 || (b == 194u8 && i + 1 < s.len && std.text.byte(s, i + 1) == 160u8) { inside = false; continue }
+        if inside { continue }
+        // Los signos «¿», «¡», «—» y «…» y los emojis no son letras: empiezan con estos bytes.
+        let sign = b == 194u8 || b == 226u8 || b >= 239u8 || (b >= 128u8 && b < 192u8)
+        if sign || b < '0' || (b > '9' && b < 'A') || (b > 'Z' && b < 'a') || (b > 'z' && b < 128u8) { continue }
+        inside = true
+        n += 1
+    }
+    n
+}
+
+priv fn name(c: taller.modelo.Card) -> str { if std.text.trim(c.title).len == 0 { "Sin título" } else { plain(c.title) } }
+
+priv fn link(d: taller.modelo.Doc, id: u64) -> str { if d.find(id) is .Some(i) { "[${name(d.cards[i])}](#t$id)" } else { "" } }
+
+priv fn links(mut out: std.bytes.Bytes, d: taller.modelo.Doc, ids: Vec<u64>) {
+    if ids.len() == 0 { out.push_str("—") }
+    for k in 0..ids.len() {
+        if k > 0 { out.push_str(", ") }
+        out.push_str(link(d, ids[k]))
+    }
+}
+
+priv fn needs(c: taller.modelo.Card) -> str {
+    let out = ""
+    for r in c.needs { out = if out.len == 0 { plain(r.need_text()) } else { "$out y ${plain(r.need_text())}" } }
+    out
+}
+
+struct Voice { id: u64, cards: u64 = 0, words: u64 = 0 }
+
+/// `None` si es demasiado grande.
+pub fn text(title: str, d: taller.modelo.Doc) -> Option<std.bytes.Bytes> {
+    let r = taller.guion.review(d)
+    let out = std.bytes.Bytes.new()
+    let voices: Vec<Voice> = []
+    let seat = std.Map.new<u64, u64>()
+    let all: u64 = 0
+    let body = std.bytes.Bytes.new()
+    for i in taller.textos.order(d) {
+        if body.len() > MAX_BYTES { return .None }
+        let c = d.cards[i]
+        let choice = c.kind == "decision"
+        let who: u64 = 0
+        let voice = ""
+        if d.speaker(c.id) is .Some(k) { who = d.cards[k].id; voice = " · ${name(d.cards[k])}" }
+        body.push_str("\n<a id=\"t${c.id}\"></a>\n\n## ${name(c)}\n\n*${if choice { "Decisión" } else { "Diálogo" }} ${c.id}$voice*\n\n")
+        if c.body.len > 0 {
+            for line in std.text.split(c.body, "\n") {
+                // Los dos espacios del final conservan el salto de renglón.
+                if std.text.trim(line).len == 0 { body.push_str("\n") } else { body.push_str("${plain(line)}  \n") }
+            }
+            body.push_str("\n")
+        }
+        // Sin texto, el juego muestra el título.
+        let count = words(if c.body.len > 0 { c.body.clone() } else { c.title.clone() })
+        all += count
+        let at = seat.get_cloned(who) ?? voices.len()
+        if at == voices.len() { voices.push(Voice { id: who }); seat.insert(who, at) }
+        voices[at].cards += 1
+        voices[at].words += count
+        for s in c.sets { body.push_str("- Cambia: ${plain(s.set_text())}\n") }
+        let next = taller.guion.ways(d, c.id)
+        let went = false
+        for to in next {
+            let .Some(j) = d.find(to) else { continue }
+            went = true
+            if !taller.guion.is_script(d.cards[j].kind) { body.push_str("- Sale del guion: ${name(d.cards[j])}\n"); continue }
+            let when = needs(d.cards[j])
+            body.push_str("- ${if choice { "Opción" } else { "Sigue" }}: ${link(d, to)}${if when.len > 0 { ", $when" } else { "" }}\n")
+        }
+        if !went { body.push_str(if choice { "- Sin opciones\n" } else { "- Fin\n" }) }
+    }
+    out.push_str(MARK)
+    out.push_str("\n# ${plain(title)}\n\nEste archivo se vuelve a crear completo desde Lyrk: lo que cambies aquí se pierde.\n\n")
+    out.push_str("${taller.cambios.count(r.cards, "tarjeta", "tarjetas")} · ${taller.cambios.count(r.scenes, "inicio", "inicios")} · ${taller.cambios.count(r.endings, "final", "finales")} · ${taller.cambios.count(all, "palabra", "palabras")}\n")
+    out.push_bytes(body.view_of())
+    if voices.len() > 0 {
+        out.push_str("\n## Voces\n\n| Personaje | Tarjetas | Palabras |\n|---|---|---|\n")
+        for v in voices {
+            let who = "Sin personaje"
+            if d.find(v.id) is .Some(k) { who = name(d.cards[k]) }
+            out.push_str("| $who | ${v.cards} | ${v.words} |\n")
+        }
+    }
+    let vars = taller.variables.find(d)
+    if vars.len() > 0 {
+        out.push_str("\n## Variables\n\n| Variable | La cambian | La piden |\n|---|---|---|\n")
+        for v in vars {
+            if out.len() > MAX_BYTES { return .None }
+            out.push_str("| ${plain(v.v)} | ")
+            links(mut out, d, v.sets)
+            out.push_str(" | ")
+            links(mut out, d, v.needs)
+            out.push_str(" |\n")
+        }
+    }
+    if out.len() > MAX_BYTES { .None } else { .Some(move out) }
+}
+
+/// Crea o actualiza el documento y dice qué pasó.
+pub fn update(path: str, d: taller.modelo.Doc) -> str needs { std.sys.Fs } {
+    if taller.variantes.main_of(path) != path || !std.text.ends_with(std.text.ascii_lower_str(path), ".json") { return "Abre el lienzo principal para crear el documento." }
+    let file = "${path[0..path.len - 5]}.guion.md"
+    let era = taller.guardado.fecha(file)
+    let exists = false
+    let before = try { Option<std.bytes.Bytes>.Some(std.sys.Fs.read_regular_bounded(file, MAX_BYTES)?) } catch {
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => .None,
+        e => return "No se pudo leer el documento que ya estaba. ${taller.guardado.motivo(e)}.\n$file",
+    }
+    if before is .Some(b) {
+        let mark = std.bytes.of_str(MARK)
+        if b.len() < mark.len() || b.view_of()[0..mark.len()] != mark.view_of() { return "Ya hay un archivo con ese nombre que no hizo Lyrk. Se dejó intacto.\n$file" }
+        exists = true
+    }
+    let .Some(out) = text(taller.variantes.title(path), d) else { return "El guion es demasiado grande para un solo documento. No se guardó." }
+    let absent = taller.guardado.Fecha {}
+    let ok = try {
+        if exists { era != absent && taller.guardado.reemplazar(file, out.view_of(), era)? }
+        else { era == absent && taller.guardado.nueva(file, out.view_of())? }
+    } catch { e => return "No se pudo guardar el documento. ${taller.guardado.motivo(e)}.\n$file" }
+    if ok { "El guion quedó en un documento para leer.\n$file" } else { "El documento cambió mientras se preparaba. Vuelve a intentarlo.\n$file" }
+}

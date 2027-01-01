@@ -109,6 +109,42 @@ test "un texto a medias que se borró no queda como la última versión" {
     }
 }
 
+test "poner nombre antes del primer guardado deja lo editado al principio de la lista" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let d = doc()
+        put(d)?
+        let p = taller.pasado.Past.new(PATH, d)
+        let _ = d.add(0, 0, 0.0, 0.0, "Cuarta")
+        assert p.keep(d, "Entrega") == ""
+        let recent = ""
+        assert p.save(d, mut recent) == ""
+        p.close(d)
+        let rows = p.rows().0
+        assert rows.len() == 2 && rows[0].name == "Entrega"
+        assert taller.pasado.read(PATH, rows[0].id)?.cards.len() == 4 && taller.pasado.read(PATH, rows[1].id)?.cards.len() == 3
+    }
+}
+
+test "si solo sirve la cabecera se guarda otra copia del original" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let d = doc()
+        put(d)?
+        let original = d.to_json()
+        assert taller.pasado.keep_file(PATH, std.bytes.of_str(original).view_of()) == ""
+        let file = "${taller.pasado.folder(PATH)}/1.version"
+        let bytes = std.sys.Fs.read(file)?
+        let last = bytes.len() - 1
+        bytes[last] = bytes[last] ^ 1u8
+        std.sys.Fs.write(file, bytes)?
+        let p = taller.pasado.Past.new(PATH, d)
+        assert p.rows().0.len() == 1
+        let recent = ""
+        d.remove([1])
+        assert p.save(d, mut recent) == "" && p.save(d, mut recent) == ""
+        assert p.rows().0.len() == 2 && taller.pasado.read(PATH, 2)?.to_json() == original
+    }
+}
+
 test "el nombre se pone, se cambia y se quita" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         let d = doc()
@@ -127,6 +163,19 @@ priv layer SinHistorial: std.sys.Fs needs { std.sys.Fs } {
     fn make_dir_all(path: str) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EACCES, path) }
     fn list(path: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } { fail std.sys.io_of(std.os.EACCES, path) }
     ..
+}
+
+test "si ya estaba el original se quita el aviso al poder leer la lista otra vez" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let d = doc()
+        put(d)?
+        assert taller.pasado.keep_file(PATH, std.bytes.of_str(d.to_json()).view_of()) == ""
+        let p = taller.pasado.Past.new(PATH, d)
+        d.remove([1])
+        let recent = ""
+        provide { SinHistorial } { assert p.save(d, mut recent) == "" && p.problem.len > 0 }
+        assert p.save(d, mut recent) == "" && p.rows().1 == "" && p.rows().0.len() == 1
+    }
 }
 
 test "si el historial falla, el lienzo se guarda igual y se dice por qué" {
